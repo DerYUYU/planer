@@ -216,6 +216,11 @@ button{cursor:pointer}
 .ag-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .ag-cal{font-size:12px;color:var(--mute);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-none{margin:0;padding:4px 10px;color:var(--mute);font-size:13px}
+.mailview{grid-area:top-start/top-start/main-end/main-end;display:none;min-width:0;min-height:0;overflow:hidden;flex-direction:column}
+.mailview>*{flex:1;min-height:0}
+.mailview>p{flex:none;margin:24px;color:var(--mute)}
+.app.mailon .mailview{display:flex}
+.app.mailon .top,.app.mailon .main{display:none}
 .frame{position:absolute;left:0;right:0;border:1.5px dashed color-mix(in srgb,var(--f) 70%,transparent);background:color-mix(in srgb,var(--f) 7%,transparent);border-radius:6px;pointer-events:none;z-index:0}
 .frame span{position:absolute;right:6px;bottom:3px;font-size:11px;font-weight:600;color:color-mix(in srgb,var(--f) 85%,var(--ink));opacity:.85}
 @media(max-width:600px){.ag{padding:8px 8px 40px}.ag-row{grid-template-columns:84px 10px minmax(0,1fr)}.ag-cal{display:none}}
@@ -273,9 +278,9 @@ button{cursor:pointer}
   <nav class="rail" aria-label="Bereiche">
     <svg class="logo" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="24" rx="6" fill="#2f5fd0"/><rect x="3" y="5" width="26" height="7" rx="4" fill="#2049ad"/><rect x="9" y="2" width="3" height="7" rx="1.5" fill="#2049ad"/><rect x="20" y="2" width="3" height="7" rx="1.5" fill="#2049ad"/><rect x="8" y="16" width="5" height="4" rx="1" fill="#fff"/><rect x="15" y="16" width="5" height="4" rx="1" fill="#e5483a"/><rect x="8" y="22" width="5" height="4" rx="1" fill="#fff" opacity=".7"/></svg>
     <button id="b-menu" aria-label="Seitenleiste ein- oder ausblenden" title="Seitenleiste"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v12h4V6zm6 0v12h8V6z"/></svg></button>
-    <button aria-current="page" aria-label="Kalender" title="Kalender"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zm-2 7v10h14V9zm2 2h4v4H7z"/></svg></button>
-    <button disabled aria-label="Aufgaben, kommt in Etappe 2" title="Aufgaben (kommt in Etappe 2)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M9.5 16.2 5.8 12.5l1.4-1.4 2.3 2.3 6.3-6.3 1.4 1.4zM4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h14V5z"/></svg></button>
-    <button disabled aria-label="Mail, kommt später" title="Mail (kommt später)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 3.2V17h14V8.2l-7 4.7zM6.4 7l5.6 3.7L17.6 7z"/></svg></button>
+    <button id="r-cal" aria-current="page" aria-label="Kalender" title="Kalender (G)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zm-2 7v10h14V9zm2 2h4v4H7z"/></svg></button>
+    <button id="r-tasks" aria-label="Neue Aufgabe" title="Neue Aufgabe (Q)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M9.5 16.2 5.8 12.5l1.4-1.4 2.3 2.3 6.3-6.3 1.4 1.4zM4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h14V5z"/></svg></button>
+    <button id="r-mail" aria-current="false" aria-label="Mail" title="Mail (G)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 3.2V17h14V8.2l-7 4.7zM6.4 7l5.6 3.7L17.6 7z"/></svg></button>
     <span class="sp"></span>
     <button id="b-settings" aria-label="Einstellungen" title="Einstellungen"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
   </nav>
@@ -313,6 +318,7 @@ button{cursor:pointer}
     <div class="banner" id="banner" hidden></div>
     <div id="view" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
   </main>
+  <section class="mailview" id="mailview" aria-label="Mail"></section>
   <aside class="detail idle" id="dlg" aria-label="Details">
   <!-- Etappe 3: Mail teilt sich diesen Bereich rechts mit den Details -->
   <div class="empty" id="d-empty">
@@ -325,6 +331,7 @@ button{cursor:pointer}
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Zurück, weiter</dd>
       <dt><kbd>N</kbd></dt><dd>Neuer Termin</dd>
       <dt><kbd>Q</kbd></dt><dd>Neue Aufgabe</dd>
+      <dt><kbd>G</kbd></dt><dd>Mail und Kalender wechseln</dd>
       <dt><kbd>P</kbd></dt><dd>Tag planen</dd>
       <dt><kbd>Entf</kbd></dt><dd>Gewählten Termin löschen</dd>
       <dt><kbd>Esc</kbd></dt><dd>Details schließen</dd>

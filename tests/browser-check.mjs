@@ -237,6 +237,33 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await wait(200);
 
+  // ---------- Etappe 3: Mail-Bereich ----------
+  await evalJs("document.activeElement.blur()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "g", text: "g" });
+  await wait(1500);
+  const mail = await evalJs("({ on: document.getElementById('app').classList.contains('mailon'), rows: document.querySelectorAll('#mailview .pm-rows > li').length, cal: getComputedStyle(document.querySelector('.main')).display })");
+  ok("Taste G: Mail-Bereich mit Liste", mail.on && mail.rows >= 2 && mail.cal === "none", JSON.stringify(mail));
+  await shot("15-mail");
+  await evalJs("document.querySelector('#mailview .pm-rows > li').click()");
+  await wait(800);
+  const nTasks = await evalJs("document.querySelectorAll('#t-list .task').length");
+  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Aufgabe').click()");
+  await wait(500);
+  const nTasks2 = await evalJs("document.querySelectorAll('#t-list .task').length");
+  ok("Aus Mail eine Aufgabe", nTasks2 === nTasks + 1 && (await evalJs("[...document.querySelectorAll('#t-list .task')].some((n) => n.textContent.includes('aus Mail'))")), `${nTasks} -> ${nTasks2}`);
+  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Termin').click()");
+  await wait(400);
+  const evForm = await evalJs("({ open: !document.getElementById('d-form').hidden, title: document.getElementById('f-title').value, date: document.getElementById('f-sdate').value, time: document.getElementById('f-stime').value })");
+  ok("Aus Mail ein Termin mit erkanntem Datum", evForm.open && evForm.title === "Termin für die Montage" && evForm.date === "2026-12-18" && evForm.time === "08:30", JSON.stringify(evForm));
+  await shot("16-mail-termin");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await wait(200);
+  const gw = JSON.parse(await writes()).filter((w) => w.server === "Gmail" && !["search_threads", "get_thread", "get_message", "list_labels", "list_drafts"].includes(w.tool)).map((w) => w.tool);
+  ok("Mail: nur Gelesen-Markierung geschrieben", gw.every((t) => t === "unlabel_thread"), JSON.stringify(gw));
+  await evalJs("document.getElementById('r-cal').click()");
+  await wait(300);
+  ok("Zurück zum Kalender", (await evalJs("getComputedStyle(document.querySelector('.main')).display")) !== "none");
+
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });

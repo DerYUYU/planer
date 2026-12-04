@@ -1029,11 +1029,15 @@ document.addEventListener("keydown", (ev) => {
     if (palEl) closePalette();
     else if (S.drag) { const d = S.drag; S.drag = null; try { view.releasePointerCapture(d.id); } catch { /* frei */ } render(); }
     else if (isOpen()) closeDialog();
+    else if (M.on) return; // das Mail-Modul hat eigene Esc-Schritte
     else $("app").classList.remove("sideopen");
+    if (M.on) ev.stopImmediatePropagation();
     return;
   }
   if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest("input, textarea, select, [contenteditable]")) return;
   const k = ev.key.toLowerCase();
+  if (k === "g") { ev.preventDefault(); showMail(!M.on); return; }
+  if (M.on) return; // im Mail-Bereich gelten die Tasten des Mail-Moduls
   if ((k === "delete" || k === "backspace") && D?.mode === "edit" && D.e) confirmDelete(D.e);
   else if (k === "t") $("b-today").click();
   else if (k === "d") setView("tag");
@@ -1131,6 +1135,60 @@ const ctx = {
 };
 let tasks = null;
 $("b-settings").onclick = () => tasks?.openSettings();
+
+// ---------- Mail (Etappe 3, Modul unter src/mail/) ----------
+const M = { on: false, api: null, loading: null };
+function showMail(on) {
+  M.on = on;
+  $("app").classList.toggle("mailon", on);
+  $("r-cal").setAttribute("aria-current", on ? "false" : "page");
+  $("r-mail").setAttribute("aria-current", on ? "page" : "false");
+  if (on && !M.api && !M.loading) M.loading = mountMailView();
+  if (!on) schedule();
+}
+async function mountMailView() {
+  const box = $("mailview");
+  box.textContent = "";
+  box.append(el("p", null, "Mail wird geladen."));
+  try {
+    const mod = await import("./mail/mail.js");
+    let sample = null;
+    try { sample = (await window.claude?.use?.("sample")) || null; } catch { sample = null; }
+    M.api = mod.mountMail(box, {
+      gmail: mod.gmailHulle(S.mcp),
+      sample,
+      theme: document.documentElement.dataset.theme || undefined,
+      onCreateTask: (t) => {
+        if (!tasks) throw new Error("Die Aufgaben sind noch nicht bereit");
+        const url = typeof t?.source?.url === "string" && t.source.url.startsWith("https://") ? t.source.url : null;
+        tasks.createTask({ title: t?.title, note: t?.notes, source: { kind: "mail", link: url, threadId: String(t?.source?.threadId ?? "") } });
+      },
+      onCreateEvent: (e) => {
+        const dur = Math.max(15, Math.min(24 * 60, +e?.durationMin || 60));
+        const hint = e?.suggestedStart;
+        let init;
+        if (hint && /^\d{4}-\d{2}-\d{2}$/.test(hint.date || "")) {
+          init = hint.time ? { allDay: false, startMs: z.wallToMs(hint.date, minOf(hint.time)), endMs: z.wallToMs(hint.date, minOf(hint.time) + dur) }
+            : { allDay: true, startKey: hint.date, endKey: z.addDays(hint.date, 1) };
+        } else {
+          const m = z.snapDown(z.wallMinutes(Date.now()), 30) + 30;
+          init = { allDay: false, startMs: z.wallToMs(S.today, m), endMs: z.wallToMs(S.today, m + dur) };
+        }
+        openNew(init);
+        $("f-title").value = String(e?.title ?? "").slice(0, 500);
+        $("f-desc").value = String(e?.description ?? "").slice(0, 4000);
+        $("f-title").focus();
+      },
+    });
+  } catch (err) {
+    console.error(err);
+    box.textContent = "";
+    box.append(el("p", null, "Der Mail-Bereich ließ sich nicht laden."));
+  } finally { M.loading = null; }
+}
+$("r-cal").onclick = () => showMail(false);
+$("r-mail").onclick = () => showMail(true);
+$("r-tasks").onclick = () => { showMail(false); $("app").classList.add("sideopen"); $("app").classList.remove("noside"); tasks?.focusQuick(); };
 
 async function boot() {
   try { tasks = initTasks(ctx); } catch (e) { console.error(e); }
