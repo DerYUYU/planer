@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark" data-accent="violett">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Befehlszeile Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE    Werkzeug, ruhig: Testseite für Befehlszeile und Rechtsklick-Menüs ohne Verbindung
+   IDEA     ein kleiner Planer-Tisch mit Tag, Board und Posteingang, auf dem man jedes Menü ausprobiert
+   PICTURE  drei Felder nebeneinander, darüber die schwebende Befehlszeile
+   COLOUR   die Farbvariablen aus index.html, unverändert (dunkel, Violett)
+   TYPE     Inter mit Systemschrift als Ersatz
+   LAYOUT   oben Schalter, darunter Tag | Board | Mail, rechts das Protokoll; unter 1100px untereinander */
+/* aus index.html übernommen, nichts daran ändern */
+:root{color-scheme:dark;--bg:light-dark(#ffffff,#0c0c0f);--pane:light-dark(#f7f8fa,#111115);--elev:light-dark(#ffffff,#17171c);--ink:light-dark(#1f1f1f,#ececf1);--mute:light-dark(#5f6368,#9b9ca8);--line:light-dark(#e6e7ea,#23242a);--soft:light-dark(#eef2f8,#18191e);--hover:light-dark(#eceef2,#1d1e24);--acc:light-dark(#2f5fd0,#7aa2ff);--accink:light-dark(#ffffff,#0c0c0f);--now:#e5483a;--bad:light-dark(#b3261e,#f28b82);--shadow:0 12px 40px light-dark(rgb(0 0 0/.18),rgb(0 0 0/.6));--hour:64px;--hline:light-dark(#d6d8dd,#30323a);--gut:56px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}:root[data-theme=system]{color-scheme:light dark}
+:root:not([data-accent]),:root[data-accent=violett]{--acc:light-dark(#6d28d9,#a78bfa)}:root[data-accent=magenta]{--acc:light-dark(#c0177c,#ff5fc0)}
+/* Ende der Übernahme */
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;padding:12px max(2vw,16px);border-bottom:1px solid var(--line);background:var(--pane)}
+h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em}
+header p{margin:0;color:var(--mute);flex:1 1 320px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.ctl label{display:inline-flex;gap:6px;align-items:center;color:var(--mute)}
+select{min-height:34px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 6px}
+.btn{min-height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--acc);background:var(--acc);color:var(--accink);font-weight:600;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.btn kbd{font:500 11px/1 Inter,sans-serif;padding:3px 5px;border-radius:5px;background:color-mix(in srgb,var(--accink) 18%,transparent)}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(220px,1fr) minmax(300px,1.4fr) minmax(240px,1fr) 300px;gap:12px;padding:12px max(2vw,16px)}
+section,aside{display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:12px;background:var(--pane);overflow:hidden}
+section>h2,aside>h2{margin:0;padding:10px 12px;font-size:14px;font-weight:600;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
+h2 small{font-weight:400;color:var(--mute)}
+/* Tag */
+.tag{position:relative;flex:1;overflow:auto}
+.raster{position:relative;height:calc(11 * 48px);margin:8px 8px 8px 46px;background:repeating-linear-gradient(to bottom,var(--hline) 0 1px,transparent 1px 48px)}
+.raster:focus-visible{outline-offset:-2px}
+.std{position:absolute;left:-40px;width:34px;text-align:right;color:var(--mute);font-size:11px;transform:translateY(-7px)}
+.ev{position:absolute;left:4px;right:4px;border-radius:7px;padding:4px 8px;font-size:12.5px;line-height:1.3;background:color-mix(in srgb,var(--farbe) 22%,var(--bg));border-left:3px solid var(--farbe);cursor:default;overflow:hidden}
+.ev b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev span{color:var(--mute)}
+.ev.erledigt{opacity:.5}
+/* Board */
+.board{flex:1;display:flex;gap:10px;padding:10px;overflow:auto}
+.spalte{flex:1 0 150px;display:flex;flex-direction:column;gap:8px;min-height:0}
+.spalte h3{margin:0;padding:6px 8px;font-size:13px;font-weight:600;border-radius:7px;border-top:3px solid var(--farbe,var(--line));background:var(--bg);display:flex;justify-content:space-between}
+.spalte h3 small{color:var(--mute);font-weight:400}
+.karte{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--elev);display:flex;flex-direction:column;gap:4px}
+.karte b{font-weight:500}
+.karte span{color:var(--mute);font-size:12px}
+.karte.erledigt b{text-decoration:line-through;color:var(--mute)}
+.prio{color:var(--bad)!important}
+/* Mail */
+.mails{flex:1;overflow:auto;margin:0;padding:4px;list-style:none}
+.mails li{padding:8px 10px;border-radius:8px;display:grid;gap:2px}
+.mails li+li{border-top:1px solid var(--line)}
+.mails li b{font-weight:600}
+.mails li.gelesen b{font-weight:400}
+.mails li span{color:var(--mute);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mails li.archiv{opacity:.45}
+[data-ctx]:hover{background-color:color-mix(in srgb,var(--ink) 4%,transparent)}
+.karte[data-ctx]:hover{background:var(--hover)}
+/* Protokoll */
+#log{flex:1;overflow:auto;margin:0;padding:6px 12px;list-style:none;font-size:12.5px}
+#log li{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
+#log li code{font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--mute)}
+.hinweis{padding:8px 12px;color:var(--mute);font-size:12.5px;border-top:1px solid var(--line)}
+@media(max-width:1100px){body{height:auto}html{height:auto}main{grid-template-columns:minmax(0,1fr)}section,aside{max-height:none}.tag{max-height:420px}#log{max-height:260px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Befehlszeile und Menüs</h1>
+  <p>Alle Termine, Karten und Mails sind ausgedacht. Strg+K oder Strg+/ öffnet die Befehlszeile, Rechtsklick (oder Kontextmenütaste, Umschalt+F10) auf Termin, freie Zeit, Karte, Spalte oder Mail öffnet ein Menü.</p>
+  <div class="ctl">
+    <label for="thema">Farben <select id="thema"><option value="dark">dunkel</option><option value="light">hell</option><option value="system">wie System</option></select></label>
+    <label for="akzent">Akzent <select id="akzent"><option value="violett">Violett</option><option value="">Blau</option><option value="magenta">Magenta</option></select></label>
+    <button class="btn" id="oeffnen" type="button">Befehlszeile <kbd>Strg K</kbd></button>
+  </div>
+</header>
+<main>
+  <section aria-labelledby="h-tag">
+    <h2 id="h-tag"><span>Kalender</span><small id="datum"></small></h2>
+    <div class="tag"><div class="raster" id="raster" tabindex="0" data-ctx="zeit" aria-label="Tagesraster 8 bis 19 Uhr, Rechtsklick in freie Zeit"></div></div>
+  </section>
+  <section aria-labelledby="h-board">
+    <h2 id="h-board"><span>Planer: Umzug</span><small>Board</small></h2>
+    <div class="board" id="board"></div>
+  </section>
+  <section aria-labelledby="h-mail">
+    <h2 id="h-mail"><span>Mail</span><small>Posteingang</small></h2>
+    <ul class="mails" id="mails"></ul>
+  </section>
+  <aside aria-labelledby="h-log">
+    <h2 id="h-log"><span>Protokoll</span><small>was die Seite tun würde</small></h2>
+    <ol id="log" reversed></ol>
+    <div class="hinweis">Probieren: „morgen 15 Uhr Zahnarzt 1h“, „Fr 10:30 Telefonat 30m“, „Aufgabe Bericht 45m !2 morgen“, „KW 51“, „umzug“, „wcohe“.</div>
+  </aside>
+</main>
+<script type="module">
+import { mountBefehle, kontextmenue, filtere, SYMBOLE } from "./befehle.js";
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const root = document.documentElement;
+
+function log(text, daten) {
+  const li = el("li", null, text);
+  if (daten !== undefined) { li.append("\n"); li.append(el("code", null, JSON.stringify(daten, null, 1))); }
+  $("log").prepend(li);
+  while ($("log").children.length > 40) $("log").lastChild.remove();
+}
+
+// ---------- ausgedachte Daten ----------
+const FARBEN = { blau: "#7aa2ff", gruen: "#5cc98a", orange: "#f0a24b", violett: "#a78bfa", rot: "#f28b82" };
+const D = {
+  tag: new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Berlin" }).format(new Date()),
+  termine: [
+    { id: "t1", titel: "Stand-up mit dem Team", von: 9 * 60, bis: 9 * 60 + 30, farbe: "blau", ort: "Raum 2" },
+    { id: "t2", titel: "Zahnarzt Dr. Weber", von: 11 * 60, bis: 12 * 60, farbe: "rot", ort: "Lindenstraße 4" },
+    { id: "t3", titel: "Mittagessen mit Jana", von: 12 * 60 + 30, bis: 13 * 60 + 30, farbe: "gruen" },
+    { id: "t4", titel: "Fokus: Angebot Küche", von: 14 * 60, bis: 16 * 60, farbe: "violett", block: true },
+    { id: "t5", titel: "Telefonat Vermieter", von: 16 * 60 + 30, bis: 17 * 60, farbe: "orange" },
+  ],
+  spalten: [
+    { id: "s1", titel: "To do", farbe: "blau" },
+    { id: "s2", titel: "In Arbeit", farbe: "orange" },
+    { id: "s3", titel: "Erledigt", farbe: "gruen" },
+  ],
+  karten: [
+    { id: "k1", titel: "Umzugskartons bestellen", spalte: "s1", prio: 2, faellig: "Mo" },
+    { id: "k2", titel: "Nachsendeauftrag stellen", spalte: "s1", faellig: "morgen" },
+    { id: "k3", titel: "Strom ummelden", spalte: "s2", prio: 3, faellig: "heute" },
+    { id: "k4", titel: "Helfer fragen", spalte: "s2" },
+    { id: "k5", titel: "Wohnung besichtigen", spalte: "s3", erledigt: true },
+  ],
+  mails: [
+    { id: "m1", von: "Hausverwaltung Kranz", betreff: "Übergabetermin für die Wohnung", vorschau: "Wir schlagen Freitag um 10 Uhr vor …" },
+    { id: "m2", von: "Jana Schulz", betreff: "Mittagessen heute?", vorschau: "Passt dir 12:30 beim Italiener?", gelesen: true },
+    { id: "m3", von: "Stadtwerke", betreff: "Ihr Zählerstand", vorschau: "Bitte teilen Sie uns Ihren Zählerstand mit …" },
+    { id: "m4", von: "Möbelhaus Nord", betreff: "Lieferung Ihrer Bestellung", vorschau: "Ihre Küche wird am 12.12. geliefert." },
+  ],
+};
+const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+// ---------- Zeichnen ----------
+function zeichneTag() {
+  $("datum").textContent = D.tag;
+  const r = $("raster");
+  r.replaceChildren();
+  for (let h = 8; h <= 19; h++) { const s = el("span", "std", `${h}:00`); s.style.top = `${(h - 8) * 48}px`; r.append(s); }
+  for (const t of D.termine) {
+    const e = el("div", "ev" + (t.erledigt ? " erledigt" : ""));
+    e.tabIndex = 0;
+    e.dataset.ctx = "termin";
+    e.dataset.id = t.id;
+    e.style.setProperty("--farbe", FARBEN[t.farbe]);
+    e.style.top = `${(t.von - 480) * 0.8}px`;
+    e.style.height = `${Math.max(22, (t.bis - t.von) * 0.8 - 2)}px`;
+    e.append(el("b", null, t.titel), el("span", null, `${hhmm(t.von)} bis ${hhmm(t.bis)}${t.ort ? ", " + t.ort : ""}`));
+    r.append(e);
+  }
+}
+function zeichneBoard() {
+  const b = $("board");
+  b.replaceChildren();
+  for (const s of D.spalten) {
+    const sp = el("div", "spalte");
+    const kopf = el("h3", null, s.titel);
+    kopf.tabIndex = 0;
+    kopf.dataset.ctx = "spalte";
+    kopf.dataset.id = s.id;
+    kopf.style.setProperty("--farbe", FARBEN[s.farbe]);
+    const karten = D.karten.filter((k) => k.spalte === s.id);
+    kopf.append(el("small", null, String(karten.length)));
+    sp.append(kopf);
+    for (const k of karten) {
+      const c = el("div", "karte" + (k.erledigt ? " erledigt" : ""));
+      c.tabIndex = 0;
+      c.dataset.ctx = "karte";
+      c.dataset.id = k.id;
+      c.append(el("b", null, k.titel));
+      const info = [k.faellig ? `fällig ${k.faellig}` : "", k.dauer ? `${k.dauer} Min.` : ""].filter(Boolean).join(" · ");
+      if (k.prio || info) { const z = el("span", null, info); if (k.prio) z.prepend(Object.assign(el("span", "prio", "!".repeat(k.prio) + (info ? " " : "")), {})); c.append(z); }
+      sp.append(c);
+    }
+    b.append(sp);
+  }
+}
+function zeichneMails() {
+  const u = $("mails");
+  u.replaceChildren();
+  for (const m of D.mails) {
+    const li = el("li", (m.gelesen ? "gelesen" : "") + (m.archiv ? " archiv" : ""));
+    li.tabIndex = 0;
+    li.dataset.ctx = "mail";
+    li.dataset.id = m.id;
+    li.append(el("b", null, m.von), el("span", null, m.betreff), el("span", null, m.vorschau));
+    u.append(li);
+  }
+}
+const zeichne = () => { zeichneTag(); zeichneBoard(); zeichneMails(); };
+zeichne();
+
+// ---------- Befehle (wie sie der Planer registrieren würde) ----------
+const ansicht = (titel, k) => ({ id: `kal.${k.toLowerCase()}`, titel, gruppe: "Kalender", kuerzel: k, stichworte: ["Ansicht"], ausfuehren: () => log(`Kalender: ${titel}`) });
+const befehle = [
+  { id: "nav.kalender", titel: "Zum Kalender", gruppe: "Navigation", kuerzel: "1", ausfuehren: () => { log("Bereich Kalender"); $("raster").focus(); } },
+  { id: "nav.planer", titel: "Zum Planer", gruppe: "Navigation", kuerzel: "2", ausfuehren: () => { log("Bereich Planer"); $("board").querySelector(".karte")?.focus(); } },
+  { id: "nav.mail", titel: "Zur Mail", gruppe: "Navigation", kuerzel: "G", ausfuehren: () => { log("Bereich Mail"); $("mails").firstChild?.focus(); } },
+  { id: "nav.meintag", titel: "Mein Tag", gruppe: "Navigation", ausfuehren: () => log("Planer: Mein Tag") },
+  { id: "kal.heute", titel: "Heute", gruppe: "Kalender", kuerzel: "T", stichworte: ["jetzt"], ausfuehren: () => log("Kalender: Heute") },
+  ansicht("Tagesansicht", "D"), ansicht("Wochenansicht", "W"), ansicht("Monatsansicht", "M"),
+  { id: "kal.neu", titel: "Neuer Termin", gruppe: "Kalender", kuerzel: "C", stichworte: ["anlegen", "Ereignis"], symbol: "plus", ausfuehren: () => log("Fenster „Neuer Termin“") },
+  { id: "kal.springen", titel: "Zu Datum springen", gruppe: "Kalender", stichworte: ["gehe zu", "Datum"], symbol: "springen", ausfuehren: () => bz.oeffnen("gehe zu ") },
+  { id: "pl.karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", stichworte: ["Aufgabe", "anlegen"], symbol: "plus", ausfuehren: () => bz.oeffnen("Aufgabe ") },
+  { id: "pl.plan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => log("Planer: Neuer Plan") },
+  { id: "pl.tag", titel: "Tag planen", gruppe: "Planer", kuerzel: "P", stichworte: ["einplanen", "automatisch"], symbol: "uhr", ausfuehren: () => log("Planer: Tag planen") },
+  { id: "pl.board", titel: "Board anzeigen", gruppe: "Planer", ausfuehren: () => log("Planer: Board") },
+  { id: "pl.raster", titel: "Raster anzeigen", gruppe: "Planer", stichworte: ["Tabelle"], ausfuehren: () => log("Planer: Raster") },
+  { id: "mail.neu", titel: "Neue Mail schreiben", gruppe: "Mail", kuerzel: "C", stichworte: ["verfassen"], symbol: "bearbeiten", ausfuehren: () => log("Mail: Schreiben") },
+  { id: "mail.suchen", titel: "In Mails suchen", gruppe: "Mail", kuerzel: "/", symbol: "suche", ausfuehren: () => log("Mail: Suche") },
+  { id: "ein.dunkel", titel: "Dunkles Design", gruppe: "Einstellungen", stichworte: ["Farben", "Thema", "Nacht"], sichtbar: () => root.dataset.theme !== "dark", ausfuehren: () => setzeThema("dark") },
+  { id: "ein.hell", titel: "Helles Design", gruppe: "Einstellungen", stichworte: ["Farben", "Thema", "Tag"], sichtbar: () => root.dataset.theme !== "light", ausfuehren: () => setzeThema("light") },
+  { id: "ein.akzent", titel: "Akzentfarbe wechseln", gruppe: "Einstellungen", stichworte: ["Farbe", "Violett", "Blau", "Magenta"], symbol: "farbe", ausfuehren: () => { const w = ["violett", "", "magenta"]; const i = (w.indexOf(root.dataset.accent ?? "") + 1) % 3; setzeAkzent(w[i]); } },
+  { id: "ein.tasten", titel: "Tastenkürzel anzeigen", gruppe: "Einstellungen", kuerzel: "?", ausfuehren: () => log("Fenster Tastenkürzel") },
+];
+
+// Suche über Termine, Karten und Mails (der Planer würde hier seine echten Daten durchsuchen)
+async function suche(text) {
+  await new Promise((r) => setTimeout(r, 60)); // wie eine kleine Wartezeit
+  return [
+    ...filtere(D.termine, text, (t) => t.titel, { max: 4, stichworteVon: (t) => t.ort }).map((t) => ({ titel: t.titel, untertitel: `heute, ${hhmm(t.von)} bis ${hhmm(t.bis)}`, gruppe: "Termine", ausfuehren: () => { log(`Termin öffnen: ${t.titel}`); document.querySelector(`[data-id="${t.id}"]`)?.focus(); } })),
+    ...filtere(D.karten, text, (k) => k.titel, { max: 4 }).map((k) => ({ titel: k.titel, untertitel: `Umzug · ${D.spalten.find((s) => s.id === k.spalte).titel}`, gruppe: "Karten", ausfuehren: () => { log(`Karte öffnen: ${k.titel}`); document.querySelector(`[data-id="${k.id}"]`)?.focus(); } })),
+    ...filtere(D.mails, text, (m) => m.betreff, { max: 4, stichworteVon: (m) => [m.von, m.vorschau] }).map((m) => ({ titel: m.betreff, untertitel: m.von, gruppe: "Mails", ausfuehren: () => { log(`Mail öffnen: ${m.betreff}`); document.querySelector(`[data-id="${m.id}"]`)?.focus(); } })),
+  ];
+}
+
+const bz = mountBefehle({
+  befehle,
+  suche,
+  theme: null,
+  anlegen: (o) => {
+    log(o.art === "termin" ? "Termin anlegen" : "Aufgabe anlegen", o);
+    if (o.art === "aufgabe") { D.karten.push({ id: "k" + Date.now(), titel: o.titel, spalte: "s1", prio: o.prio, faellig: o.faellig, dauer: o.dauer }); zeichneBoard(); }
+    else if (!o.ganztags) { const [h, m] = o.start.slice(11, 16).split(":").map(Number); const v = h * 60 + m; D.termine.push({ id: "t" + Date.now(), titel: o.titel, von: v, bis: v + o.dauer, farbe: "violett" }); zeichneTag(); }
+  },
+  springen: (tag) => { log(`Kalender springt zu ${tag}`); D.tag = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(tag + "T12:00:00Z")); zeichneTag(); },
+});
+window.__bz = bz;
+$("oeffnen").onclick = () => bz.oeffnen();
+
+function setzeThema(t) { root.dataset.theme = t; $("thema").value = t; log(`Design: ${t}`); }
+function setzeAkzent(a) { if (a) root.dataset.accent = a; else root.removeAttribute("data-accent"); $("akzent").value = a; log(`Akzent: ${a || "blau"}`); }
+$("thema").onchange = (e) => setzeThema(e.target.value);
+$("akzent").onchange = (e) => setzeAkzent(e.target.value);
+
+// ---------- Rechtsklick-Menüs (Vorschlag für den Planer) ----------
+const farbMenue = (ziel, neuZeichnen) => Object.entries(FARBEN).map(([name, hex]) => ({
+  titel: name[0].toUpperCase() + name.slice(1), haken: ziel.farbe === name,
+  ausfuehren: () => { ziel.farbe = name; log(`Farbe ${name}: ${ziel.titel}`); neuZeichnen(); },
+}));
+const spaltenMenue = (k) => D.spalten.map((s) => ({ titel: s.titel, haken: k.spalte === s.id, deaktiviert: k.spalte === s.id, ausfuehren: () => { k.spalte = s.id; log(`Karte verschoben nach ${s.titel}: ${k.titel}`); zeichneBoard(); } }));
+
+const MENUES = {
+  termin: (t) => [
+    { titel: "Öffnen", symbol: "bearbeiten", kuerzel: "Enter", ausfuehren: () => log(`Termin öffnen: ${t.titel}`) },
+    { titel: "Duplizieren", symbol: "kopieren", kuerzel: "Strg+D", ausfuehren: () => { D.termine.push({ ...t, id: t.id + "k", titel: t.titel + " (Kopie)", von: t.bis, bis: t.bis + (t.bis - t.von) }); log(`Dupliziert: ${t.titel}`); zeichneTag(); } },
+    { titel: "Verschieben", symbol: "verschieben", untermenue: [
+      { titel: "15 Minuten später", ausfuehren: () => { t.von += 15; t.bis += 15; zeichneTag(); log(`+15 Min.: ${t.titel}`); } },
+      { titel: "1 Stunde später", ausfuehren: () => { t.von += 60; t.bis += 60; zeichneTag(); log(`+1 Std.: ${t.titel}`); } },
+      { titel: "Auf morgen", ausfuehren: () => log(`Auf morgen: ${t.titel}`) },
+      { titel: "Auf nächste Woche", ausfuehren: () => log(`Auf nächste Woche: ${t.titel}`) },
+    ] },
+    { titel: "Farbe", symbol: "farbe", untermenue: () => farbMenue(t, zeichneTag) },
+    { titel: "Kalender", symbol: "kalender", untermenue: [{ titel: "Privat", haken: true }, { titel: "Arbeit", haken: false, ausfuehren: () => log(`Kalender Arbeit: ${t.titel}`) }, { titel: "Feiertage", deaktiviert: true }] },
+    { titel: "Als erledigt markieren", symbol: "erledigt", deaktiviert: !t.block, ausfuehren: () => { t.erledigt = true; zeichneTag(); log(`Erledigt: ${t.titel}`); } },
+    { titel: "Meet-Link kopieren", symbol: "link", deaktiviert: true },
+    "-",
+    { titel: "Löschen", symbol: "loeschen", kuerzel: "Entf", gefahr: true, ausfuehren: () => log(`Rückfrage „Termin löschen?“: ${t.titel}`) },
+  ],
+  zeit: (_, ev) => {
+    const r = $("raster").getBoundingClientRect();
+    const y = typeof ev.clientY === "number" && ev.clientY > 0 ? ev.clientY - r.top : 0;
+    const m = 480 + Math.max(0, Math.floor(y / 0.8 / 15) * 15);
+    const um = hhmm(Math.min(m, 19 * 60));
+    return [
+      { titel: `Neuer Termin um ${um}`, symbol: "plus", kuerzel: "C", ausfuehren: () => log(`Neuer Termin um ${um}`) },
+      { titel: `Fokuszeit um ${um}`, symbol: "uhr", ausfuehren: () => log(`Zeitblock um ${um}`) },
+      { titel: "Karte hier einplanen", symbol: "karte", untermenue: () => D.karten.filter((k) => !k.erledigt).map((k) => ({ titel: k.titel, ausfuehren: () => log(`Karte eingeplant um ${um}: ${k.titel}`) })) },
+      "-",
+      { titel: "Einfügen", symbol: "kopieren", kuerzel: "Strg+V", deaktiviert: true },
+      { titel: "Gehe zu Datum …", symbol: "springen", ausfuehren: () => bz.oeffnen("gehe zu ") },
+    ];
+  },
+  karte: (k) => [
+    { titel: "Öffnen", symbol: "bearbeiten", kuerzel: "Enter", ausfuehren: () => log(`Karte öffnen: ${k.titel}`) },
+    { titel: k.erledigt ? "Wieder öffnen" : "Erledigt", symbol: "erledigt", ausfuehren: () => { k.erledigt = !k.erledigt; if (k.erledigt) k.spalte = "s3"; zeichneBoard(); log(`${k.erledigt ? "Erledigt" : "Offen"}: ${k.titel}`); } },
+    { titel: "Zeit im Kalender blocken", symbol: "uhr", ausfuehren: () => log(`Zeitblock für Karte: ${k.titel}`) },
+    { titel: "Fälligkeit", symbol: "kalender", untermenue: ["heute", "morgen", "nächste Woche"].map((f) => ({ titel: f[0].toUpperCase() + f.slice(1), haken: k.faellig === f, ausfuehren: () => { k.faellig = f; zeichneBoard(); log(`Fällig ${f}: ${k.titel}`); } })).concat(["-", { titel: "Ohne Datum", ausfuehren: () => { k.faellig = null; zeichneBoard(); } }]) },
+    { titel: "Priorität", symbol: "flagge", untermenue: [["Dringend", 3], ["Wichtig", 2], ["Mittel", 1], ["Niedrig", 0]].map(([n, p]) => ({ titel: n, haken: (k.prio || 0) === p, ausfuehren: () => { k.prio = p; zeichneBoard(); log(`Priorität ${n}: ${k.titel}`); } })) },
+    { titel: "In Spalte verschieben", symbol: "verschieben", untermenue: () => spaltenMenue(k) },
+    { titel: "Kopie anlegen", symbol: "kopieren", ausfuehren: () => { D.karten.push({ ...k, id: k.id + "k", titel: k.titel + " (Kopie)" }); zeichneBoard(); } },
+    "-",
+    { titel: "Löschen", symbol: "loeschen", gefahr: true, kuerzel: "Entf", ausfuehren: () => log(`Rückfrage „Karte löschen?“: ${k.titel}`) },
+  ],
+  spalte: (s) => [
+    { titel: "Karte hinzufügen", symbol: "plus", ausfuehren: () => bz.oeffnen("Aufgabe ") },
+    { titel: "Umbenennen", symbol: "bearbeiten", kuerzel: "F2", ausfuehren: () => log(`Spalte umbenennen: ${s.titel}`) },
+    { titel: "Farbe", symbol: "farbe", untermenue: () => farbMenue(s, zeichneBoard) },
+    { titel: "Nach links", symbol: "navigation", deaktiviert: D.spalten[0] === s, ausfuehren: () => { const i = D.spalten.indexOf(s); D.spalten.splice(i - 1, 0, D.spalten.splice(i, 1)[0]); zeichneBoard(); } },
+    { titel: "Nach rechts", symbol: "navigation", deaktiviert: D.spalten.at(-1) === s, ausfuehren: () => { const i = D.spalten.indexOf(s); D.spalten.splice(i + 1, 0, D.spalten.splice(i, 1)[0]); zeichneBoard(); } },
+    { titel: "Alle Karten erledigt", symbol: "erledigt", deaktiviert: !D.karten.some((k) => k.spalte === s.id && !k.erledigt), ausfuehren: () => { D.karten.filter((k) => k.spalte === s.id).forEach((k) => { k.erledigt = true; }); zeichneBoard(); } },
+    "-",
+    { titel: "Spalte löschen", symbol: "loeschen", gefahr: true, ausfuehren: () => log(`Rückfrage „Spalte löschen?“: ${s.titel}`) },
+  ],
+  mail: (m) => [
+    { titel: "Antworten", symbol: "antworten", kuerzel: "R", ausfuehren: () => log(`Antworten: ${m.betreff}`) },
+    { titel: m.gelesen ? "Als ungelesen markieren" : "Als gelesen markieren", symbol: "mail", kuerzel: m.gelesen ? "Umschalt+U" : "Umschalt+I", ausfuehren: () => { m.gelesen = !m.gelesen; zeichneMails(); } },
+    { titel: "Archivieren", symbol: "archiv", kuerzel: "E", ausfuehren: () => { m.archiv = true; zeichneMails(); log(`Archiviert: ${m.betreff}`); } },
+    { titel: "Labels", symbol: "flagge", untermenue: [{ titel: "Umzug", haken: true }, { titel: "Rechnungen", haken: false }, { titel: "Privat", haken: false }] },
+    "-",
+    { titel: "Als Karte anlegen", symbol: "karte", untermenue: () => D.spalten.map((s) => ({ titel: `Umzug · ${s.titel}`, ausfuehren: () => { D.karten.push({ id: "k" + Date.now(), titel: m.betreff, spalte: s.id }); zeichneBoard(); log(`Karte aus Mail: ${m.betreff}`); } })) },
+    { titel: "Als Termin anlegen", symbol: "termin", ausfuehren: () => bz.oeffnen(m.betreff + " ") },
+    "-",
+    { titel: "In den Papierkorb", symbol: "loeschen", gefahr: true, kuerzel: "#", ausfuehren: () => log(`Papierkorb (mit Rückgängig): ${m.betreff}`) },
+  ],
+};
+const finde = (art, id) => ({ termin: D.termine, karte: D.karten, spalte: D.spalten, mail: D.mails })[art]?.find((x) => x.id === id);
+
+document.addEventListener("contextmenu", (ev) => {
+  const ziel = ev.target.closest("[data-ctx]");
+  if (!ziel) return;
+  const art = ziel.dataset.ctx;
+  kontextmenue(ev, MENUES[art](finde(art, ziel.dataset.id), ev));
+});
+// Umschalt+F10 löst in manchen Browsern kein contextmenu aus: selbst nachreichen
+document.addEventListener("keydown", (ev) => {
+  if (!(ev.key === "F10" && ev.shiftKey)) return;
+  const ziel = document.activeElement?.closest?.("[data-ctx]");
+  if (!ziel) return;
+  ev.preventDefault();
+  const art = ziel.dataset.ctx;
+  kontextmenue(ziel, MENUES[art](finde(art, ziel.dataset.id), {}));
+});
+log("Bereit. Strg+K drücken oder rechts klicken.");
+void SYMBOLE;
+</script>
+</body>
+</html>
