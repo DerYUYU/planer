@@ -392,6 +392,74 @@ try {
   await shot("25-rechtsklick-termin");
   await key("Escape"); await wait(200);
 
+  // ---------- Lange Texte und kleine Felder (Befund 04.12.2026) ----------
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await evalJs(`(async () => {
+    const pad = (n) => String(n).padStart(2, "0"); const d0 = new Date(); d0.setDate(d0.getDate() - ((d0.getDay() + 6) % 7) + 7);
+    const day = (i) => { const d = new Date(d0); d.setDate(d0.getDate() + i); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+    const mcp = await claude.use("mcp");
+    const mk = (i, a, b, summary, description) => mcp.callTool("Google Calendar", "create_event", { calendarId: "haupt@example.org", summary, startTime: day(i) + "T" + a + ":00", endTime: day(i) + "T" + b + ":00", description });
+    await mk(0, "16:00", "17:00", "IQ Capital: Regeln aus dem eigenen Dashboard abschreiben", "Zeitblock aus dem Planer\\n\\n[planer:tblocklang]");
+    await mk(0, "17:15", "18:00", "Trading Journal: Woche auswerten und ins Vault übertragen");
+    await mk(1, "12:00", "12:30", "Telefonat mit Steuerberaterin wegen Vorauszahlung");
+    await mk(1, "13:00", "13:15", "Kurzer Abgleich Kalender und Planer");
+    const db = await claude.use("db"); const P = "data/users/pruefer/planer/tasks/";
+    const texts = ["App neu öffnen, Rechte inkl. Google Calendar erlauben", "Finanzen-Reiter öffnen und Konten prüfen", "Buchung anlegen und wieder löschen", "Monatsübersicht mit echten Zahlen vergleichen", "Export als CSV testen", "Freigabe melden"];
+    await db.doc(P + "tchecklang").set({ title: "Etappe 3 (Finanzen) in der App testen und freigeben", plan: "eingang", prio: 2, done: false, createdAt: Date.now(), showChecklist: true, due: day(2), checklist: texts.map((text, i) => ({ id: "c" + i, text, done: false })) });
+    await db.doc(P + "tblocklang").set({ title: "IQ Capital: Regeln aus dem eigenen Dashboard abschreiben", plan: "eingang", prio: 2, done: false, createdAt: Date.now() - 5, due: day(0) });
+  })()`);
+  await wait(500);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  await key("w"); await wait(200); await key("k"); await wait(800);
+  await evalJs("document.querySelector('.wk-scroll').scrollTop = 11 * 64"); await wait(150);
+  const lang = await evalJs(`[...document.querySelectorAll('.ev:not(.prev)')].filter((x) => /IQ Capital: Regeln|Trading Journal|Telefonat mit Steuer|Kurzer Abgleich/.test(x.textContent)).map((x) => {
+    const r = x.getBoundingClientRect(), b = x.querySelector('b').getBoundingClientRect(), sp = x.querySelector(':scope > span').getBoundingClientRect(), lh = parseFloat(getComputedStyle(x).lineHeight);
+    return { t: x.querySelector('b').textContent.slice(0, 14), min: Math.round((r.height + 2) * 60 / 64), fs: parseFloat(getComputedStyle(x).fontSize),
+      titel: b.height >= lh - 1 && b.bottom <= r.bottom + 0.5, zeit: sp.width > 20 && sp.top >= r.top - 0.5 && sp.bottom <= r.bottom + 0.5 && sp.right <= r.right + 0.5, zeilen: Math.round(b.height / lh) };
+  })`);
+  ok("Lange Termine: Titel sichtbar, ab 30 Min. auch die Uhrzeit, mindestens 12 px", lang.length === 4 && lang.every((e) => e.fs >= 12 && e.titel && (e.min < 30 || e.zeit)), JSON.stringify(lang));
+  ok("Lange Termine: Titel bricht ab 45 Min. um", lang.filter((e) => e.min >= 45).length === 2 && lang.filter((e) => e.min >= 45).every((e) => e.zeilen >= 2), JSON.stringify(lang));
+  const dues = await evalJs("[...document.querySelectorAll('.wk-all .chip.due')].map((n) => n.textContent)");
+  ok("Fällig am Tag des Zeitblocks: keine zweite Marke in der Ganztagszeile", dues.some((t) => t.includes("Etappe 3")) && !dues.some((t) => t.includes("IQ Capital")), JSON.stringify(dues));
+  const kwInfo = await evalJs(`(() => { const lab = document.querySelector('.wk-all .wk-lab'), hr = document.querySelector('.hours span'), kw = document.querySelector('.wk-head .kw');
+    const r = kw.getBoundingClientRect(), g = document.querySelector('.hours').getBoundingClientRect(), lr = lab.getBoundingClientRect(), tr = document.createRange(); tr.selectNodeContents(lab); const tx = tr.getBoundingClientRect();
+    return { kw: kw.textContent, kwFs: parseFloat(getComputedStyle(kw).fontSize), ueberZeitspalte: r.left >= g.left - 1 && r.right <= g.right + 1,
+      lab: lab.textContent, ganz: lab.scrollWidth <= lab.clientWidth && lr.left >= g.left - 1, rechts: Math.round(lr.right - tx.right), links: Math.round(tx.left - g.left), labFs: getComputedStyle(lab).fontSize, stundenFs: getComputedStyle(hr).fontSize,
+      kwTermine: [...document.querySelectorAll('.chip, .ev')].filter((n) => n.textContent.includes('Kalenderwoche')).length,
+      erwartet: (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 10); const j = new Date(d.getFullYear(), 0, 4); return 'KW ' + (1 + Math.round((d - j) / 864e5 - 3 + ((j.getDay() + 6) % 7)) / 7 | 0); })() }; })()`);
+  ok("KW oben links über der Zeitspalte, selbst berechnet", kwInfo.kw === kwInfo.erwartet && kwInfo.kwFs >= 12 && kwInfo.ueberZeitspalte, JSON.stringify(kwInfo));
+  ok("Termine aus „Kalenderwochen“ nicht im Raster", kwInfo.kwTermine === 0, JSON.stringify(kwInfo));
+  ok("„ganztags“ ganz lesbar und rechtsbündig wie die Uhrzeiten", kwInfo.lab === "ganztags" && kwInfo.ganz && kwInfo.rechts <= 10 && kwInfo.links >= 8 && kwInfo.labFs === kwInfo.stundenFs && parseFloat(kwInfo.labFs) >= 12, JSON.stringify(kwInfo));
+  await shot("26-woche-lange-termine");
+  await key("m"); await wait(400);
+  ok("Monat: KW je Zeile, keine „Kalenderwoche“-Termine", (await evalJs("document.querySelectorAll('.mc .mkw').length === 6 && ![...document.querySelectorAll('.mo-grid .chip')].some((n) => n.textContent.includes('Kalenderwoche'))")) === true);
+  await key("t"); await wait(300); await key("a"); await wait(400);
+  ok("Terminliste: KW im Tageskopf, keine „Kalenderwoche“-Termine", (await evalJs("document.querySelectorAll('.ag-day .kwtag').length >= 1 && ![...document.querySelectorAll('.ag-row')].some((n) => n.textContent.includes('Kalenderwoche'))")) === true);
+  await key("w"); await wait(300);
+  await evalJs("document.getElementById('a-planer').click()"); await wait(400);
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()"); await wait(400);
+  await evalJs("document.getElementById('pv-board').click()"); await wait(400);
+  const kl = await evalJs(`(() => { const c = [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Etappe 3 (Finanzen)')); if (!c) return null;
+    const li = [...c.querySelectorAll('.kcl > li')].map((n) => { const r = n.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; });
+    const m = c.querySelector('.kcl .more'); return { li, pos: m && getComputedStyle(m).position, more: m?.textContent }; })()`);
+  ok("Checkliste auf der Karte: Zeilen überlagern sich nicht", !!kl && kl.li.length === 6 && kl.pos === "static" && kl.more === "1 weitere" && kl.li.every((x, i) => i === 0 || x[0] >= kl.li[i - 1][1]), JSON.stringify(kl));
+  await shot("27-karte-lange-checkliste");
+  // rest: Platz für Pfeil oder Kalender-Knopf
+  const zuSchmal = (sel, probe, rest) => evalJs(`(() => { const cv = document.createElement('canvas').getContext('2d');
+    return [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => e.getClientRects().length).map((e) => { const s = getComputedStyle(e); cv.font = s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily;
+      const t = e.tagName === 'SELECT' ? e.selectedOptions[0]?.text || '' : ${JSON.stringify(probe)}; return { t, w: e.clientWidth, need: Math.ceil(cv.measureText(t).width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + ${rest}) }; }).filter((x) => x.need > x.w); })()`);
+  await evalJs("document.getElementById('pv-raster').click()"); await wait(400);
+  const rs = await zuSchmal(".kgrid td select", "", 8);
+  ok("Raster bei 1440: Auswahlfelder zeigen ihren Wert ganz", rs.length === 0, JSON.stringify(rs));
+  await shot("28-raster-1440");
+  await evalJs("document.getElementById('pv-board').click()"); await wait(400);
+  await evalJs("(() => { const n = [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Etappe 3 (Finanzen)')); n.focus(); n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()"); await wait(500);
+  const ks = [...await zuSchmal("dialog.kdlg[open] .k-side select", "", 8), ...await zuSchmal("dialog.kdlg[open] .k-side input[type=date]", "dd.mm.yyyy", 24)];
+  ok("Kartendetails: Auswahl- und Datumsfelder lesbar", ks.length === 0, JSON.stringify(ks));
+  await shot("29-kartendetails-1440");
+  await klick("#k-close");
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });

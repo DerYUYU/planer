@@ -11,6 +11,7 @@
     { id: "haupt@example.org", summary: "Mein Kalender", timeZone: "Europe/Berlin" },
     { id: "arbeit@group.calendar.google.com", summary: "Arbeit", timeZone: "Europe/Berlin" },
     { id: "de.german#holiday@group.v.calendar.google.com", summary: "Feiertage in Deutschland", timeZone: "Europe/Berlin" },
+    { id: "e_2_de#weeknum@group.v.calendar.google.com", summary: "Kalenderwochen", timeZone: "Europe/Berlin" },
   ];
   let n = 0;
   const ev = (cal, summary, s, e, extra = {}) => ({ cal, id: "m" + (++n), summary, start: s.length > 10 ? { dateTime: s } : { date: s }, end: e.length > 10 ? { dateTime: e } : { date: e }, organizer: { self: cal !== cals[2].id }, htmlLink: "https://calendar.google.com/", status: "confirmed", ...extra });
@@ -28,6 +29,9 @@
     ev(cals[2].id, "Gedenktag", day(5), day(6)),
     ev(cals[0].id, "Einladung von jemand anderem", t(4, 16), t(4, 17), { organizer: { self: false }, attendees: [{ email: "x@example.org", self: true, responseStatus: "declined" }] }),
   ];
+  // Abonnierter Kalender „Kalenderwochen“ wie bei Google: ein Ganztagstermin je Woche (soll im Raster nicht erscheinen)
+  const kw = (i) => { const d = new Date(mon); d.setDate(mon.getDate() + i + 3); const j = new Date(d.getFullYear(), 0, 4); return 1 + Math.round((d - j) / 864e5 - 3 + ((j.getDay() + 6) % 7)) / 7 | 0; };
+  for (let w = -7; w <= 35; w += 7) events.push(ev(cals[3].id, `Kalenderwoche ${kw(w)} ${day(w).slice(0, 4)}`, day(w), day(w + 7), { organizer: { self: false } }));
   const log = (window.__writes = []);
   const answer = (payload) => ({ content: [{ type: "text", text: JSON.stringify(payload) }], payload });
   const tools = {

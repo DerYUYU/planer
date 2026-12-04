@@ -42,7 +42,7 @@
 .pb-leer{padding:22px 12px;text-align:center;color:var(--pb-mute)}
 .pb-fuss{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:8px 14px;border-top:1px solid var(--pb-line);color:var(--pb-mute);font-size:12px}
 .pb-fuss span{display:inline-flex;align-items:center;gap:4px}
-.pb-fuss kbd{min-width:18px;height:18px;padding:0 4px;font-size:11px}
+.pb-fuss kbd{min-width:18px;height:18px;padding:0 4px;font-size:12px}
 .pb-tipp{margin-left:auto}
 .pb-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-width:600px){.pb-schicht{padding-top:12px}.pb-tipp,.pb-esc{display:none!important}.pb-fenster{max-height:calc(100% - 8px)}}
@@ -55,7 +55,7 @@
 .pb-mz .pb-sym{width:16px;height:16px;color:var(--pb-mute)}
 .pb-mz>.pb-sym:last-child{margin-left:auto;width:14px;height:14px}
 .pb-mtitel{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pb-mz .pb-tasten kbd{height:20px;min-width:20px;font-size:11px}
+.pb-mz .pb-tasten kbd{height:20px;min-width:20px;font-size:12px}
 .pb-mz.aktiv,.pb-mz.offen{background:var(--pb-hover)}
 .pb-mz.aktiv:focus-visible{box-shadow:inset 0 0 0 2px var(--pb-acc)}
 .pb-mz.aktiv .pb-sym{color:var(--pb-ink)}

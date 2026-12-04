@@ -92,10 +92,13 @@ const guests = (e) => guestList(e).length > 0;
 const selfAtt = (e) => (e.raw?.attendees || []).find((a) => a?.self);
 const declined = (e) => selfAtt(e)?.responseStatus === "declined";
 const calName = (id) => String(S.cals.find((c) => c.id === id)?.summary ?? "Kalender");
-/** Geladene Termine der sichtbaren Kalender. shown: so, wie sie gezeichnet werden (ohne abgesagte, wenn ausgeschaltet). */
+/** Abonnierter Google-Kalender „Kalenderwochen“: die KW rechnet der Planer selbst und zeigt sie in der Ecke. */
+const isWeekNumCal = (id) => /#weeknum@group\.v\.calendar\.google\.com$/.test(String(id));
+/** Geladene Termine der sichtbaren Kalender. shown: so, wie sie gezeichnet werden (ohne abgesagte, wenn ausgeschaltet,
+ *  ohne die Termine aus „Kalenderwochen“). */
 const allEvents = (shown) => {
   const out = [];
-  for (const c of S.cals) if (!hidden(c.id)) for (const e of S.data.get(c.id)?.events || []) if (!shown || pref.showDeclined !== false || !declined(e)) out.push(e);
+  for (const c of S.cals) if (!hidden(c.id) && !(shown && isWeekNumCal(c.id))) for (const e of S.data.get(c.id)?.events || []) if (!shown || pref.showDeclined !== false || !declined(e)) out.push(e);
   return out;
 };
 const findEv = (key) => { const [calId] = key.split("|"); return (S.data.get(calId)?.events || []).find((e) => e.key === key); };
@@ -351,15 +354,17 @@ function render() {
   $("v-x").textContent = `${pref.ndays.slice(1)} Tage`;
   const { from, days } = z.viewRange(S.view, S.anchor);
   const t = $("title");
-  t.textContent = "";
+  t.textContent = ""; t.removeAttribute("title");
   if (S.view === "monat") t.append(fmtD(S.anchor, { month: "long", year: "numeric" }));
-  else if (S.view === "tag") t.append(fmtD(S.anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+  else if (S.view === "tag") { // kurz, damit er neben den Knöpfen nicht abgeschnitten wird; ganz im Tooltip
+    t.append(fmtD(S.anchor, { weekday: "short", day: "numeric", month: "long", ...(S.anchor.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "numeric" }) }));
+    t.title = fmtD(S.anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  }
   else {
     const last = z.addDays(from, days - 1);
     const yr = (k) => (k.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "numeric" });
     t.append(from.slice(0, 7) === last.slice(0, 7) ? fmtD(from, { month: "long", year: "numeric" })
       : `${fmtD(from, { month: "short", ...(from.slice(0, 4) === last.slice(0, 4) ? {} : yr(from)) })} – ${fmtD(last, { month: "short", ...yr(last) })}`);
-    if (S.view === "woche") t.append(el("small", null, "KW " + z.isoWeek(from)));
   }
   renderMini();
   if (!isArea("kalender")) return; // ausgeblendet nicht zeichnen, beim Wechsel wird nachgeholt
@@ -509,12 +514,24 @@ function dueChip(c, cls) {
 }
 const dueCards = (from, days) => (pref.showDue === false ? [] : planer?.dueCards(from, days) || []);
 
+/** Terminblock nach Höhe einrichten (12 px Schrift, 14 px Zeile, 1 px Rahmen): ab zwei Zeilen
+ *  (30 Minuten) bricht der Titel um und die Uhrzeit steht in der letzten Zeile, was übrig bleibt
+ *  (höchstens 3 px) wird Abstand oben. Darunter Titel und Uhrzeit in einer Zeile, der Titel zuerst. */
+function fitEv(box, h) {
+  const lines = Math.floor((h - 2) / 14);
+  if (lines < 2) { box.classList.add("short"); return true; }
+  box.style.setProperty("--tl", lines - 1);
+  box.style.paddingTop = `${Math.min(3, h - 2 - lines * 14)}px`;
+  return false;
+}
+
 function renderWeek(v, days) {
   const n = days.length;
   const wk = el("div", "wk");
   wk.style.setProperty("--n", n);
   const head = el("div", "wk-head");
-  head.append(el("div", "kw", ""));
+  const w1 = z.isoWeek(days[0]), w2 = z.isoWeek(days[days.length - 1]);
+  head.append(el("div", "kw", w1 === w2 ? `KW ${w1}` : `KW ${w1}–${w2}`));
   days.forEach((k) => {
     const b = el("button", "dh" + (k === S.today ? " today" : ""));
     b.type = "button"; b.dataset.k = k;
@@ -523,7 +540,7 @@ function renderWeek(v, days) {
     head.append(b);
   });
   const all = el("div", "wk-all");
-  all.append(el("div", "lab", "ganztags"));
+  all.append(el("div", "wk-lab", "ganztags"));
   const alls = el("div", "alls");
   alls.style.setProperty("--n", n);
   for (let i = 0; i < n; i++) alls.append(el("div", "cell"));
@@ -589,8 +606,8 @@ function renderWeek(v, days) {
       box.style.left = `calc(${(L.col / L.cols) * 100}% + 1px)`;
       box.style.width = `calc(${(span / L.cols) * 100}% - ${L.col + span < L.cols ? 0 : 6}px)`;
       if (L.cols > 1) box.style.zIndex = String(1 + L.col);
-      if (s.to - s.from < 45) box.classList.add("short");
-      box.append(el("b", null, (s.e.title || "(Ohne Titel)") + (s.to - s.from < 45 ? ", " : "")), el("span", null, evTimeText(s.e, s.seg, k)));
+      const one = fitEv(box, h);
+      box.append(el("b", null, (s.e.title || "(Ohne Titel)") + (one ? "," : "")), el("span", null, evTimeText(s.e, s.seg, k)));
       const endsHere = s.to === 1440 ? z.wallToMs(z.addDays(k, 1), 0) >= s.e.endMs : true;
       if (editable(s.e) && s.e.startKey === k && s.seg.from > 0) box.append(el("div", "grip gtop"));
       if (editable(s.e) && endsHere) box.append(el("div", "grip"));
@@ -610,9 +627,11 @@ function renderWeek(v, days) {
       if (!sg) continue;
       const pv = el("div", "ev prev");
       pv.style.top = `${sg.from * PXMIN + 1}px`;
-      pv.style.height = `${Math.max((sg.to - sg.from) * PXMIN, 18) - 2}px`;
+      const ph = Math.max((sg.to - sg.from) * PXMIN, 18) - 2;
+      pv.style.height = `${ph}px`;
       pv.style.left = "1px"; pv.style.width = "calc(100% - 6px)";
-      pv.append(el("b", null, x.title || "(Ohne Titel)"), el("span", null, `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`));
+      const one = fitEv(pv, ph);
+      pv.append(el("b", null, (x.title || "(Ohne Titel)") + (one ? "," : "")), el("span", null, `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`));
       col.append(pv);
     }
     if (k === S.today) { const now = el("div", "now"); now.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`; col.append(now); }
@@ -640,6 +659,7 @@ function renderMonth(v, from) {
     d.type = "button"; d.dataset.k = k;
     d.setAttribute("aria-label", fmtD(k, { weekday: "long", day: "numeric", month: "long" }) + ", Tagesansicht");
     c.append(d);
+    if (i % 7 === 0) c.append(el("span", "mkw", "KW " + z.isoWeek(k)));
     grid.append(c);
   }
   mo.append(head, grid);
@@ -676,7 +696,7 @@ function renderMonth(v, from) {
     }
     hiddenPer.forEach((cnt, d) => {
       if (!cnt) return;
-      const m = el("button", "more", `${cnt} weitere`);
+      const m = el("button", "mmore", `${cnt} weitere`);
       m.type = "button"; m.dataset.k = z.addDays(a, d);
       m.style.left = `calc(${(d / 7) * 100}% + 3px)`;
       m.style.width = `calc(${100 / 7}% - 7px)`;
@@ -878,7 +898,7 @@ view.addEventListener("lostpointercapture", (ev) => { if (S.drag && ev.pointerId
 view.addEventListener("click", (ev) => {
   const due = ev.target.closest(".due");
   if (due?.dataset.card) { planer?.openCard(due.dataset.card); return; }
-  const b = ev.target.closest(".dh, .d, .more");
+  const b = ev.target.closest(".dh, .d, .mmore");
   if (b?.dataset.k) { S.anchor = b.dataset.k; setView("tag"); }
 });
 
@@ -1329,7 +1349,7 @@ function renderAgenda(v, from, days) {
   const box = el("div", "ag");
   const events = allEvents(true);
   const due = dueCards(from, days);
-  let any = false;
+  let any = false, lastWeek = 0;
   for (let i = 0; i < days; i++) {
     const k = z.addDays(from, i);
     const a = z.wallToMs(k, 0), b = z.wallToMs(z.addDays(k, 1), 0);
@@ -1342,6 +1362,7 @@ function renderAgenda(v, from, days) {
     const h = el("h3");
     h.append(el("span", "dn", String(+k.slice(8))), el("span", null, `${fmtD(k, { weekday: "long" })}, ${fmtD(k, { month: "long" })}`));
     if (k === S.today) h.append(el("span", "tag", "Heute"));
+    if (z.isoWeek(k) !== lastWeek) { lastWeek = z.isoWeek(k); h.append(el("span", "kwtag", "KW " + lastWeek)); }
     day.append(h);
     if (!list.length && !dd.length) day.append(el("p", "ag-none", "Keine Termine"));
     for (const c of dd) {

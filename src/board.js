@@ -912,8 +912,13 @@ export function initPlaner(ctx) {
     isBlock: (e) => !!p.taskIdOf(e.raw),
     isDone: (e) => !!T.cards.get(p.taskIdOf(e.raw))?.done,
     orphanInfo: (e) => (p.taskIdOf(e.raw) && !T.cards.has(p.taskIdOf(e.raw)) ? "Zeitblock einer Karte, die es nicht mehr gibt." : ""),
-    /** Offene Karten mit Fälligkeit im Zeitraum, für die Marken im Kalender. */
-    dueCards: (from, days) => P.cards().filter((c) => !c.done && c.due && z.diffDays(from, c.due) >= 0 && z.diffDays(from, c.due) < days)
+    /** Offene Karten mit Fälligkeit im Zeitraum, für die Marken im Kalender. Liegt der
+     *  Zeitblock am Tag der Fälligkeit, zeigt der Block die Karte schon: keine zweite Marke. */
+    dueCards: (from, days) => P.cards().filter((c) => {
+      if (c.done || !c.due || z.diffDays(from, c.due) < 0 || z.diffDays(from, c.due) >= days) return false;
+      const b = P.blockOf(c);
+      return !b || z.dayKey(b.startMs) !== c.due;
+    })
       .map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", due: c.due, late: k.isLate(c, S.today), color: P.plan(c.plan)?.color || k.PLAN_COLORS[0], plan: P.plan(c.plan)?.name || "" })),
   };
 }

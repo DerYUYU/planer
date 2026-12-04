@@ -225,7 +225,7 @@
 .pm-att{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 0 56px;padding:0;list-style:none}
 .pm-att li{display:grid;grid-template-columns:22px 1fr;align-items:center;gap:2px 8px;width:220px;padding:10px 12px;border:1px solid var(--m-line);border-radius:8px;background:var(--m-elev)}
 .pm-att li .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500}
-.pm-att li .ty{grid-column:2;font-size:11px}
+.pm-att li .ty{grid-column:2;font-size:12px}
 .pm-att li .pm-link{grid-column:1/-1;justify-self:start}
 .pm-quick{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 0 56px}
 .pm-quick .pm-btn{min-height:40px;padding:0 20px;border-radius:20px;color:var(--m-mute);font-weight:500}
