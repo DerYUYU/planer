@@ -74,6 +74,9 @@ export function isoWeek(key) {
 /** Sichtbarer Bereich je Ansicht: erster Tag und Anzahl Tage. */
 export function viewRange(view, anchor) {
   if (view === "tag") return { from: anchor, days: 1 };
+  const n = /^t([1-9])$/.exec(view || "");
+  if (n) return { from: anchor, days: +n[1] };
+  if (view === "agenda") return { from: anchor, days: 14 };
   if (view === "monat") return { from: weekStart(monthStart(anchor)), days: 42 };
   return { from: weekStart(anchor), days: 7 };
 }

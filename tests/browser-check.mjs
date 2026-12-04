@@ -188,6 +188,55 @@ try {
   ok("Übernehmen schreibt die Blöcke", nCreate2 === nCreate + prevN, `${nCreate} -> ${nCreate2}`);
   await shot("11-geplant");
 
+  // ---------- Zusatz: feste Listen, Agenda, mehrere Tage, Frames ----------
+  await type("#t-quick", "Steuer prüfen 30m gestern 01.12.");
+  await enter(); await wait(300);
+  await type("#t-quick", "Morgen anrufen 15m morgen");
+  await enter(); await wait(300);
+  const pills = await evalJs("[...document.querySelectorAll('#t-lists .pill')].map((b) => b.textContent)");
+  ok("Feste Listen mit Zählern", pills.some((x) => /^Überfällig1$/.test(x)) && pills.some((x) => /^Morgen1$/.test(x)) && pills.includes("Bald"), JSON.stringify(pills));
+  await evalJs("[...document.querySelectorAll('#t-lists .pill')].find((b) => b.textContent.startsWith('Morgen')).click()");
+  await wait(200);
+  const mrows = await evalJs("[...document.querySelectorAll('#t-list .task .ttl')].map((n) => n.textContent)");
+  ok("Liste Morgen zeigt nur Fälliges von morgen", mrows.length === 1 && mrows[0] === "Morgen anrufen", JSON.stringify(mrows));
+  await evalJs("[...document.querySelectorAll('#t-lists .pill')].find((b) => b.textContent === 'Alle').click()");
+  await evalJs("document.activeElement.blur()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", text: "a" });
+  await wait(400);
+  const ag = await evalJs("({ days: document.querySelectorAll('.ag-day').length, rows: document.querySelectorAll('.ag-row').length, today: !!document.querySelector('.ag-day.today') })");
+  ok("Taste A: Agenda", ag.days >= 1 && ag.rows >= 1 && ag.today, JSON.stringify(ag));
+  await shot("12-agenda");
+  await evalJs("document.querySelector('.ag-row').click()");
+  await wait(200);
+  ok("Agenda: Klick öffnet Termin", (await evalJs("!document.getElementById('d-form').hidden")) === true);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "3", text: "3" });
+  await wait(400);
+  ok("Taste 3: drei Tage", (await evalJs("document.querySelectorAll('.col').length")) === 3 && (await evalJs("document.getElementById('v-x').getAttribute('aria-pressed')")) === "true");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
+  await wait(300);
+  // Frame anlegen: Fokus für die Liste Eingang an allen Tagen 08:00 bis 18:00
+  await evalJs("document.getElementById('b-settings').click()");
+  await wait(200);
+  await evalJs("document.getElementById('st-addframe').click()");
+  await wait(200);
+  await type("#fr-name", "Fokus");
+  await evalJs("document.querySelectorAll('.wdays input').forEach((c) => { c.checked = true; }); document.getElementById('fr-start').value = '08:00'; document.getElementById('fr-end').value = '18:00'; document.getElementById('fr-list').value = 'eingang';");
+  await shot("13-frame");
+  await evalJs("document.getElementById('a-frsave').click()");
+  await wait(400);
+  ok("Frame erscheint gestrichelt im Kalender", (await evalJs("document.querySelectorAll('.frame').length")) === 7);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "p", text: "p" });
+  await wait(300);
+  await evalJs("document.getElementById('a-pauto').click()");
+  await wait(400);
+  const inFrame = await evalJs("[...document.querySelectorAll('.plist li small')].map((n) => n.textContent)");
+  ok("Einplanen nutzt den passenden Frame", inFrame.includes("Fokus"), JSON.stringify(inFrame));
+  await shot("14-frame-plan");
+  await evalJs("document.getElementById('a-pno').click()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await wait(200);
+
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });

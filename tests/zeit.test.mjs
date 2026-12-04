@@ -136,5 +136,7 @@ test("Sichtbereich je Ansicht", () => {
   assert.deepEqual(z.viewRange("woche", "2026-12-04"), { from: "2026-11-30", days: 7 });
   assert.deepEqual(z.viewRange("tag", "2026-12-04"), { from: "2026-12-04", days: 1 });
   assert.deepEqual(z.viewRange("monat", "2026-12-04"), { from: "2026-11-30", days: 42 });
+  assert.deepEqual(z.viewRange("t3", "2026-12-04"), { from: "2026-12-04", days: 3 });
+  assert.deepEqual(z.viewRange("agenda", "2026-12-04"), { from: "2026-12-04", days: 14 });
   assert.deepEqual(z.viewRange("monat", "2027-02-10"), { from: "2027-02-01", days: 42 });
 });

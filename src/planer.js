@@ -42,11 +42,12 @@ export function parseQuick(text, todayKey) {
   if (durMin == null) t = t.replace(/\s\[?(\d{1,3})\s*(?:m|min)\]?(?=\s)/i, (_, m) => { durMin = +m; return " "; });
   t = t.replace(/\s!([1-3])(?=\s)/, (_, p) => { prio = +p; return " "; });
   if (!prio) t = t.replace(/\s(!{1,3})(?=\s)/, (_, p) => { prio = p.length; return " "; });
-  t = t.replace(/\s(heute|morgen|übermorgen)(?=\s)/i, (_, w) => {
-    const k = w.toLowerCase();
+  const words = [...t.matchAll(/\s(heute|morgen|übermorgen)(?=\s)/gi)];
+  if (words.length) {
+    const m = words.at(-1), k = m[1].toLowerCase();
     due = z.addDays(todayKey, k === "heute" ? 0 : k === "morgen" ? 1 : 2);
-    return " ";
-  });
+    t = t.slice(0, m.index) + " " + t.slice(m.index + m[0].length);
+  }
   if (!due) t = t.replace(/\s(\d{1,2})\.(\d{1,2})\.?(\d{2,4})?(?=\s)/, (_, d, m, y) => {
     let year = y ? +y : +todayKey.slice(0, 4);
     if (year < 100) year += 2000;
@@ -67,11 +68,23 @@ export function rank(task, dayKey) {
 }
 const cmp = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
 
+/** Feste Listen aus der Fälligkeit (Tage ab heute). */
+export const FIXED = [["ueberfaellig", "Überfällig"], ["heute", "Heute"], ["morgen", "Morgen"], ["bald", "Bald"]];
+export function inList(t, list, dayKey) {
+  if (!list || list === "*") return true;
+  const d = t.due ? z.diffDays(dayKey, t.due) : null;
+  if (list === "ueberfaellig") return !t.done && d != null && d < 0;
+  if (list === "heute") return d === 0;
+  if (list === "morgen") return d === 1;
+  if (list === "bald") return d != null && d >= 2 && d <= 7;
+  return (t.list || "eingang") === list;
+}
+
 /** Sortierte und gefilterte Aufgabenliste. */
 export function sortTasks(tasks, { by = "faellig", dayKey, query = "", showDone = false, list = null } = {}) {
   const q = String(query).trim().toLowerCase();
   const out = tasks.filter((t) => (showDone || !t.done)
-    && (!list || list === "*" || (list === "heute" ? !t.done && t.due && z.diffDays(dayKey, t.due) <= 0 : (t.list || "eingang") === list))
+    && inList(t, list, dayKey)
     && (!q || `${t.title} ${t.note || ""}`.toLowerCase().includes(q)));
   const key = {
     faellig: (t) => [t.done ? 1 : 0, ...rank(t, dayKey)],
@@ -103,13 +116,45 @@ export function freeSlots({ dayKey, nowMs, busy, workStart = 480, workEnd = 1080
   return out.filter((s) => s.endMs - s.startMs >= step * 6e4);
 }
 
+/** Frames (wiederkehrende Zeitfenster) an einem Tag: [{id, startMs, endMs}]. days: 0 = Montag. */
+export function frameWindows(frames, dayKey) {
+  const wd = z.weekday(dayKey);
+  return (frames || []).filter((f) => f && Array.isArray(f.days) && f.days.includes(wd) && f.end > f.start)
+    .map((f) => ({ id: f.id, startMs: z.wallToMs(dayKey, f.start), endMs: z.wallToMs(dayKey, f.end) }));
+}
+
+/** Passt eine Aufgabe zum Filter eines Frames (Liste, Mindest-Priorität, Höchstdauer)? */
+export function taskFits(task, frame) {
+  const f = frame?.filter || {};
+  if (f.list && (task.list || "eingang") !== f.list) return false;
+  if (f.minPrio && (task.prio || 0) < f.minPrio) return false;
+  if (f.maxDur && (task.durMin || 0) > f.maxDur) return false;
+  return true;
+}
+
+/** Freie Lücken an Frame-Grenzen teilen und mit der Frame-Kennung versehen (null = außerhalb). */
+export function tagSlots(slots, wins) {
+  const out = [];
+  for (const s of slots) {
+    const cuts = new Set([s.startMs, s.endMs]);
+    for (const w of wins) for (const c of [w.startMs, w.endMs]) if (c > s.startMs && c < s.endMs) cuts.add(c);
+    const pts = [...cuts].sort((a, b) => a - b);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const w = wins.find((x) => x.startMs <= pts[i] && x.endMs >= pts[i + 1]);
+      out.push({ startMs: pts[i], endMs: pts[i + 1], fid: w ? w.id : null });
+    }
+  }
+  return out;
+}
+
 /**
  * Tag automatisch einplanen: offene, nicht eingeplante Aufgaben nach Rang in
  * die erste passende Lücke. Große Aufgaben werden nicht geteilt.
  * Ergebnis: {plan: [{taskId, startMs, endMs}], rest: [taskId]}.
  */
-export function planDay({ dayKey, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0 }) {
-  const slots = freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step });
+export function planDay({ dayKey, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [] }) {
+  const wins = frameWindows(frames, dayKey);
+  const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), wins);
   const todo = tasks.filter((t) => !t.done && !t.blocked)
     .map((t) => ({ t, k: rank(t, dayKey) }))
     .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 2)
@@ -117,9 +162,11 @@ export function planDay({ dayKey, nowMs, busy, tasks, workStart = 480, workEnd =
   const plan = [], rest = [];
   for (const t of todo) {
     const dur = Math.ceil(((t.durMin || defaultMin) * (1 + buffer)) / step) * step * 6e4;
-    const s = slots.find((x) => x.endMs - x.startMs >= dur);
+    const fits = new Set(frames.filter((f) => taskFits(t, f)).map((f) => f.id));
+    const tier = (x) => (x.fid && fits.has(x.fid) ? 0 : x.fid ? 2 : 1);
+    const s = slots.filter((x) => x.endMs - x.startMs >= dur).sort((a, b) => tier(a) - tier(b) || a.startMs - b.startMs)[0];
     if (!s) { rest.push(t.id); continue; }
-    plan.push({ taskId: t.id, startMs: s.startMs, endMs: s.startMs + dur });
+    plan.push({ taskId: t.id, startMs: s.startMs, endMs: s.startMs + dur, frameId: s.fid && fits.has(s.fid) ? s.fid : null });
     s.startMs += dur;
   }
   plan.sort((a, b) => a.startMs - b.startMs);

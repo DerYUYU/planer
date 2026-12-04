@@ -15,6 +15,8 @@ test("Eingabezeile: Dauer, Priorität, Fälligkeit", () => {
   assert.equal(p.parseQuick("Rechnung 30.11.2026", T).due, "2026-11-30");
   assert.equal(p.parseQuick("Wort mit h im Namen", T).title, "Wort mit h im Namen");
   assert.equal(p.parseQuick("Projekt 2h", T).durMin, 120);
+  assert.deepEqual(p.parseQuick("Morgen anrufen 15m morgen", T), { title: "Morgen anrufen", durMin: 15, prio: 0, due: "2026-12-05" });
+  assert.equal(p.parseQuick("Plan übermorgen", T).due, "2026-12-06");
 });
 
 test("Kennung im Termin erkennen und Titel abhaken", () => {
@@ -44,7 +46,10 @@ test("Sortieren und Filtern", () => {
     { id: "6", title: "Liste Arbeit", list: "arbeit", createdAt: 6 },
   ];
   assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*" }).map((t) => t.id), ["3", "2", "1", "6", "4"]);
-  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "heute" }).map((t) => t.id), ["3", "2"]);
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "heute" }).map((t) => t.id), ["3"]);
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "ueberfaellig" }).map((t) => t.id), ["2"]);
+  assert.deepEqual(p.sortTasks([...tasks, { id: "7", due: "2026-12-05" }, { id: "8", due: "2026-12-11" }, { id: "9", due: "2026-12-12" }], { dayKey: T, list: "morgen" }).map((t) => t.id), ["7"]);
+  assert.deepEqual(p.sortTasks([...tasks, { id: "7", due: "2026-12-05" }, { id: "8", due: "2026-12-11" }, { id: "9", due: "2026-12-12" }], { dayKey: T, list: "bald" }).map((t) => t.id), ["8"]);
   assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "arbeit" }).map((t) => t.id), ["6"]);
   assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*", showDone: true }).map((t) => t.id).at(-1), "5");
   assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*", query: "HEUTE" }).map((t) => t.id), ["3"]);
@@ -95,4 +100,29 @@ test("Kennungen sind gültige Pfadteile", () => {
   const id = p.newId();
   assert.match(id, /^t[0-9a-z]{10}$/);
   assert.notEqual(id, p.newId());
+});
+
+test("Frames: Fenster, Filter und bevorzugtes Einplanen", () => {
+  const frames = [
+    { id: "fokus", name: "Fokus", days: [4], start: 9 * 60, end: 11 * 60, filter: { list: "arbeit" } },
+    { id: "kurz", name: "Verwaltung", days: [0, 1, 2, 3, 4], start: 14 * 60, end: 15 * 60, filter: { maxDur: 30 } },
+    { id: "sa", name: "Samstag", days: [5], start: 600, end: 700 },
+  ];
+  assert.deepEqual(p.frameWindows(frames, T).map((w) => [w.id, z.hhmm(w.startMs), z.hhmm(w.endMs)]), [["fokus", "09:00", "11:00"], ["kurz", "14:00", "15:00"]]);
+  assert.equal(p.taskFits({ list: "arbeit", durMin: 90 }, frames[0]), true);
+  assert.equal(p.taskFits({ durMin: 90 }, frames[0]), false);
+  assert.equal(p.taskFits({ durMin: 45 }, frames[1]), false);
+  assert.equal(p.taskFits({ prio: 1 }, { filter: { minPrio: 2 } }), false);
+  const tags = p.tagSlots([{ startMs: at(8), endMs: at(12) }], p.frameWindows(frames, T));
+  assert.deepEqual(tags.map((x) => [z.hhmm(x.startMs), x.fid]), [["08:00", null], ["09:00", "fokus"], ["11:00", null]]);
+  const tasks = [
+    { id: "a", title: "Arbeit lang", list: "arbeit", durMin: 60, prio: 3, createdAt: 1 },
+    { id: "b", title: "Kurz", durMin: 15, prio: 2, createdAt: 2 },
+    { id: "c", title: "Privat", durMin: 45, prio: 1, createdAt: 3 },
+  ];
+  const r = p.planDay({ dayKey: T, nowMs: at(7), busy: [], tasks, frames });
+  const show = Object.fromEntries(r.plan.map((x) => [x.taskId, `${z.hhmm(x.startMs)} ${x.frameId || "-"}`]));
+  assert.equal(show.a, "09:00 fokus"); // passender Frame zuerst
+  assert.equal(show.b, "14:00 kurz");  // kurze Aufgabe in die Verwaltung
+  assert.equal(show.c, "08:00 -");     // ohne passenden Frame lieber außerhalb der Frames
 });

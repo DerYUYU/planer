@@ -36,7 +36,7 @@ button{cursor:pointer}
 .rail button[aria-current=page]{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc)}
 .rail button:disabled{opacity:.4;cursor:default}
 .rail .sp{flex:1}
-.top{grid-area:top;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.top{grid-area:top;display:flex;flex-wrap:wrap;align-items:center;gap:8px 6px;padding:10px 12px;border-bottom:1px solid var(--line)}
 .ib{display:inline-grid;place-items:center;width:40px;height:40px;border:0;border-radius:50%;background:transparent;color:var(--mute)}
 .ib:hover{background:var(--hover);color:var(--ink)}
 .btn{min-height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line);background:var(--bg);font-weight:500}
@@ -44,10 +44,10 @@ button{cursor:pointer}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:var(--accink)}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn.warn{background:var(--bad);border-color:var(--bad);color:#fff}
-.title{font-size:20px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 200px}
+.title{font-size:20px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 120px;min-width:0}
 .title small{font-size:13px;color:var(--mute);font-weight:400;margin-left:8px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:20px;overflow:hidden}
-.seg button{min-height:38px;padding:0 14px;border:0;background:transparent;font-weight:500}
+.seg button{min-height:38px;padding:0 10px;border:0;background:transparent;font-weight:500}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc)}
 .side{grid-area:side;overflow:auto;padding:12px 12px 24px 14px;display:flex;flex-direction:column;gap:18px;background:var(--pane);border-right:1px solid var(--line)}
@@ -63,6 +63,15 @@ button{cursor:pointer}
 .pill{min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--line);background:var(--bg);font-size:13px}
 .pill[aria-selected=true]{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-color:color-mix(in srgb,var(--acc) 40%,var(--line));color:var(--acc);font-weight:600}
 .pill.add{color:var(--mute);border-style:dashed}
+.pill .pn{margin-left:6px;font-size:11px;font-weight:600;color:var(--mute)}
+.pill.late,.pill.late .pn{color:var(--bad)}
+.fdot{flex:none;width:10px;height:10px;border-radius:3px;background:var(--f);align-self:center}
+.wdays{display:flex;flex-wrap:wrap;gap:4px}
+.custom .wdays input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
+.wd span{display:grid;place-items:center;min-width:40px;min-height:36px;border:1px solid var(--line);border-radius:8px;font-size:14px;cursor:pointer}
+.wd input:checked+span{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-color:var(--acc);color:var(--acc);font-weight:600}
+.wd input:focus-visible+span{outline:2px solid var(--acc);outline-offset:2px}
+.plist li small{color:var(--mute);font-size:12px;white-space:nowrap}
 .pill-form input{min-height:28px;border-radius:14px;border:1px solid var(--acc);padding:0 10px;font-size:13px;width:140px;background:var(--bg)}
 .t-add input{width:100%;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:14px}
 .t-add input:focus{border-color:var(--acc);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
@@ -191,6 +200,25 @@ button{cursor:pointer}
 .now{position:absolute;left:-1px;right:0;height:2px;background:var(--now);pointer-events:none;z-index:3}
 .now::before{content:"";position:absolute;left:-6px;top:-5px;width:12px;height:12px;border-radius:50%;background:var(--now)}
 /* Monat */
+.ag{overflow:auto;flex:1;min-height:0;padding:8px 20px 40px;display:flex;flex-direction:column;gap:18px;max-width:860px}
+.ag-day h3{display:flex;align-items:baseline;gap:10px;margin:0 0 6px;font-size:14px;font-weight:500;color:var(--mute)}
+.ag-day h3 .dn{font-size:24px;font-weight:600;color:var(--ink);min-width:32px}
+.ag-day.today h3 .dn{color:var(--acc)}
+.ag-day h3 .tag{font-size:12px;font-weight:600;color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);padding:2px 8px;border-radius:10px}
+.ag-row{display:grid;grid-template-columns:128px 12px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:40px;padding:6px 10px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px;color:var(--ink);cursor:pointer}
+.ag-row:hover{background:var(--hover)}
+.ag-row.sel{background:color-mix(in srgb,var(--c) 14%,var(--bg))}
+.ag-row .dot{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.ag-row.blk .dot{border-radius:3px}
+.ag-row.done .ag-title,.ag-row.declined .ag-title{text-decoration:line-through;color:var(--mute)}
+.ag-row.past{color:var(--mute)}
+.ag-time{font-variant-numeric:tabular-nums;color:var(--mute);font-size:13px}
+.ag-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.ag-cal{font-size:12px;color:var(--mute);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-none{margin:0;padding:4px 10px;color:var(--mute);font-size:13px}
+.frame{position:absolute;left:0;right:0;border:1.5px dashed color-mix(in srgb,var(--f) 70%,transparent);background:color-mix(in srgb,var(--f) 7%,transparent);border-radius:6px;pointer-events:none;z-index:0}
+.frame span{position:absolute;right:6px;bottom:3px;font-size:11px;font-weight:600;color:color-mix(in srgb,var(--f) 85%,var(--ink));opacity:.85}
+@media(max-width:600px){.ag{padding:8px 8px 40px}.ag-row{grid-template-columns:84px 10px minmax(0,1fr)}.ag-cal{display:none}}
 .mo{display:flex;flex-direction:column;flex:1;min-height:0;padding:0 0 0 8px}
 .mo-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;font-size:12px;font-weight:500;color:var(--mute);padding:8px 0 4px}
 .mo-grid{flex:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));border-top:1px solid var(--line);position:relative;touch-action:none;user-select:none}
@@ -259,8 +287,10 @@ button{cursor:pointer}
     <button class="ib" id="b-reload" aria-label="Neu laden"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></button>
     <div class="seg" role="group" aria-label="Ansicht">
       <button id="v-tag" data-v="tag" aria-pressed="false" title="Tag (D)">Tag</button>
+      <button id="v-x" data-v="x" aria-pressed="false" title="Mehrere Tage (X oder 2 bis 9)">3 Tage</button>
       <button id="v-woche" data-v="woche" aria-pressed="true" title="Woche (W)">Woche</button>
       <button id="v-monat" data-v="monat" aria-pressed="false" title="Monat (M)">Monat</button>
+      <button id="v-agenda" data-v="agenda" aria-pressed="false" title="Agenda (A)">Agenda</button>
     </div>
   </header>
 
@@ -290,9 +320,11 @@ button{cursor:pointer}
     <dl class="hint">
       <dt><kbd>T</kbd></dt><dd>Heute</dd>
       <dt><kbd>D</kbd> <kbd>W</kbd> <kbd>M</kbd></dt><dd>Tag, Woche, Monat</dd>
+      <dt><kbd>A</kbd></dt><dd>Agenda</dd>
+      <dt><kbd>X</kbd> <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Mehrere Tage</dd>
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Zurück, weiter</dd>
       <dt><kbd>N</kbd></dt><dd>Neuer Termin</dd>
-      <dt><kbd>A</kbd></dt><dd>Neue Aufgabe</dd>
+      <dt><kbd>Q</kbd></dt><dd>Neue Aufgabe</dd>
       <dt><kbd>P</kbd></dt><dd>Tag planen</dd>
       <dt><kbd>Entf</kbd></dt><dd>Gewählten Termin löschen</dd>
       <dt><kbd>Esc</kbd></dt><dd>Details schließen</dd>

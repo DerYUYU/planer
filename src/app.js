@@ -24,7 +24,9 @@ const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Nu
 
 // ---------- gespeicherte Vorlieben (nur in diesem Browser) ----------
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
-pref.view = ["tag", "woche", "monat"].includes(pref.view) ? pref.view : "woche";
+const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
+pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
+pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
 pref.hidden = Array.isArray(pref.hidden) ? pref.hidden : [];
 pref.colors = pref.colors && typeof pref.colors === "object" ? pref.colors : {};
 const savePref = () => { try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ } };
@@ -232,17 +234,19 @@ function schedule() {
 
 function render() {
   if (S.drag) { S.dirty = true; return; }
-  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view));
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view || (b.dataset.v === "x" && /^t\d$/.test(S.view))));
+  $("v-x").textContent = `${pref.ndays.slice(1)} Tage`;
   const { from, days } = z.viewRange(S.view, S.anchor);
   const t = $("title");
   t.textContent = "";
   if (S.view === "monat") t.append(fmtD(S.anchor, { month: "long", year: "numeric" }));
   else if (S.view === "tag") t.append(fmtD(S.anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
   else {
-    const [y1, m1, d1] = from.split("-").map(Number), [y2, m2, d2] = z.addDays(from, 6).split("-").map(Number);
-    t.append(new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
-      .formatRange(new Date(Date.UTC(y1, m1 - 1, d1)), new Date(Date.UTC(y2, m2 - 1, d2))));
-    t.append(el("small", null, "KW " + z.isoWeek(from)));
+    const last = z.addDays(from, days - 1);
+    const yr = (k) => (k.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "numeric" });
+    t.append(from.slice(0, 7) === last.slice(0, 7) ? fmtD(from, { month: "long", year: "numeric" })
+      : `${fmtD(from, { month: "short", ...(from.slice(0, 4) === last.slice(0, 4) ? {} : yr(from)) })} – ${fmtD(last, { month: "short", ...yr(last) })}`);
+    if (S.view === "woche") t.append(el("small", null, "KW " + z.isoWeek(from)));
   }
   renderMini();
   const v = $("view");
@@ -250,6 +254,7 @@ function render() {
   if (keep) S.scrollTop = keep.scrollTop;
   v.textContent = "";
   if (S.view === "monat") renderMonth(v, from);
+  else if (S.view === "agenda") renderAgenda(v, from, days);
   else renderWeek(v, Array.from({ length: days }, (_, i) => z.addDays(from, i)));
 }
 
@@ -417,6 +422,14 @@ function renderWeek(v, days) {
       if (editable(s.e) && endsHere) box.append(el("div", "grip"));
       box.dataset.i = i;
       col.append(box);
+    }
+    for (const w of tasks?.frameWindows(k) || []) {
+      const a = z.wallMinutes(w.startMs), b = z.dayKey(w.endMs - 1) === k ? z.wallMinutes(w.endMs - 1) + 1 : 1440;
+      const fr = el("div", "frame");
+      fr.style.top = `${a * PXMIN}px`; fr.style.height = `${(b - a) * PXMIN}px`;
+      fr.style.setProperty("--f", w.color);
+      fr.append(el("span", null, w.name));
+      col.prepend(fr);
     }
     for (const x of S.preview || []) {
       const sg = z.daySegment(x, k);
@@ -935,15 +948,56 @@ function askNotify(e) {
   });
 }
 
+// ---------- Agenda ----------
+function renderAgenda(v, from, days) {
+  const box = el("div", "ag");
+  const events = allEvents();
+  let any = false;
+  for (let i = 0; i < days; i++) {
+    const k = z.addDays(from, i);
+    const a = z.wallToMs(k, 0), b = z.wallToMs(z.addDays(k, 1), 0);
+    const list = events.filter((e) => (e.allDay ? z.diffDays(e.startKey, k) >= 0 && z.diffDays(k, e.endKey) > 0 : e.startMs < b && e.endMs > a))
+      .sort((x, y) => (y.allDay - x.allDay) || x.startMs - y.startMs || String(x.title).localeCompare(String(y.title)));
+    if (!list.length && k !== S.today) continue;
+    any = true;
+    const day = el("section", "ag-day" + (k === S.today ? " today" : ""));
+    const h = el("h3");
+    h.append(el("span", "dn", String(+k.slice(8))), el("span", null, `${fmtD(k, { weekday: "long" })}, ${fmtD(k, { month: "long" })}`));
+    if (k === S.today) h.append(el("span", "tag", "Heute"));
+    day.append(h);
+    if (!list.length) day.append(el("p", "ag-none", "Keine Termine"));
+    for (const e of list) {
+      const r = el("button", "ag-row");
+      r.type = "button";
+      paintEv(r, e);
+      const when = e.allDay ? "ganztags" : `${z.diffDays(k, z.dayKey(e.startMs)) < 0 ? "ab Vortag" : z.hhmm(e.startMs)} – ${z.diffDays(k, z.dayKey(e.endMs - 1)) > 0 ? "Folgetag" : z.hhmm(e.endMs)}`;
+      r.append(el("span", "ag-time", when), el("span", "dot"), el("span", "ag-title", e.title || "(Ohne Titel)"), el("span", "ag-cal", calName(e.calId)));
+      day.append(r);
+    }
+    box.append(day);
+  }
+  if (!any) box.append(el("p", "ag-none", "Keine Termine in den nächsten zwei Wochen."));
+  v.append(box);
+}
+view.addEventListener("click", (ev) => {
+  const r = ev.target.closest(".ag-row");
+  const e = r && findEv(r.dataset.k);
+  if (e) openEvent(e);
+});
+
 // ---------- Steuerung ----------
 function setView(v) {
-  if (S.view === "monat" && v !== "monat") S.scrollTop = null;
+  if (v === "x") v = pref.ndays;
+  if (/^t[2-9]$/.test(v)) pref.ndays = v;
+  if (v === "t1") v = "tag";
+  if ((S.view === "monat" || S.view === "agenda") && v !== S.view) S.scrollTop = null;
   S.view = v; pref.view = v; savePref();
   S.mini = null;
   syncWatches(); render();
 }
 function step(dir) {
-  S.anchor = S.view === "monat" ? z.addMonths(S.anchor, dir) : z.addDays(S.anchor, dir * (S.view === "tag" ? 1 : 7));
+  const n = z.viewRange(S.view, S.anchor).days;
+  S.anchor = S.view === "monat" ? z.addMonths(S.anchor, dir) : z.addDays(S.anchor, dir * (S.view === "agenda" ? 7 : n));
   S.mini = null;
   syncWatches(); render();
 }
@@ -985,10 +1039,13 @@ document.addEventListener("keydown", (ev) => {
   else if (k === "d") setView("tag");
   else if (k === "w") setView("woche");
   else if (k === "m") setView("monat");
+  else if (k === "a") setView("agenda");
+  else if (k === "x") setView("x");
+  else if (/^[1-9]$/.test(k)) setView("t" + k);
   else if (k === "arrowleft" || k === "j") step(-1);
   else if (k === "arrowright" || k === "k") step(1);
   else if (k === "c" || k === "n") $("b-new").click();
-  else if (k === "a") { $("app").classList.add("sideopen"); $("app").classList.remove("noside"); tasks?.focusQuick(); }
+  else if (k === "q") { $("app").classList.add("sideopen"); $("app").classList.remove("noside"); tasks?.focusQuick(); }
   else if (k === "p") tasks?.openPlan();
   else return;
   ev.preventDefault();

@@ -6,6 +6,8 @@ import * as p from "./planer.js";
 import { openStore } from "./speicher.js";
 
 const DURS = [15, 30, 45, 60, 90, 120, 180, 240];
+const FCOLS = [["#7986cb", "Lavendel"], ["#33b679", "Salbei"], ["#f6bf26", "Gelb"], ["#f4511e", "Mandarine"], ["#039be5", "Pfau"], ["#8e24aa", "Traube"], ["#616161", "Graphit"]];
+const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const durText = (m) => (m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? " " + (m % 60) + " Min" : ""}` : `${m} Min`);
 
 export function initTasks(ctx) {
@@ -17,6 +19,8 @@ export function initTasks(ctx) {
   };
   const settings = () => ({ workStart: 480, workEnd: 1080, buffer: 0, defDur: 30, blockCal: "", ...(T.meta.settings || {}) });
   const lists = () => (Array.isArray(T.meta.lists) ? T.meta.lists : []).filter((l) => l && typeof l.id === "string");
+  const frames = () => (Array.isArray(T.meta.frames) ? T.meta.frames : []).filter((f) => f && typeof f.id === "string" && Array.isArray(f.days));
+  const fColor = (c) => (FCOLS.some(([v]) => v === c) ? c : FCOLS[0][0]);
 
   // ---------- Speicher ----------
   async function start() {
@@ -29,7 +33,7 @@ export function initTasks(ctx) {
       T.loaded = true;
       renderTasks(); ctx.schedule();
     }, (e) => { T.note = "Aufgaben: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; renderTasks(); });
-    T.store.onMeta((m) => { T.meta = m || {}; renderTasks(); }, () => {});
+    T.store.onMeta((m) => { T.meta = m || {}; renderTasks(); ctx.schedule(); }, () => {});
   }
   const saveTask = (t) => {
     T.tasks.set(t.id, t);
@@ -42,7 +46,7 @@ export function initTasks(ctx) {
     const t = {
       id: p.newId(), title: String(init.title || "").slice(0, 500) || "(Ohne Titel)", note: String(init.note || "").slice(0, 5000),
       durMin: init.durMin || null, due: init.due || null, prio: init.prio || 0,
-      list: init.list || (T.list !== "*" && T.list !== "heute" ? T.list : "eingang"),
+      list: init.list || (lists().some((l) => l.id === T.list) ? T.list : "eingang"),
       done: false, createdAt: Date.now(), block: null,
     };
     if (init.source && typeof init.source === "object") t.source = init.source;
@@ -144,17 +148,22 @@ export function initTasks(ctx) {
     ev.preventDefault();
     const q = p.parseQuick($("t-quick").value, S.today);
     if (!q.title) return;
-    createTask({ ...q, due: q.due || (T.list === "heute" ? S.today : null) });
+    createTask({ ...q, due: q.due || ({ heute: S.today, morgen: z.addDays(S.today, 1) }[T.list] || null) });
     $("t-quick").value = "";
   };
 
   function renderLists() {
     const box = $("t-lists");
     box.textContent = "";
-    const all = [["*", "Alle"], ["heute", "Heute"], ["eingang", "Eingang"], ...lists().map((l) => [l.id, String(l.name ?? "Liste")])];
+    const all = [["*", "Alle"], ...p.FIXED, ["eingang", "Eingang"], ...lists().map((l) => [l.id, String(l.name ?? "Liste")])];
     if (!all.some(([id]) => id === T.list)) T.list = "*";
+    const open = [...T.tasks.values()].filter((t) => !t.done);
     for (const [id, name] of all) {
-      const b = el("button", "pill", name);
+      const fixed = p.FIXED.some(([f]) => f === id);
+      const n = fixed ? open.filter((t) => p.inList(t, id, S.today)).length : 0;
+      if (id === "ueberfaellig" && !n && T.list !== id) continue;
+      const b = el("button", "pill" + (id === "ueberfaellig" ? " late" : ""), name);
+      if (n) b.append(el("span", "pn", String(n)));
       b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(id === T.list));
       b.onclick = () => { T.list = id; ctx.pref.taskList = id; ctx.savePref(); renderTasks(); };
       box.append(b);
@@ -369,7 +378,7 @@ export function initTasks(ctx) {
     const st = settings();
     for (const key of [S.today, z.addDays(S.today, 1)]) {
       const busy = p.busyFrom(ctx.allEvents(true).filter((e) => e.endMs > z.wallToMs(key, 0) && e.startMs < z.wallToMs(z.addDays(key, 1), 0)));
-      const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: [{ ...task, blocked: false, done: false, due: task.due || key, prio: Math.max(task.prio || 0, 2) }], workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer });
+      const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: [{ ...task, blocked: false, done: false, due: task.due || key, prio: Math.max(task.prio || 0, 2) }], workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: frames() });
       if (r.plan.length) { createBlock(task, r.plan[0].startMs); ctx.goTo(key); return; }
     }
     toast("Heute und morgen ist keine passende Lücke frei.");
@@ -402,7 +411,9 @@ export function initTasks(ctx) {
     if (T.plan?.key === key) {
       for (const x of T.plan.plan) {
         const li = el("li");
+        const fr = x.frameId && frames().find((f) => f.id === x.frameId);
         li.append(el("b", null, `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`), el("span", null, T.tasks.get(x.taskId)?.title || ""));
+        if (fr) li.append(el("small", null, String(fr.name ?? "")));
         ul.append(li);
       }
       if (!T.plan.plan.length) ul.append(el("li", "t-empty", "Nichts passt in die freie Zeit."));
@@ -417,9 +428,9 @@ export function initTasks(ctx) {
         ul.append(li);
       }
       if (!due.length) ul.append(el("li", "t-empty", "Keine offenen Aufgaben ohne Zeitblock."));
-      box.append(ul, el("p", "info", "Legt offene Aufgaben nach Fälligkeit und Priorität in die freien Lücken. Ausgeblendete Kalender zählen nicht als belegt."));
+      box.append(ul, el("p", "info", "Legt offene Aufgaben nach Fälligkeit und Priorität in die freien Lücken, passende Aufgaben bevorzugt in ihre Frames. Ausgeblendete Kalender zählen nicht als belegt."));
       P.actions(["sp", { label: "Automatisch einplanen", id: "a-pauto", kind: "pri", run: () => {
-        const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: open, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer });
+        const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: open, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: frames() });
         setPlan({ key, ...r });
         ctx.goTo(key);
         openPlan();
@@ -478,13 +489,81 @@ export function initTasks(ctx) {
       ul.append(li);
     }
     if (!lists().length) ul.append(el("li", "t-empty", "Noch keine. In der Aufgabenleiste mit „+ Liste“ anlegen."));
-    box.append(ul, el("p", "info", T.store?.kind === "db" ? "Aufgaben sind privat in deinem Artefakt-Speicher gesichert." : T.note));
+    box.append(ul, el("p", "info", "Frames (wiederkehrende Zeitfenster für „Automatisch einplanen“):"));
+    const fl = el("ul", "plist");
+    for (const f of frames()) {
+      const li = el("li");
+      const dot = el("i", "fdot"); dot.style.setProperty("--f", fColor(f.color));
+      const ed = el("button", "linkbtn", "ändern"); ed.type = "button"; ed.onclick = () => openFrame(f);
+      li.append(dot, el("span", null, `${String(f.name ?? "Frame")}: ${f.days.map((d) => WD[d]).join(", ")}, ${z.minToHhmm(f.start)} – ${z.minToHhmm(f.end)}`), ed);
+      fl.append(li);
+    }
+    if (!frames().length) fl.append(el("li", "t-empty", "Noch keine Frames."));
+    const addF = el("button", "btn", "+ Frame"); addF.type = "button"; addF.id = "st-addframe";
+    addF.onclick = () => openFrame(null);
+    box.append(fl, addF);
+    box.append(el("p", "info", T.store?.kind === "db" ? "Aufgaben sind privat in deinem Artefakt-Speicher gesichert." : T.note));
     const save = () => {
       const a = minOfTime(ws.value), b = minOfTime(we.value);
       saveMeta({ ...T.meta, settings: { ...st, blockCal: cal.value, workStart: a, workEnd: Math.max(b, a + 15), buffer: +buf.value, defDur: +dd.value } });
     };
     for (const i of [cal, ws, we, buf, dd]) i.addEventListener("change", save);
     P.actions(["sp", { label: "Schließen", id: "a-cancel", kind: "pri", run: P.close }]);
+  }
+  function openFrame(frame) {
+    const P = ctx.panel;
+    const f = frame || { id: p.newId(), name: "", color: FCOLS[0][0], days: [0, 1, 2, 3, 4], start: 540, end: 720, filter: {} };
+    P.open({ mode: "frame" }, frame ? "Frame ändern" : "Neuer Frame", fColor(f.color));
+    const box = P.body();
+    box.textContent = "";
+    const field = (label, input) => { const l = el("label", "fld"); l.append(el("span", null, label), input); return l; };
+    const name = el("input"); name.type = "text"; name.id = "fr-name"; name.maxLength = 40; name.placeholder = "zum Beispiel Fokus"; name.value = String(f.name ?? "");
+    const col = el("select"); col.id = "fr-color";
+    for (const [v, n] of FCOLS) { const o = el("option", null, n); o.value = v; col.append(o); }
+    col.value = fColor(f.color);
+    const days = el("div", "wdays");
+    days.setAttribute("role", "group"); days.setAttribute("aria-label", "Wochentage");
+    WD.forEach((n, i) => {
+      const l = el("label", "wd"); const c = el("input"); c.type = "checkbox"; c.value = String(i); c.checked = f.days.includes(i);
+      l.append(c, el("span", null, n)); days.append(l);
+    });
+    const st = el("input"); st.type = "time"; st.step = 900; st.id = "fr-start"; st.value = z.minToHhmm(f.start);
+    const en = el("input"); en.type = "time"; en.step = 900; en.id = "fr-end"; en.value = z.minToHhmm(f.end);
+    const fl = el("select"); fl.id = "fr-list";
+    for (const [v, n] of [["", "alle Listen"], ["eingang", "Eingang"], ...lists().map((l) => [l.id, String(l.name ?? "Liste")])]) { const o = el("option", null, n); o.value = v; fl.append(o); }
+    fl.value = f.filter?.list || "";
+    const fp = el("select"); fp.id = "fr-prio";
+    for (const [v, n] of [["0", "jede"], ["1", "ab niedrig"], ["2", "ab mittel"], ["3", "nur hoch"]]) { const o = el("option", null, n); o.value = v; fp.append(o); }
+    fp.value = String(f.filter?.minPrio || 0);
+    const fd = el("select"); fd.id = "fr-dur";
+    { const o = el("option", null, "jede Dauer"); o.value = ""; fd.append(o); }
+    for (const m of [15, 30, 60, 90, 120]) { const o = el("option", null, "bis " + durText(m)); o.value = String(m); fd.append(o); }
+    fd.value = f.filter?.maxDur ? String(f.filter.maxDur) : "";
+    const r1 = el("div", "row"), r2 = el("div", "row"), r3 = el("div", "row");
+    r1.append(field("Name", name), field("Farbe", col));
+    r2.append(field("von", st), field("bis", en));
+    r3.append(field("Liste", fl), field("Priorität", fp));
+    box.append(r1, field("Wochentage", days), r2, r3, field("Dauer", fd), el("p", "info", "Frames sind nur im Planer gespeichert und erscheinen gestrichelt im Kalender. Passende Aufgaben landen beim automatischen Einplanen zuerst hier."));
+    const err = el("p", "t-note"); err.hidden = true; box.append(err);
+    const others = frames().filter((x) => x.id !== f.id);
+    P.actions([
+      frame ? { label: "Entfernen", id: "a-frdel", run: () => { saveMeta({ ...T.meta, frames: others }); ctx.schedule(); openSettings(); } } : "sp",
+      ...(frame ? ["sp"] : []),
+      { label: "Abbrechen", id: "a-cancel", run: () => openSettings() },
+      { label: "Speichern", id: "a-frsave", kind: "pri", run: () => {
+        const a = minOfTime(st.value), b = minOfTime(en.value);
+        const ds = [...days.querySelectorAll("input:checked")].map((c) => +c.value);
+        if (!name.value.trim() || b <= a || !ds.length) { err.hidden = false; err.textContent = "Bitte Name, mindestens einen Wochentag und ein Ende nach dem Beginn angeben."; return; }
+        const filter = {};
+        if (fl.value) filter.list = fl.value;
+        if (+fp.value) filter.minPrio = +fp.value;
+        if (fd.value) filter.maxDur = +fd.value;
+        saveMeta({ ...T.meta, frames: [...others, { id: f.id, name: name.value.trim(), color: col.value, days: ds, start: a, end: b, filter }] });
+        ctx.schedule();
+        openSettings();
+      } },
+    ]);
+    name.focus();
   }
   const minOfTime = (v) => { const [h, m] = String(v || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
@@ -506,6 +585,7 @@ export function initTasks(ctx) {
   start();
   renderTasks();
   return {
+    frameWindows: (key) => p.frameWindows(frames(), key).map((w) => { const f = frames().find((x) => x.id === w.id); return { ...w, name: String(f?.name ?? ""), color: fColor(f?.color) }; }),
     renderTasks, onEvents, onEventDeleted, blockInfo, openPlan, openSettings, createTask, openTask,
     isDone: (e) => { const id = p.taskIdOf(e.raw); return !!(id && T.tasks.get(id)?.done); },
     isBlock: (e) => !!p.taskIdOf(e.raw),
