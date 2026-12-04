@@ -257,12 +257,12 @@ export function initTasks(ctx) {
     if (col) {
       const r = col.getBoundingClientRect();
       const dur = d.t.durMin || settings().defDur || 30;
-      const m = Math.max(0, Math.min(1440 - dur, z.snap((ev.clientY - r.top) / (48 / 60) - dur / 2, 15)));
+      const m = Math.max(0, Math.min(1440 - dur, z.snap((ev.clientY - r.top) / ctx.PXMIN - dur / 2, 15)));
       const key = z.addDays(from, +col.dataset.i);
       d.target = { kind: "time", startMs: z.wallToMs(key, m) };
       d.mark = el("div", "sel-new", `${z.minToHhmm(m)} – ${z.minToHhmm(m + dur)}`);
-      d.mark.style.top = `${m * 48 / 60}px`;
-      d.mark.style.height = `${Math.max(dur * 48 / 60, 14)}px`;
+      d.mark.style.top = `${m * ctx.PXMIN}px`;
+      d.mark.style.height = `${Math.max(dur * ctx.PXMIN, 14)}px`;
       col.append(d.mark);
     } else if (cell || allcell) {
       let key;

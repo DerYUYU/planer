@@ -57,6 +57,12 @@ try {
   await shot("1-woche");
 
   // Termin anklicken: Detailbereich öffnet sich
+  const H = await evalJs("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour'))");
+  ok("Stundenhöhe 64 px", H === 64 && Math.round((await box(".wk-body")).h) === 24 * 64, String(H));
+  const half = await evalJs("getComputedStyle(document.querySelector('.cols'), '::before').backgroundImage");
+  ok("Halbe Stunden als feine Linie", /repeating-linear-gradient/.test(half) && half.includes("32px"), half.slice(0, 120));
+  const st = await evalJs("document.querySelector('.wk-scroll').scrollTop");
+  ok("Beim Öffnen steht 7 Uhr oben", Math.abs(st - (7 * 64 - 8)) <= 1, String(st));
   const b = await evBox("Zahnarzt");
   ok("Termin sichtbar", !!b);
   await click(b.x + 10, b.y + 10);
@@ -68,22 +74,23 @@ try {
   // Termin um eine Stunde nach unten und einen Tag nach rechts ziehen
   const b2 = await evBox("Zahnarzt");
   const colW = (await box(".col")).w;
-  await drag(b2.x + 20, b2.y + 10, b2.x + 20 + colW, b2.y + 10 + 48);
+  await drag(b2.x + 20, b2.y + 10, b2.x + 20 + colW, b2.y + 10 + H);
   const w1 = await writes();
   ok("Ziehen schreibt update_event", w1.includes("update_event") && w1.includes("T15:00:00") && w1.includes("T16:00:00"), w1);
   await wait(300);
   await shot("3-verschoben");
 
   // Länge ändern: unteren Rand eine halbe Stunde nach unten
+  await evalJs(`document.querySelector(".wk-scroll").scrollTop = 10 * ${H}`);
   const b3 = await evBox("Zahnarzt");
-  await drag(b3.x + 20, b3.y + b3.h - 3, b3.x + 20, b3.y + b3.h - 3 + 24);
+  await drag(b3.x + 20, b3.y + b3.h - 3, b3.x + 20, b3.y + b3.h - 3 + H / 2);
   const w2 = await writes();
   ok("Dehnen ändert nur das Ende", /T16:30:00/.test(w2), w2.slice(-160));
 
   // In freier Zeit ziehen: neuer Termin mit Zeitbereich
   const cols = await box(".cols");
   const sc = await evalJs("document.querySelector('.wk-scroll').scrollTop");
-  const yOf = (h) => cols.y + h * 48;
+  const yOf = (h) => cols.y + h * H;
   void sc;
   await drag(cols.x + colW * 5 + 30, yOf(13) + 2, cols.x + colW * 5 + 30, yOf(14) + 22);
   const nv = await evalJs("[document.getElementById('f-sdate').value, document.getElementById('f-stime').value, document.getElementById('f-etime').value, document.getElementById('d-headtext').textContent].join(' ')");
@@ -96,7 +103,7 @@ try {
 
   // Termin mit Gästen ziehen: Rückfrage im Detailbereich
   const g = await evBox("Kundentermin");
-  await drag(g.x + 10, g.y + 30, g.x + 10, g.y + 30 + 48);
+  await drag(g.x + 10, g.y + 30, g.x + 10, g.y + 30 + H);
   const q = await evalJs("document.getElementById('d-headtext').textContent");
   ok("Gäste-Rückfrage erscheint", q === "Gäste benachrichtigen?", q);
   await evalJs("document.getElementById('a-nomail').click()");
@@ -105,6 +112,7 @@ try {
   ok("Ohne Mail setzt notificationLevel NONE", w4.includes('"notificationLevel":"NONE"'), w4.slice(-200));
 
   // Löschen nur nach Rückfrage
+  await evalJs(`document.querySelector(".wk-scroll").scrollTop = 6 * ${H}`);
   const z2 = await evBox("Laufen");
   await click(z2.x + 10, z2.y + 10);
   await evalJs("document.getElementById('a-del').click()");
@@ -146,10 +154,10 @@ try {
   // Aufgabe in den Kalender ziehen (Samstag 10:00)
   const tRow = await box("#t-list .task");
   const cols2 = await box(".cols");
-  await evalJs("document.querySelector('.wk-scroll').scrollTop = 8 * 48");
+  await evalJs(`document.querySelector('.wk-scroll').scrollTop = 8 * ${H}`);
   const cols3 = await box(".cols");
   void cols2;
-  const tx = cols3.x + colW * 5 + 30, ty = cols3.y + 10 * 48 + 18 * 0.8;
+  const tx = cols3.x + colW * 5 + 30, ty = cols3.y + 10 * H + 18 * (H / 60);
   await drag(tRow.x + 40, tRow.y + 10, tx, ty, 12);
   await wait(400);
   const w5 = await writes();

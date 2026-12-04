@@ -4,7 +4,8 @@ import * as z from "./zeit.js";
 import { initTasks } from "./aufgaben.js";
 
 const SERVER = "Google Calendar";
-const HOUR = 48, PXMIN = HOUR / 60, STEP = 15;
+const HOUR = 64, PXMIN = HOUR / 60, STEP = 15; // Stundenhöhe in px, Raster beim Ziehen 15 Minuten
+document.documentElement.style.setProperty("--hour", `${HOUR}px`);
 const PALETTE = [
   ["#039be5", "Pfau"], ["#0b8043", "Basilikum"], ["#7986cb", "Lavendel"], ["#f4511e", "Mandarine"],
   ["#8e24aa", "Weintraube"], ["#e67c73", "Flamingo"], ["#f6bf26", "Banane"], ["#33b679", "Salbei"],
@@ -448,8 +449,7 @@ function renderWeek(v, days) {
   sc.append(body);
   wk.append(head, all, sc);
   v.append(wk);
-  const nowIn = days.includes(S.today) ? Math.max(0, z.wallMinutes(Date.now()) / 60 - 2) : 7;
-  sc.scrollTop = S.scrollTop ?? Math.min(nowIn, 7) * HOUR - 8;
+  sc.scrollTop = S.scrollTop ?? 7 * HOUR - 8; // beim Öffnen steht etwa 7 Uhr oben
   sc.onscroll = () => { S.scrollTop = sc.scrollTop; };
 }
 
@@ -1116,7 +1116,7 @@ const panel = {
   body: () => $("d-custom"),
 };
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, schedule, render, panel, writable, editable,
+  S, el, fmtD, toast, $, pref, savePref, schedule, render, panel, writable, editable, PXMIN,
   allEvents: () => allEvents(),
   write: (tool, input, okText, onFail, undo) => write(tool, input, okText, onFail, undo),
   addLocalEvent(calId, raw) {
