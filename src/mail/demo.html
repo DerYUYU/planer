@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail-Modul Demo</title>
+<style>
+/* VOICE    Werkzeug, ruhig: Testseite für das Mail-Modul ohne Verbindung
+   IDEA     ein Mailprogramm wie im Planer, daneben ein Protokoll, was es an Gmail schicken würde
+   PICTURE  das Modul selbst, groß und benutzbar
+   COLOUR   wie Etappe 1: weiß, fast schwarze Tinte, klares Blau
+   TYPE     Inter mit Systemschrift als Ersatz
+   LAYOUT   oben Schalter, darunter Modul und Protokoll; unter 900px untereinander */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#131417);--pane:light-dark(#f7f8fa,#18191d);--ink:light-dark(#1f1f1f,#e8e9ec);--mute:light-dark(#5f6368,#9aa0a6);--line:light-dark(#e6e7ea,#2c2e33);--soft:light-dark(#eef2f8,#1c1e23);--hover:light-dark(#eceef2,#23262c);--acc:light-dark(#2f5fd0,#8ab4f8);--accink:light-dark(#ffffff,#0b1a33);--bad:light-dark(#b3261e,#f28b82);--shadow:0 10px 32px rgb(0 0 0/.16)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--pane);color:var(--ink);font:15px/1.45 Inter,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:12px max(2vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+h1{margin:0;font-size:22px;letter-spacing:-.01em}
+header p{margin:0;color:var(--mute);font-size:14px;flex:1 1 260px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:14px}
+.ctl label{display:inline-flex;gap:6px;align-items:center}
+select{font:inherit;min-height:34px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:0 6px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;padding:12px max(2vw,16px)}
+#frame{min-height:560px;height:100%;margin-left:auto;width:100%;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+#frame.side{width:min(440px,100%)}
+aside{display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+aside b{padding:10px 12px;border-bottom:1px solid var(--line);font-size:14px}
+#log{flex:1;overflow:auto;margin:0;padding:8px 12px;list-style:none;font-size:13px}
+#log li{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}#frame{height:640px}aside{max-height:260px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mail-Modul, Demo</h1>
+  <p>Alle Mails, Namen und Adressen hier sind ausgedacht. Nichts geht an Gmail; rechts steht, was das Modul senden würde.</p>
+  <div class="ctl">
+    <label for="theme">Farben <select id="theme"><option value="">wie System</option><option value="light">hell</option><option value="dark">dunkel</option></select></label>
+    <label for="size">Breite <select id="size"><option value="full">Vollansicht</option><option value="side">Seitenleiste</option></select></label>
+    <label for="conn">Verbindung <select id="conn"><option value="on">verbunden</option><option value="thin">Suche ohne Details</option><option value="off">keine</option></select></label>
+    <label for="ai"><input type="checkbox" id="ai" checked> KI</label>
+  </div>
+</header>
+<main>
+  <div id="frame"></div>
+  <aside><b>Protokoll</b><ul id="log"></ul></aside>
+</main>
+<script type="module">
+import { mountMail } from "./mail.js";
+{
+const $ = (id) => document.getElementById(id);
+const log = (text) => { const li = document.createElement("li"); li.textContent = `${new Date().toLocaleTimeString("de-DE")}  ${text}`; $("log").prepend(li); };
+const ME = "ich@beispiel.de";
+const now = Date.now(), H = 3600e3, D = 24 * H;
+const at = (ms) => ({ date: new Date(ms).toISOString(), internalDate: String(Math.round(ms)) });
+const URL0 = "https://mail.google.com/mail/u/0/#inbox/";
+
+// Ausgedachte Mails
+const T = [
+  { id: "t1", msgs: [
+    { id: "m1a", from: "Lena Hartmann <lena.hartmann@werkstatt.example>", to: [ME], cc: ["tom@werkstatt.example"], t: now - 26 * H, labels: ["INBOX", "CATEGORY_PERSONAL", "IMPORTANT", "Label_2"], subject: "Angebot Regalwand, kurze Rückfrage", text: "Hallo,\n\nanbei das Angebot für die Regalwand im Flur. Passt dir Eiche geölt, oder lieber lackiert? Für die Bestellung bräuchte ich bis Mittwoch eine Rückmeldung.\n\nDie Zeichnung findest du auch hier: https://werkstatt.example/zeichnung/4711.\n\nViele Grüße\nLena", att: [{ filename: "Angebot_Regalwand.pdf", mimeType: "application/pdf" }] },
+    { id: "m1b", from: `Ich <${ME}>`, to: ["lena.hartmann@werkstatt.example"], cc: ["tom@werkstatt.example"], t: now - 22 * H, labels: ["SENT"], subject: "Re: Angebot Regalwand, kurze Rückfrage", text: "Hallo Lena,\n\ndanke! Eiche geölt passt. Wie lange ist die Lieferzeit?\n\nGrüße\n\nAm Do., 3. Dez. 2026 um 09:00 schrieb Lena Hartmann <lena.hartmann@werkstatt.example>:\n> Hallo,\n> anbei das Angebot …" },
+    { id: "m1c", from: "Lena Hartmann <lena.hartmann@werkstatt.example>", to: [ME], cc: ["tom@werkstatt.example"], t: now - 2 * H, labels: ["INBOX", "UNREAD", "CATEGORY_PERSONAL", "IMPORTANT", "Label_2"], subject: "Re: Angebot Regalwand, kurze Rückfrage", text: "Hi,\n\nLieferzeit sind etwa drei Wochen. Montage könnten wir am Freitag, 18. Dezember 2026 um 08:30 machen. Passt das?\n\nLena\n\nAm Do., 3. Dez. 2026 um 13:10 schrieb Ich <ich@beispiel.de>:\n> Hallo Lena,\n> danke! Eiche geölt passt." },
+  ] },
+  { id: "t2", msgs: [{ id: "m2", from: "Prüfungsamt <pruefungsamt@hochschule.example>", to: [ME], t: now - 5 * H, labels: ["INBOX", "UNREAD", "CATEGORY_UPDATES", "IMPORTANT"], subject: "Anmeldung zur Prüfung bis 15.12.2026 um 12:00", text: "Liebe Studierende,\n\ndie Anmeldung zu den Prüfungen ist bis 15.12.2026 um 12:00 Uhr im Portal möglich.\n\nIhr Prüfungsamt" }] },
+  { id: "t3", msgs: [{ id: "m3", from: "Kaffeerösterei Bohne <news@bohne.example>", to: [ME], t: now - 8 * H, labels: ["INBOX", "CATEGORY_PROMOTIONS"], subject: "Nur heute: 20 % auf alle Espressobohnen", text: "Gönn dir was! 20 % auf alles mit dem Code BOHNE20.", html: `<div style="font-family:Georgia,serif;padding:12px"><h2 style="color:#7a3e00">Nur heute: 20&nbsp;% Rabatt</h2><p>Gönn dir was! Code <b>BOHNE20</b>.</p><img src="https://bilder.bohne.example/banner.jpg" alt="Banner" width="400"><p><a href="https://bohne.example/shop">Zum Shop</a> · <a href="javascript:alert(1)">Gefährlicher Link</a></p><script>document.body.innerHTML='gehackt'<\/script><img src="x" onerror="alert(2)"><form action="https://boese.example"><input name="pw"></form></div>` }] },
+  { id: "t4", msgs: [{ id: "m4", from: "Paketdienst <info@paket.example>", to: [ME], t: now - 30 * H, labels: ["INBOX", "CATEGORY_UPDATES"], subject: "Dein Paket kommt morgen zwischen 10 und 14 Uhr", text: "Sendungsnummer 0034 5678. Zustellung morgen zwischen 10:00 und 14:00." }] },
+  { id: "t5", msgs: [{ id: "m5", from: "Jonas Weber <jonas.weber@mail.example>", to: [ME, "mia@mail.example"], t: now - 3 * D, labels: ["INBOX", "CATEGORY_PERSONAL", "STARRED"], subject: "Spieleabend am Samstag?", text: "Hey ihr beiden,\n\nhabt ihr Samstag Lust auf einen Spieleabend bei mir? So ab 19:30.\n\nJonas" }] },
+  { id: "t6", msgs: [{ id: "m6", from: "Stadtwerke <service@stadtwerke.example>", to: [ME], t: now - 6 * D, labels: ["INBOX", "CATEGORY_UPDATES", "Label_1"], subject: "Ihre Abschlagsrechnung Dezember", text: "Sehr geehrte Kundin, sehr geehrter Kunde,\n\nIhre Abschlagsrechnung über 64,00 EUR wird am 28.12.2026 abgebucht.", att: [{ filename: "Rechnung_12_2026.pdf", mimeType: "application/pdf" }] }] },
+  { id: "t7", msgs: [{ id: "m7", from: "Möbelhaus Nord <angebote@moebel.example>", to: [ME], t: now - 9 * D, labels: ["INBOX", "CATEGORY_PROMOTIONS"], subject: "Winter-Sale: bis zu 50 % auf Sofas", text: "Jetzt zuschlagen im Winter-Sale." }] },
+  { id: "t8", msgs: [{ id: "m8", from: `Ich <${ME}>`, to: ["vermietung@wohnen.example"], t: now - 12 * D, labels: ["SENT"], subject: "Nebenkostenabrechnung 2025", text: "Guten Tag,\n\nkönnten Sie mir die Belege zur Nebenkostenabrechnung schicken?\n\nViele Grüße" }] },
+  { id: "t9", msgs: [{ id: "m9", from: "Alte Werbung <werbung@alt.example>", to: [ME], t: now - 40 * D, labels: ["TRASH"], subject: "Gewinnspiel verlängert", text: "Mitmachen und gewinnen." }] },
+];
+const LABELS = [
+  { labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" },
+  { labelId: "Label_1", labelType: "USER", name: "Belege" },
+  { labelId: "Label_2", labelType: "USER", name: "Wohnung", color: { backgroundColor: "#16a765", textColor: "#ffffff" } },
+  { labelId: "Label_3", labelType: "USER", name: "Uni" },
+];
+const drafts = [];
+
+const toMsg = (tid, m, fmt) => {
+  const o = { id: m.id, threadId: tid, sender: m.from.match(/<(.+)>/)?.[1] || m.from, toRecipients: m.to, ccRecipients: m.cc || [], addressDisplayNames: [{ displayName: m.from.split(" <")[0], emailAddress: m.from.match(/<(.+)>/)?.[1] || m.from }], labelIds: [...m.labels], viewUrl: URL0 + tid, ...at(m.t) };
+  if (fmt === "THIN") return { id: m.id, threadId: tid, sender: o.sender, subject: m.subject, toRecipients: m.to };
+  if (fmt !== "METADATA_ONLY") { o.subject = m.subject; o.snippet = m.text.slice(0, 120).replace(/&/g, "&amp;"); }
+  if (fmt === "PLAIN_TEXT" || fmt === "FULL_CONTENT") {
+    o.plaintextBody = m.text;
+    if (m.att) o.attachments = m.att.map((a, i) => ({ ...a, id: `${m.id}-att${i}`, partId: String(i + 1) }));
+  }
+  if (fmt === "FULL_CONTENT") o.htmlBody = m.html || `<div style="font-family:Arial">${m.text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/\n/g, "<br>")}</div>`;
+  return o;
+};
+const labelsOf = (t) => [...new Set(t.msgs.flatMap((m) => m.labels))];
+function matches(t, q) {
+  const L = labelsOf(t);
+  let ok = true;
+  const text = q.replace(/label:"([^"]+)"/g, (_, n) => { const l = LABELS.find((x) => x.name === n); ok = ok && !!l && L.includes(l.labelId); return ""; })
+    .replace(/\b(in|is):(\w+)/g, (_, k, v) => { const need = { inbox: "INBOX", sent: "SENT", trash: "TRASH", unread: "UNREAD", starred: "STARRED" }[v]; ok = ok && (!need || L.includes(need)); return ""; }).trim().toLowerCase();
+  if (!q.includes("in:trash") && L.includes("TRASH")) ok = false;
+  if (text) ok = ok && t.msgs.some((m) => (m.subject + " " + m.text + " " + m.from).toLowerCase().includes(text));
+  return ok;
+}
+const delay = (ms = 250) => new Promise((r) => setTimeout(r, ms + Math.random() * 200));
+const setLabels = (tid, add = [], rem = []) => { for (const m of T.find((t) => t.id === tid)?.msgs || []) m.labels = [...new Set([...m.labels.filter((l) => !rem.includes(l)), ...add])]; };
+
+let mode = "on";
+const watchers = new Set();
+async function call(tool, input = {}) {
+  await delay();
+  const write = (txt) => { log(txt); for (const w of watchers) w.fire(); return {}; };
+  switch (tool) {
+    case "search_threads": {
+      const list = T.filter((t) => matches(t, input.query || "")).sort((a, b) => b.msgs.at(-1).t - a.msgs.at(-1).t);
+      return { threads: list.slice(0, input.pageSize || 20).map((t) => ({ id: t.id, messageCount: t.msgs.length, messages: t.msgs.slice(-5).map((m) => toMsg(t.id, m, mode === "thin" ? "THIN" : input.view === "THREAD_VIEW_METADATA_ONLY" ? "METADATA_ONLY" : "MINIMAL")) })), resultCountEstimate: String(list.length) };
+    }
+    case "get_thread": { const t = T.find((x) => x.id === input.threadId); if (!t) throw { code: "tool_error", message: "Nicht gefunden" }; return { id: t.id, messageCount: t.msgs.length, messages: t.msgs.map((m) => toMsg(t.id, m, input.messageFormat || "PLAIN_TEXT")), viewUrl: URL0 + t.id }; }
+    case "get_message": { for (const t of T) for (const m of t.msgs) if (m.id === input.messageId) return toMsg(t.id, m, input.messageFormat); throw { code: "tool_error", message: "Nicht gefunden" }; }
+    case "list_labels": return { labels: LABELS };
+    case "list_drafts": return drafts.length ? { drafts: drafts.map((d) => ({ ...d, snippet: d.body.slice(0, 100), plaintextBody: d.body, toRecipients: d.to, ccRecipients: d.cc, sender: ME, ...at(d.t), labelIds: ["DRAFT"] })) } : {};
+    case "create_draft": { const d = { id: "r" + Math.floor(Math.random() * 1e9), to: input.to || [], cc: input.cc || [], subject: input.subject || "", body: input.body || "", t: Date.now() }; drafts.push(d); log(`Entwurf angelegt: an ${d.to.join(", ")}, „${d.subject}“`); return { id: d.id }; }
+    case "update_draft": { const d = drafts.find((x) => x.id === input.draftId); if (d) Object.assign(d, { to: input.to?.length ? input.to : d.to, cc: input.cc?.length ? input.cc : d.cc, subject: input.subject || d.subject, body: input.body || d.body }); log(`Entwurf aktualisiert: ${input.draftId}`); return { id: input.draftId }; }
+    case "send_message": if (input.draftId) { const i = drafts.findIndex((x) => x.id === input.draftId); drafts.splice(i, 1); return write(`WÜRDE SENDEN (Entwurf ${input.draftId})`); } return write(`WÜRDE SENDEN an ${input.to?.join(", ")}${input.cc?.length ? " Cc " + input.cc.join(", ") : ""}: „${input.subject}“\n${input.body}`);
+    case "reply": return write(`WÜRDE ANTWORTEN auf ${input.messageId} an ${input.to?.join(", ")}${input.cc?.length ? " Cc " + input.cc.join(", ") : ""}\n${input.body}`);
+    case "forward": return write(`WÜRDE WEITERLEITEN ${input.messageId} an ${input.to?.join(", ")}\n${input.forwardText || ""}`);
+    case "label_thread": setLabels(input.threadId, input.labelIds); return write(`Label gesetzt: ${input.labelIds.join(", ")} an ${input.threadId}`);
+    case "unlabel_thread": setLabels(input.threadId, [], input.labelIds); return write(`Label entfernt: ${input.labelIds.join(", ")} von ${input.threadId}`);
+    case "trash_thread": setLabels(input.threadId, ["TRASH"], ["INBOX"]); return write(`In den Papierkorb: ${input.threadId}`);
+    case "untrash_thread": setLabels(input.threadId, ["INBOX"], ["TRASH"]); return write(`Aus dem Papierkorb: ${input.threadId}`);
+    case "download_gmail_attachment": log(`Anhang geladen: ${input.filename}`); return { __content: [{ type: "resource", resource: { uri: "gmail-attachment://demo", mimeType: "text/plain", blob: btoa("Ausgedachter Anhang aus der Demo.") } }] };
+    default: throw { code: "not_in_manifest", message: tool };
+  }
+}
+const wrap = (p) => (p && p.__content ? { content: p.__content } : { content: [{ type: "text", text: JSON.stringify(p) }], payload: p });
+const fakeGmail = {
+  callTool: async (tool, input) => wrap(await call(tool, input)),
+  watchTool: (tool, input, handler) => {
+    const w = { fire: () => call(tool, input).then((p) => handler({ type: "data", result: { ...wrap(p), cache: { storedAt: Date.now(), revalidating: false } } }), (e) => handler({ type: "error", error: e })) };
+    watchers.add(w);
+    w.fire();
+    return () => watchers.delete(w);
+  },
+  invalidate: async () => {},
+};
+
+// Ausgedachte KI: liefert feste Texte, Stück für Stück
+async function stream(text, opts) {
+  let out = "";
+  for (const w of text.split(/(?<= )/)) {
+    if (opts?.signal?.aborted) throw { code: "cancelled" };
+    out += w; opts?.onText?.({ text: out, delta: w });
+    await delay(15);
+  }
+  return { text: out, truncated: false };
+}
+const fakeSample = async (prompt, opts) => {
+  log("KI-Auftrag (" + prompt.length + " Zeichen)");
+  if (prompt.startsWith("Fasse")) return stream("Lena fragt nach dem Montagetermin für die Regalwand.\n• Lieferzeit etwa drei Wochen\n• Montage vorgeschlagen für Freitag, 18. Dezember, 08:30\n• Holz: Eiche geölt ist bestätigt\nVon dir erwartet: den Montagetermin zusagen oder einen anderen vorschlagen.", opts);
+  const förmlich = /förmlich/.test(prompt.split("\n")[1]);
+  const kurz = /kurz und sachlich/.test(prompt);
+  return stream(kurz ? "Hallo Lena,\n\nder 18.12. um 08:30 passt. Danke!\n\nGrüße" : förmlich ? "Guten Tag Frau Hartmann,\n\nvielen Dank für die Information. Der vorgeschlagene Termin am 18. Dezember um 08:30 Uhr passt mir gut.\n\nMit freundlichen Grüßen" : "Hallo Lena,\n\nsuper, danke dir! Der 18. Dezember um 08:30 passt mir gut. Ich bin dann zu Hause.\n\nViele Grüße", opts);
+};
+fakeSample.json = async (prompt) => {
+  await delay(700);
+  const rows = JSON.parse(prompt.slice(prompt.lastIndexOf("\n[") + 1));
+  log(`KI ordnet ${rows.length} Mails`);
+  return rows.map((r) => ({ id: r.id, gruppe: /PROMOTIONS/.test(r.kategorie || "") ? "werbung" : /Prüfung|Angebot|Spieleabend/.test(r.betreff) ? "wichtig" : "spaeter", grund: /PROMOTIONS/.test(r.kategorie || "") ? "Rabattaktion" : "ausgedachter Grund" }));
+};
+
+let mail = null;
+function mount() {
+  mail?.destroy();
+  mode = $("conn").value;
+  const frame = $("frame");
+  frame.className = $("size").value === "side" ? "side" : "";
+  mail = mountMail(frame, {
+    gmail: mode === "off" ? null : fakeGmail,
+    sample: $("ai").checked ? fakeSample : null,
+    theme: $("theme").value || null,
+    onCreateTask: async (task) => log(`AUFGABE: ${task.title}\n${task.notes}\nVerweis: ${JSON.stringify(task.source)}`),
+    onCreateEvent: async (ev) => log(`TERMIN: ${ev.title}, Vorschlag ${ev.suggestedStart ? ev.suggestedStart.date + " " + (ev.suggestedStart.time || "ganztägig") : "keiner"}\nVerweis: ${ev.source.threadId}`),
+  });
+}
+$("theme").addEventListener("change", () => { document.documentElement.dataset.theme = $("theme").value; if (!$("theme").value) document.documentElement.removeAttribute("data-theme"); mail?.setTheme($("theme").value || null); });
+for (const id of ["size", "conn", "ai"]) $(id).addEventListener("change", mount);
+mount();
+}
+</script>
+</body>
+</html>
