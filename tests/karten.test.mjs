@@ -257,3 +257,15 @@ test("Wiederkehrende Karten: nächste Fälligkeit und Folgekarte", () => {
   assert.equal(n.checklist[0].done, false);
   assert.equal(k.nextCard({ ...card, repeat: "" }, "z", 5, "2026-12-04"), null);
 });
+
+test("Planungszeit: Standard 08:00 bis 22:00, alter ungewählter Standard rückt nach, Gewähltes bleibt", () => {
+  assert.deepEqual([k.planSettings(undefined).workStart, k.planSettings(undefined).workEnd], [480, 1320]);
+  // früher beim Speichern einer anderen Einstellung mitgeschrieben
+  const alt = k.planSettings({ workStart: 480, workEnd: 1080, buffer: 0.2 });
+  assert.deepEqual([alt.workStart, alt.workEnd, alt.buffer], [480, 1320, 0.2]);
+  // bewusst 08:00 bis 18:00 gewählt (Merker) oder andere Zeiten: bleiben
+  assert.deepEqual(((s) => [s.workStart, s.workEnd])(k.planSettings({ workStart: 480, workEnd: 1080, workSet: true })), [480, 1080]);
+  assert.deepEqual(((s) => [s.workStart, s.workEnd])(k.planSettings({ workStart: 540, workEnd: 1080 })), [540, 1080]);
+  assert.deepEqual(((s) => [s.workStart, s.workEnd])(k.planSettings({ workStart: 540 })), [540, 1320]);
+  assert.equal(k.planSettings({ defDur: 45 }).defDur, 45);
+});

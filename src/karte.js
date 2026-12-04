@@ -253,7 +253,7 @@ export function initCard(P) {
     try {
       const slot = await P.suggestSlot(card, +len.value);
       if (!box.isConnected) return;
-      if (slot) { fill(slot); note.textContent = "Vorschlag: die nächste freie Lücke in deiner Arbeitszeit."; }
+      if (slot) { fill(slot); note.textContent = "Vorschlag: die nächste freie Lücke in deiner Planungszeit."; }
       else note.textContent = "Heute und morgen ist keine Lücke frei. Bitte selbst eine Zeit wählen.";
     } catch { if (box.isConnected) note.textContent = "Die Termine ließen sich nicht prüfen. Bitte selbst eine Zeit wählen."; }
   }

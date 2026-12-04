@@ -30,7 +30,8 @@ export function initSettings(P) {
     const keep = dlg.querySelector(".st-body")?.scrollTop || 0;
     dlg.textContent = "";
     const st = P.settings();
-    const save = (x) => P.saveMeta({ ...T.meta, settings: { ...st, ...x } });
+    // nur Geändertes schreiben: Standardwerte bleiben Standard, auch wenn er sich später ändert
+    const save = (x) => P.saveMeta({ ...T.meta, settings: { ...(T.meta.settings || {}), ...x } });
     const pref = ctx.pref;
     const body = h("div", { class: "st-body k-main" });
     dlg.append(h("header", { class: "k-head" }, h("h2", { id: "st-h", class: "k-title", style: { border: "0" }, text: "Einstellungen" }),
@@ -59,12 +60,13 @@ export function initSettings(P) {
       [["", "Automatisch (Kalender „Planer“, sonst Hauptkalender)"], ...S.cals.filter((c) => ctx.writable(c.id) || !c.id.includes("#")).map((c) => [c.id, String(c.summary ?? c.id)])], st.blockCal || "");
     const ws = h("input", { type: "time", step: "900", id: "st-start", value: z.minToHhmm(st.workStart) });
     const we = h("input", { type: "time", step: "900", id: "st-end", value: z.minToHhmm(st.workEnd) });
-    const hours = () => { const a = minOf(ws.value), b = minOf(we.value); save({ workStart: a, workEnd: Math.max(b, a + 15) }); };
+    const hours = () => { const a = minOf(ws.value), b = minOf(we.value); save({ workStart: a, workEnd: Math.max(b, a + 15), workSet: true }); };
     ws.onchange = hours; we.onchange = hours;
     sec("plan", "Planen",
       field("Kalender für Zeitblöcke", cal),
       h("p", { class: "info", text: `Jetzt: ${String(S.cals.find((c) => c.id === P.blockCal())?.summary ?? "keiner")}. Blöcke im Hauptkalender bekommen die Farbe Salbei.` }),
-      h("div", { class: "row" }, field("Arbeitszeit ab", ws), field("bis", we)),
+      h("div", { class: "row" }, field("Planungszeit ab", ws), field("bis", we)),
+      h("p", { class: "info", text: `Gilt jeden Tag. Standard ${z.minToHhmm(k.WORK.start)} bis ${z.minToHhmm(k.WORK.end)}.` }),
       h("div", { class: "row" },
         field("Aufschlag auf Schätzungen", select({ id: "st-buffer", onchange: (ev) => save({ buffer: +ev.target.value }) }, [["0", "kein Aufschlag"], ["0.1", "10 %"], ["0.2", "20 %"], ["0.3", "30 %"]], String(st.buffer || 0))),
         field("Dauer ohne Angabe", select({ id: "st-dur", onchange: (ev) => save({ defDur: +ev.target.value }) }, [15, 30, 45, 60].map((m) => [m, durText(m)]), st.defDur || 30))),

@@ -50,7 +50,7 @@ export function initPlaner(ctx) {
     cards: () => [...T.cards.values()],
     cardsOf: (planId) => [...T.cards.values()].filter((c) => c.plan === planId),
     card: (id) => T.cards.get(id) || null,
-    settings: () => ({ workStart: 480, workEnd: 1080, buffer: 0, defDur: 30, blockCal: "", ...(T.meta.settings || {}) }),
+    settings: () => k.planSettings(T.meta.settings),
     frames: () => (Array.isArray(T.meta.frames) ? T.meta.frames : []).filter((f) => f && typeof f.id === "string" && Array.isArray(f.days)),
     fColor: (c) => (FCOLS.some(([v]) => v === c) ? c : FCOLS[0][0]),
   };

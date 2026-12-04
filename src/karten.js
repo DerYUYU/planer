@@ -305,3 +305,18 @@ export function stats(cards, plan, today) {
     buckets: groups("bucket"), prios: groups("prio"),
   };
 }
+
+// ---------- Einstellungen fürs Planen ----------
+/** Standard-Planungszeit in Minuten: 08:00 bis 22:00. */
+export const WORK = { start: 480, end: 1320 };
+/**
+ * Einstellungen mit Standardwerten. Der alte Standard 08:00 bis 18:00 wurde
+ * früher beim Speichern jeder anderen Einstellung mitgeschrieben; steht genau
+ * er da und fehlt der Merker workSet, hat ihn niemand gewählt: dann gilt der
+ * neue Standard. Bewusst gesetzte Zeiten (workSet oder andere Werte) bleiben.
+ */
+export function planSettings(raw) {
+  const s = { workStart: WORK.start, workEnd: WORK.end, buffer: 0, defDur: 30, blockCal: "", ...(raw && typeof raw === "object" ? raw : {}) };
+  if (!s.workSet && s.workStart === 480 && s.workEnd === 1080) { s.workStart = WORK.start; s.workEnd = WORK.end; }
+  return s;
+}
