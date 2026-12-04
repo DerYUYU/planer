@@ -256,10 +256,12 @@ try {
   // ---------- Mail ----------
   await key("g"); await wait(1500);
   ok("Taste G: Mail", (await evalJs("document.getElementById('app').dataset.area")) === "mail" && (await evalJs("document.querySelectorAll('#mailview .pm-rows > li').length")) >= 2);
+  const tabs = await evalJs("[...document.querySelectorAll('#mailview .pm-tab')].map((t) => { const n = t.querySelector('.nm') || t; return [n.textContent, n.scrollWidth <= n.clientWidth + 1]; })");
+  ok("Mail-Reiter ganz lesbar", Array.isArray(tabs) && tabs.length >= 4 && tabs.every(([, full]) => full), JSON.stringify(tabs));
   await shot("19-mail");
   await evalJs("document.querySelector('#mailview .pm-rows > li').click()"); await wait(800);
   const nK = await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length");
-  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Aufgabe').click()"); await wait(400);
+  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Als Karte anlegen').click()"); await wait(400);
   ok("Als Karte anlegen fragt nach Plan und Spalte", (await evalJs("!!document.getElementById('mk-plan') && !!document.getElementById('mk-bucket')")) === true);
   await shot("20-mail-karte");
   await evalJs("document.getElementById('ask-ok').click()"); await wait(500);
@@ -279,6 +281,39 @@ try {
   await evalJs("document.getElementById('a-planer').click()"); await wait(500);
   ok("Nach Neuladen sind die Karten noch da", (await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang'))?.textContent || ''")).includes("4") || (await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length")) >= 4);
   await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+
+  // ---------- Befehlszeile und Rechtsklick ----------
+  await evalJs("document.activeElement?.blur()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+  await wait(300);
+  ok("Strg+K öffnet die Befehlszeile", (await evalJs("!!document.querySelector('.pb-eingabe') && document.activeElement === document.querySelector('.pb-eingabe')")) === true);
+  await send("Input.insertText", { text: "Meine Aufgaben" }); await wait(300);
+  await shot("23-befehlszeile");
+  await enter(); await wait(500);
+  ok("Befehl „Meine Aufgaben“ führt aus", (await evalJs("document.getElementById('app').dataset.area")) === "planer" && (await evalJs("!!document.getElementById('mine-quick')")));
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+  await wait(200);
+  await send("Input.insertText", { text: "Steuer" }); await wait(500);
+  ok("Suche findet Karten", (await evalJs("[...document.querySelectorAll('.pb-gruppe')].some((g) => g.textContent.includes('Karten') && g.textContent.includes('Steuer prüfen'))")) === true);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(250);
+  ok("Esc schließt die Befehlszeile", (await evalJs("!document.querySelector('.pb-eingabe') || !document.querySelector('.pb-eingabe').getClientRects().length")) === true);
+  const rc = await evalJs("(() => { const n = document.querySelector('.mrow'); const r = n.getBoundingClientRect(); return { x: r.left + 40, y: r.top + 10 }; })()");
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: rc.x, y: rc.y, button: "right", buttons: 2, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rc.x, y: rc.y, button: "right", buttons: 0, clickCount: 1 });
+  await wait(300);
+  const mt = await evalJs("[...document.querySelectorAll('.pb-menue .pb-mtitel')].map((n) => n.textContent)");
+  ok("Rechtsklick auf Karte zeigt das Kartenmenü", Array.isArray(mt) && mt.includes("Zeit im Kalender blocken") && mt.includes("In Spalte verschieben"), JSON.stringify(mt));
+  await shot("24-rechtsklick-karte");
+  await key("Escape"); await wait(200);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  const ze = await evBox("Gedenktag");
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: ze.x + 10, y: ze.y + 5, button: "right", buttons: 2, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: ze.x + 10, y: ze.y + 5, button: "right", buttons: 0, clickCount: 1 });
+  await wait(300);
+  const tm = await evalJs("[...document.querySelectorAll('.pb-menue .pb-mtitel')].map((n) => n.textContent)");
+  ok("Rechtsklick auf Termin zeigt das Terminmenü", Array.isArray(tm) && tm.includes("Verschieben") && tm.includes("Löschen"), JSON.stringify(tm));
+  await shot("25-rechtsklick-termin");
+  await key("Escape"); await wait(200);
 
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {

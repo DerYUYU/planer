@@ -242,3 +242,18 @@ test("Diagramme: Stand nach Fortschritt, Spalte, Priorität und überfällig", (
   assert.deepEqual(s.prios.map((p) => [p.name, p.total, p.late]), [["Dringend", 1, 1], ["Wichtig", 0, 0], ["Mittel", 3, 1], ["Niedrig", 1, 0]]);
   assert.deepEqual(k.stats([], plan, T).status, [0, 0, 0, 0]);
 });
+
+test("Wiederkehrende Karten: nächste Fälligkeit und Folgekarte", () => {
+  assert.equal(k.nextDue("2026-01-31", "monthly"), "2026-02-28");
+  assert.equal(k.nextDue("2026-12-04", "weekdays"), "2026-12-07");
+  assert.equal(k.nextDue("2026-12-04", "weekly"), "2026-12-11");
+  assert.equal(k.nextDue("2028-02-29", "yearly"), "2029-02-28");
+  const card = k.normCard({ id: "x", title: "Wochenbericht", plan: "p", bucket: "b", order: 1024, due: "2026-12-04", start: "2026-12-02", repeat: "weekly", checklist: [{ id: "c1", text: "A", done: true }], done: true, progress: 2 });
+  const n = k.nextCard(card, "y", 5, "2026-12-04");
+  assert.equal(n.id, "y");
+  assert.equal(n.due, "2026-12-11");
+  assert.equal(n.start, "2026-12-09");
+  assert.equal(n.done, false);
+  assert.equal(n.checklist[0].done, false);
+  assert.equal(k.nextCard({ ...card, repeat: "" }, "z", 5, "2026-12-04"), null);
+});

@@ -804,12 +804,104 @@ export function initPlaner(ctx) {
     (body.querySelector(".bcol-add input") || document.getElementById("mine-quick"))?.focus();
   }
 
+  // ---------- Befehlszeile (Strg+K) und Rechtsklick-Menüs, Schnittstelle in src/befehle/ ----------
+  const nextMonday = () => z.addDays(S.today, 7 - z.weekday(S.today));
+  /** Freie Lücke heute oder morgen suchen und dort blocken. */
+  async function blockSoon(card) {
+    const dur = p.planDur(card, P.settings().defDur, P.settings().buffer) / 6e4;
+    const at = await P.suggestSlot(card, dur).catch(() => null);
+    if (at == null) { toast("Heute und morgen ist keine Lücke frei."); return; }
+    P.createBlock(card, at, dur);
+  }
+  function cardMenu(id) {
+    const c = P.card(id);
+    if (!c) return null;
+    const plan = P.plan(c.plan);
+    const set = (patch) => () => P.patchCard(c.id, patch);
+    return [
+      { titel: "Öffnen", symbol: "bearbeiten", kuerzel: "Enter", ausfuehren: () => P.openCard(c.id) },
+      { titel: c.done ? "Wieder öffnen" : "Erledigt", symbol: "erledigt", ausfuehren: () => P.toggleDone(c) },
+      { titel: "Zeit im Kalender blocken", symbol: "uhr", deaktiviert: c.done || !S.mcp, ausfuehren: () => blockSoon(c) },
+      { titel: c.myDay === S.today ? "Aus Mein Tag nehmen" : "Zu Mein Tag", symbol: "stern", ausfuehren: set({ myDay: c.myDay === S.today ? null : S.today }) },
+      { titel: "Fälligkeit", symbol: "kalender", untermenue: [["Heute", S.today], ["Morgen", z.addDays(S.today, 1)], ["Nächste Woche", nextMonday()]]
+        .map(([n, d]) => ({ titel: n, haken: c.due === d, ausfuehren: set({ due: d }) })).concat(["-", { titel: "Ohne Datum", deaktiviert: !c.due, ausfuehren: set({ due: null }) }]) },
+      { titel: "Priorität", symbol: "flagge", untermenue: k.PRIO_ORDER.map((v) => ({ titel: k.PRIOS[v], haken: c.prio === v, ausfuehren: set({ prio: v }) })) },
+      { titel: "Fortschritt", symbol: "erledigt", untermenue: k.PROGRESS.map((n, i) => ({ titel: n, haken: c.progress === i, ausfuehren: set({ progress: i }) })) },
+      { titel: "In Spalte verschieben", symbol: "verschieben", deaktiviert: !plan, untermenue: () => (plan?.buckets || []).map((b) => ({ titel: b.name, haken: c.bucket === b.id,
+        ausfuehren: () => P.patchCard(c.id, { bucket: b.id, order: P.cardsOf(plan.id).filter((x) => x.bucket === b.id).reduce((m, x) => Math.max(m, x.order), 0) + k.ORDER_STEP }) })) },
+      { titel: "In Plan verschieben", symbol: "planer", untermenue: () => P.plans().map((pl) => ({ titel: pl.name, haken: c.plan === pl.id, deaktiviert: !pl.buckets.length,
+        ausfuehren: () => { if (pl.id !== c.plan) P.patchCard(c.id, { plan: pl.id, bucket: pl.buckets[0].id, labels: [] }); } })) },
+      { titel: "Kopie anlegen", symbol: "kopieren", ausfuehren: () => { const n = P.createCard({ ...c, title: c.title + " (Kopie)" }); if (n) P.patchCard(n.id, { checklist: c.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), labels: c.labels, links: c.links, showChecklist: c.showChecklist }); } },
+      "-",
+      { titel: "Löschen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.deleteCard(c) },
+    ];
+  }
+  function bucketMenu(colEl) {
+    const plan = P.plan(T.route.id);
+    const b = plan?.buckets.find((x) => x.id === colEl.dataset.g);
+    if (!plan || !b || T.group !== "bucket") return null;
+    const i = plan.buckets.indexOf(b);
+    const open = P.cardsOf(plan.id).filter((c) => c.bucket === b.id && !c.done);
+    const head = colEl.querySelector(".bcol-head");
+    return [
+      { titel: "Karte hinzufügen", symbol: "plus", ausfuehren: () => colEl.querySelector(".bcol-add input")?.focus() },
+      { titel: "Umbenennen", symbol: "bearbeiten", ausfuehren: () => renameBucket(plan, b, head) },
+      { titel: "Farbe", symbol: "farbe", ausfuehren: () => colorBucket(plan, b, head) },
+      { titel: "Nach links", symbol: "navigation", deaktiviert: i === 0, ausfuehren: () => P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, i, i - 1) }) },
+      { titel: "Nach rechts", symbol: "navigation", deaktiviert: i === plan.buckets.length - 1, ausfuehren: () => P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, i, i + 1) }) },
+      { titel: "Alle Karten erledigt", symbol: "erledigt", deaktiviert: !open.length, ausfuehren: () => { for (const c of open) P.patchCard(c.id, { progress: 2 }); toast(`${open.length === 1 ? "Eine Karte" : open.length + " Karten"} erledigt`); } },
+      "-",
+      { titel: "Spalte löschen", symbol: "loeschen", gefahr: true, deaktiviert: plan.buckets.length < 2, ausfuehren: () => deleteBucket(plan, b) },
+    ];
+  }
+  /** Rechtsklick im Planer oder auf eine Fälligkeitsmarke: Einträge oder null. */
+  function menuAt(target) {
+    const cardN = target.closest(".kcard[data-id], .mrow[data-id], .zchip[data-id], .zitem[data-id], tr[data-id], [data-card]");
+    if (cardN) return cardMenu(cardN.dataset.id || cardN.dataset.card);
+    const col = target.closest(".bcol[data-g]");
+    return col && root.contains(col) ? bucketMenu(col) : null;
+  }
+  function commands(bz) {
+    const r = T.route, inPlan = r.kind === "plan" && P.plan(r.id);
+    const list = [
+      { id: "p-tag", titel: "Mein Tag", gruppe: "Navigation", symbol: "planer", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); } },
+      { id: "p-meine", titel: "Meine Aufgaben", gruppe: "Navigation", symbol: "aufgabe", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "meine" }); } },
+      ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
+      { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
+      { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
+      { id: "p-planen", titel: "Tag planen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["einplanen", "automatisch"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
+    ];
+    if (inPlan && ctx.isArea("planer")) {
+      if (r.view === "board" && T.group === "bucket") list.push({ id: "p-spalte", titel: "Neue Spalte", gruppe: "Planer", symbol: "plus", ausfuehren: () => { document.getElementById("col-add")?.click(); } });
+      for (const [v, n] of VIEWS) if (v !== r.view) list.push({ id: "p-v-" + v, titel: "Ansicht " + n, gruppe: "Planer", symbol: "planer", ausfuehren: () => go({ ...r, view: v }) });
+    }
+    if (k.filterCount(T.filter) || T.filter.q) list.push({ id: "p-filter", titel: "Filter zurücksetzen", gruppe: "Planer", symbol: "suche", ausfuehren: () => { T.filter = k.emptyFilter(); top.dataset.sig = ""; render(); } });
+    return list;
+  }
+  const searchCards = (text, filtere) => filtere(P.cards(), text, (c) => c.title || "", { max: 8 }).map((c) => ({
+    titel: c.title || "(Ohne Titel)", untertitel: [P.plan(c.plan)?.name, c.due ? "fällig " + dueText(c.due) : "", c.done ? "erledigt" : ""].filter(Boolean).join(" · "),
+    gruppe: "Karten", ausfuehren: () => P.openCard(c.id) }));
+  /** Karte aus der Befehlszeile: im offenen Plan, sonst im zuletzt genutzten oder „Eingang“. */
+  function quickCard(o) {
+    const plans = P.plans();
+    const plan = (T.route.kind === "plan" && P.plan(T.route.id)) || P.plan(ctx.pref.lastPlan) || P.plan(k.EINGANG) || plans[0];
+    if (!plan) { toast("Erst einen Plan anlegen."); ctx.setArea("planer"); editPlan(null); return null; }
+    const c = P.createCard({ title: o.titel, due: o.faellig || null, durMin: o.dauer || null, prio: o.prio || 2, plan: plan.id });
+    if (!c) return null;
+    toast(`Karte in „${plan.name}“ angelegt`);
+    if (o.startMs && S.mcp) P.createBlock(c, o.startMs, Math.max(15, Math.round(((o.endeMs || o.startMs + 18e5) - o.startMs) / 6e4)));
+    return c;
+  }
+
   initCard(P); initViews(P); initMine(P); initSettings(P);
   start();
   render();
   return {
     frameWindows: (dayKey) => p.frameWindows(P.frames(), dayKey).map((w) => { const f = P.frames().find((x) => x.id === w.id); return { ...w, name: String(f?.name ?? ""), color: P.fColor(f?.color) }; }),
-    onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick,
+    onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick, menuAt, commands, searchCards, quickCard,
+    openCards: () => P.cards().filter((c) => !c.done && !P.blockOf(c)).sort(k.byOrder).slice(0, 15).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)" })),
+    quickDue: (id, key) => { P.patchCard(id, { due: key }); toast("Fälligkeit gesetzt"); },
+    blockAt: (id, ms) => { const c = P.card(id); if (c) P.createBlock(c, ms, p.planDur(c, P.settings().defDur, P.settings().buffer) / 6e4); },
     /** Einstellungen der Oberfläche im Artefakt-Speicher sichern (geräteübergreifend). */
     saveUi: (ui) => { if (T.loaded && T.store?.kind === "db") { T.meta = { ...T.meta, ui }; T.store.setMeta(T.meta).catch(() => {}); } },
     openSettings: () => P.openSettings(),

@@ -94,7 +94,7 @@
 .pm-note>span{flex:1 1 240px}
 .pm-note.bad{background:color-mix(in srgb,var(--m-bad) 14%,var(--m-bg));color:var(--m-ink)}
 .pm-tabs{flex:none;display:flex;border-bottom:1px solid var(--m-line);overflow-x:auto;scrollbar-width:none}
-.pm-tab{position:relative;flex:0 1 240px;display:flex;align-items:center;gap:16px;height:56px;padding:0 16px;border:0;background:transparent;color:var(--m-mute);font-size:14px;font-weight:500;text-align:left;white-space:nowrap}
+.pm-tab{position:relative;flex:0 0 auto;min-width:min(220px,25%);display:flex;align-items:center;gap:10px;height:56px;padding:0 16px;border:0;background:transparent;color:var(--m-mute);font-size:14px;font-weight:500;text-align:left;white-space:nowrap}
 .pm-tab:hover{background:var(--m-hover)}
 .pm-tab .nm{overflow:hidden;text-overflow:ellipsis}
 .pm-tab[aria-selected=true]{color:var(--m-acc)}

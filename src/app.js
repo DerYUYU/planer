@@ -3,6 +3,7 @@
 import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import { initPlaner } from "./board.js";
+import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
 
 const SERVER = "Google Calendar";
 const HOUR = 64, PXMIN = HOUR / 60, STEP = 15; // Stundenhöhe in px, Raster beim Ziehen 15 Minuten
@@ -1540,7 +1541,7 @@ function addLocalEvent(calId, raw) {
   return n;
 }
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, schedule, render, writable, editable, PXMIN, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  S, el, fmtD, toast, $, pref, savePref, setArea, schedule, render, writable, editable, PXMIN, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),
@@ -1575,6 +1576,7 @@ async function mountMailView() {
     M.api = mod.mountMail(box, {
       gmail: mod.gmailHulle(S.mcp),
       sample,
+      taskLabel: "Als Karte anlegen",
       theme: pref.theme === "system" ? undefined : THEME[pref.theme],
       // „Als Karte anlegen“ fragt nach Plan und Spalte
       onCreateTask: (t) => {
@@ -1605,8 +1607,151 @@ async function mountMailView() {
   } finally { M.loading = null; }
 }
 
+// ---------- Befehlszeile (Strg+K) und Rechtsklick-Menüs ----------
+let bz = null;
+/** Taste an das Mail-Modul weiterreichen (es hat keine eigene Schnittstelle für Antworten und Archivieren). */
+const mailKey = (key, shiftKey = false) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+const mailOpen = () => !!document.querySelector("#mailview .pm.reading");
+const inCal = () => isArea("kalender");
+function calCommands() {
+  const V = [["tag", "Tagesansicht", "D"], ["woche", "Wochenansicht", "W"], ["monat", "Monatsansicht", "M"], ["agenda", "Agenda", "A"], ["x", "Mehrere Tage", "X"]];
+  const go = (fn) => () => { setArea("kalender"); fn(); };
+  const list = [
+    { id: "n-kal", titel: "Zum Kalender", gruppe: "Navigation", symbol: "kalender", sichtbar: !inCal(), ausfuehren: () => setArea("kalender") },
+    { id: "n-plan", titel: "Zum Planer", gruppe: "Navigation", kuerzel: "B", symbol: "planer", sichtbar: !isArea("planer"), ausfuehren: () => setArea("planer") },
+    { id: "n-mail", titel: "Zur Mail", gruppe: "Navigation", kuerzel: "G", symbol: "mail", sichtbar: !isArea("mail") && !!S.mcp, ausfuehren: () => setArea("mail") },
+    { id: "n-nav", titel: pref.navSmall ? "Navigation ausklappen" : "Navigation einklappen", gruppe: "Navigation", symbol: "navigation", ausfuehren: () => $("b-fold").click() },
+    { id: "n-side", titel: "Linke Leiste ein- oder ausblenden", gruppe: "Navigation", symbol: "navigation", sichtbar: !isArea("mail"), ausfuehren: () => (isArea("planer") ? $("pl-menu") : $("b-menu"))?.click() },
+    { id: "k-heute", titel: "Heute", gruppe: "Kalender", kuerzel: "T", symbol: "kalender", ausfuehren: go(() => $("b-today").click()) },
+    ...V.map(([v, n, kz]) => ({ id: "k-" + v, titel: n, gruppe: "Kalender", kuerzel: kz, symbol: "kalender", sichtbar: !(inCal() && S.view === v), ausfuehren: go(() => setView(v)) })),
+    { id: "k-zurueck", titel: "Zurück", gruppe: "Kalender", kuerzel: "←", symbol: "navigation", sichtbar: inCal(), ausfuehren: () => step(-1) },
+    { id: "k-weiter", titel: "Weiter", gruppe: "Kalender", kuerzel: "→", symbol: "navigation", sichtbar: inCal(), ausfuehren: () => step(1) },
+    { id: "k-neu", titel: "Neuer Termin", gruppe: "Kalender", kuerzel: "N", symbol: "termin", ausfuehren: go(() => $("b-new").click()) },
+    { id: "k-datum", titel: "Zu Datum springen", gruppe: "Kalender", symbol: "springen", stichworte: ["gehe zu", "datum"], ausfuehren: () => setTimeout(() => bz?.oeffnen("gehe zu "), 0) },
+    { id: "k-wochenende", titel: pref.weekends === false ? "Wochenenden zeigen" : "Wochenenden ausblenden", gruppe: "Kalender", symbol: "kalender", ausfuehren: go(() => { pref.weekends = pref.weekends === false; savePref(); render(); }) },
+    ...S.cals.map((c) => ({ id: "k-cal-" + c.id, titel: `${hidden(c.id) ? "Kalender einblenden" : "Kalender ausblenden"}: ${String(c.summary ?? c.id)}`, gruppe: "Kalender", symbol: "kalender",
+      ausfuehren: () => { pref.hidden = hidden(c.id) ? pref.hidden.filter((x) => x !== c.id) : [...pref.hidden, c.id]; savePref(); syncWatches(); renderSide(); render(); } })),
+    { id: "k-loeschen", titel: "Termin löschen", gruppe: "Kalender", kuerzel: "Entf", symbol: "loeschen", sichtbar: D?.mode === "edit" && !!D.e, ausfuehren: () => D?.e && confirmDelete(D.e) },
+    ...(planer?.commands(bz) || []),
+    { id: "m-neu", titel: "Neue Mail schreiben", gruppe: "Mail", symbol: "mail", sichtbar: !!S.mcp, ausfuehren: async () => { setArea("mail"); await M.loading; M.api?.compose(); } },
+    { id: "m-suche", titel: "In Mails suchen", gruppe: "Mail", kuerzel: "/", symbol: "suche", sichtbar: !!S.mcp, ausfuehren: async () => { setArea("mail"); await M.loading; M.api?.focusSearch(); } },
+    { id: "m-neu-laden", titel: "Mails neu laden", gruppe: "Mail", symbol: "mail", sichtbar: isArea("mail"), ausfuehren: () => M.api?.refresh() },
+    { id: "m-antworten", titel: "Antworten", gruppe: "Mail", kuerzel: "R", symbol: "antworten", sichtbar: isArea("mail") && mailOpen(), ausfuehren: () => mailKey("r") },
+    { id: "m-archiv", titel: "Archivieren", gruppe: "Mail", kuerzel: "E", symbol: "archiv", sichtbar: isArea("mail") && mailOpen(), ausfuehren: () => mailKey("e") },
+    { id: "m-karte", titel: "Als Karte anlegen", gruppe: "Mail", kuerzel: "Umschalt+T", symbol: "karte", sichtbar: isArea("mail") && mailOpen(), ausfuehren: () => mailKey("T", true) },
+    { id: "m-termin", titel: "Als Termin anlegen", gruppe: "Mail", kuerzel: "Umschalt+M", symbol: "termin", sichtbar: isArea("mail") && mailOpen(), ausfuehren: () => mailKey("M", true) },
+    ...[["dunkel", "Dunkles Design"], ["hell", "Helles Design"], ["system", "Design wie das System"]].map(([v, n]) => ({ id: "e-" + v, titel: n, gruppe: "Einstellungen", symbol: "einstellungen", sichtbar: pref.theme !== v, ausfuehren: () => { pref.theme = v; savePref(); applyTheme(); } })),
+    ...[["violett", "Violett"], ["blau", "Blau"], ["magenta", "Magenta"]].map(([v, n]) => ({ id: "e-" + v, titel: "Akzentfarbe " + n, gruppe: "Einstellungen", symbol: "farbe", sichtbar: pref.accent !== v, ausfuehren: () => { pref.accent = v; savePref(); applyTheme(); } })),
+    { id: "e-tasten", titel: "Tastenkürzel anzeigen", gruppe: "Einstellungen", kuerzel: "?", symbol: "einstellungen", ausfuehren: () => planer?.openSettings("keys") },
+    { id: "e-offen", titel: "Einstellungen öffnen", gruppe: "Einstellungen", symbol: "einstellungen", ausfuehren: () => planer?.openSettings() },
+    { id: "e-app", titel: "Als App installieren", gruppe: "Einstellungen", symbol: "einstellungen", sichtbar: !!desktop?.install?.request && !desktop?.app, ausfuehren: () => desktop.install.request().then(() => {}, () => {}) },
+  ];
+  return list.filter((b) => b.sichtbar !== false);
+}
+/** Suche über geladene Termine und alle Karten (Mails nicht, das wäre ein Gmail-Aufruf je Tastendruck). */
+function searchAll(text) {
+  const evs = filtere(allEvents(), text, (e) => e.title || "", { max: 8 }).map((e) => ({
+    titel: e.title || "(Ohne Titel)", untertitel: `${fmtD(e.startKey, { weekday: "short", day: "numeric", month: "short" })}${e.allDay ? "" : ", " + z.hhmm(e.startMs)} · ${calName(e.calId)}`,
+    gruppe: "Termine", ausfuehren: () => ctx.showEvent(e.startKey, e.key) }));
+  return [...evs, ...(planer?.searchCards(text, filtere) || [])];
+}
+async function quickCreate(o) {
+  if (o.art !== "termin") { planer?.quickCard(o); return; }
+  const init = o.ganztags ? { allDay: true, startKey: o.start, endKey: o.ende || z.addDays(o.start, 1) }
+    : o.startMs ? { allDay: false, startMs: o.startMs, endMs: o.endeMs || o.startMs + 36e5 } : null;
+  if (!init || !o.titel || !S.mcp || !S.cals.some((c) => writable(c.id))) {
+    // ohne Zeit oder Titel: Fenster „Neuer Termin“ vorbefüllt öffnen
+    const now = z.snapDown(z.wallMinutes(Date.now()), 30) + 30;
+    setArea("kalender");
+    openNew(init || { allDay: false, startMs: z.wallToMs(S.today, now), endMs: z.wallToMs(S.today, now + (o.dauer || 60)) });
+    $("f-title").value = String(o.titel || "");
+    return;
+  }
+  const calId = writable(pref.lastCal) ? pref.lastCal : S.cals.find((c) => writable(c.id)).id;
+  const input = { calendarId: calId, summary: o.titel, ...(init.allDay ? z.allDayInput(init.startKey, init.endKey) : z.timedInput(init.startMs, init.endMs)) };
+  addLocalEvent(calId, { id: "neu-" + Date.now(), summary: o.titel, organizer: { self: true }, ...(init.allDay ? { start: { date: init.startKey }, end: { date: init.endKey } } : { start: { dateTime: new Date(init.startMs).toISOString() }, end: { dateTime: new Date(init.endMs).toISOString() } }) });
+  const key = init.allDay ? init.startKey : z.dayKey(init.startMs);
+  ctx.showEvent(key);
+  await write("create_event", input, `Termin angelegt: ${fmtD(key, { weekday: "short", day: "numeric", month: "short" })}${init.allDay ? "" : ", " + z.hhmm(init.startMs)}`);
+}
+const MOVES = [["15 Minuten später", 15], ["1 Stunde später", 60], ["Auf morgen", 1440], ["Auf nächste Woche", 7 * 1440]];
+function eventMenu(e) {
+  const ed = editable(e), cardId = planer?.cardOfEvent(e), me = selfAtt(e), meet = e.raw?.hangoutLink;
+  const shift = (min) => () => commitMove(e, e.allDay ? z.moveAllDay(e, Math.round(min / 1440)) : z.moveTimed(e, min >= 1440 ? min / 1440 : 0, min >= 1440 ? 0 : min));
+  return [
+    { titel: "Öffnen", symbol: "bearbeiten", kuerzel: "Enter", ausfuehren: () => openEvent(e) },
+    cardId ? { titel: "Karte öffnen", symbol: "karte", ausfuehren: () => planer.openCard(cardId) } : null,
+    { titel: "Duplizieren", symbol: "kopieren", deaktiviert: !ed || !!cardId, ausfuehren: () => {
+      const len = e.endMs - e.startMs, s = e.allDay ? null : e.endMs;
+      const input = { calendarId: e.calId, summary: e.title || "(Ohne Titel)", ...(e.allDay ? z.allDayInput(e.startKey, e.endKey) : z.timedInput(s, s + len)) };
+      for (const k of ["location", "description", "colorId"]) if (e.raw?.[k]) input[k] = e.raw[k];
+      addLocalEvent(e.calId, { ...e.raw, id: "neu-" + Date.now(), ...(e.allDay ? {} : { start: { dateTime: new Date(s).toISOString() }, end: { dateTime: new Date(s + len).toISOString() } }) });
+      write("create_event", input, "Kopie angelegt");
+    } },
+    { titel: "Verschieben", symbol: "verschieben", deaktiviert: !ed, untermenue: MOVES.filter(([, m]) => !e.allDay || m >= 1440).map(([n, m]) => ({ titel: n, ausfuehren: shift(m) })) },
+    { titel: "Farbe", symbol: "farbe", deaktiviert: !ed, untermenue: () => [
+      ...Object.entries(EVCOL).map(([id, hex]) => ({ titel: PALETTE.find(([x]) => x === hex)?.[1] || "Farbe " + id, haken: e.raw?.colorId === id, ausfuehren: () => setColor(e, id) }))] },
+    me && e.raw?.organizer?.self === false ? { titel: "Zu- oder absagen", symbol: "erledigt", untermenue: [["accepted", "Ja"], ["tentative", "Vielleicht"], ["declined", "Nein"]].map(([v, n]) => ({ titel: n, haken: me.responseStatus === v,
+      ausfuehren: () => { replaceLocal(e, { ...e.raw, attendees: e.raw.attendees.map((a) => (a.self ? { ...a, responseStatus: v } : a)) }); render(); write("respond_to_event", { calendarId: e.calId, eventId: e.id, responseStatus: v }, v === "accepted" ? "Zugesagt" : v === "declined" ? "Abgesagt" : "Mit Vielleicht geantwortet"); } })) } : null,
+    { titel: "Meet-Link kopieren", symbol: "link", deaktiviert: typeof meet !== "string", ausfuehren: () => navigator.clipboard?.writeText(meet).then(() => toast("Meet-Link kopiert"), () => toast("Kopieren ging nicht.")) },
+    "-",
+    { titel: "Löschen", symbol: "loeschen", kuerzel: "Entf", gefahr: true, deaktiviert: !ed, ausfuehren: () => confirmDelete(e) },
+  ].filter(Boolean);
+}
+function setColor(e, colorId) {
+  replaceLocal(e, { ...e.raw, colorId });
+  render();
+  write("update_event", { calendarId: e.calId, eventId: e.id, colorId }, "Farbe geändert", () => replaceLocal(e, e.raw));
+}
+/** Rechtsklick in freie Zeit: Tag und Minute unter dem Zeiger. */
+function emptyMenu(ev) {
+  const cols = ev.target.closest(".cols"), alls = ev.target.closest(".alls"), mc = ev.target.closest(".mc");
+  const { from } = z.viewRange(S.view, S.anchor);
+  let key, min = null;
+  if (cols) {
+    const keys = [...cols.querySelectorAll(".col")].map((c) => c.dataset.k);
+    const r = cols.getBoundingClientRect();
+    key = keys[colAt(ev.clientX, r, keys.length)];
+    min = Math.min(23 * 60 + 30, z.snapDown(minAt(ev.clientY, r), 30));
+  } else if (alls) {
+    const keys = [...view.querySelectorAll(".col")].map((c) => c.dataset.k);
+    key = keys[colAt(ev.clientX, alls.getBoundingClientRect(), keys.length)];
+  } else if (mc) key = z.addDays(from, +mc.dataset.i);
+  if (!key) return null;
+  const um = min == null ? "" : z.minToHhmm(min);
+  const at = min == null ? null : z.wallToMs(key, min);
+  const day = fmtD(key, { weekday: "short", day: "numeric", month: "short" });
+  return [
+    at != null ? { titel: `Neuer Termin um ${um}`, symbol: "plus", kuerzel: "N", ausfuehren: () => openNew({ allDay: false, startMs: at, endMs: at + 36e5 }) }
+      : { titel: `Neuer ganztägiger Termin am ${day}`, symbol: "plus", ausfuehren: () => openNew({ allDay: true, startKey: key, endKey: z.addDays(key, 1) }) },
+    at != null ? { titel: `Fokuszeit um ${um}`, symbol: "uhr", ausfuehren: () => { openNew({ allDay: false, startMs: at, endMs: at + 36e5 }); $("f-title").value = "Fokuszeit"; } } : null,
+    { titel: at != null ? "Karte hier einplanen" : `Karte am ${day} fällig`, symbol: "karte", deaktiviert: !planer?.openCards().length, untermenue: () => (planer?.openCards() || []).map((c) => ({ titel: c.title,
+      ausfuehren: () => (at != null ? planer.blockAt(c.id, at) : planer.quickDue?.(c.id, key)) })) },
+    "-",
+    { titel: "Gehe zu Datum …", symbol: "springen", ausfuehren: () => bz?.oeffnen("gehe zu ") },
+  ].filter(Boolean);
+}
+document.addEventListener("contextmenu", (ev) => {
+  if (ev.target.closest("input, textarea, [contenteditable], #mailview, a")) return; // dort das Menü des Browsers oder des Mail-Moduls
+  let items = null;
+  const due = ev.target.closest("[data-card]");
+  if (due || ev.target.closest("#planview")) items = planer?.menuAt(ev.target);
+  else if (ev.target.closest("#view")) {
+    const n = ev.target.closest(".ev:not(.prev), .chip:not(.due), .ag-row:not(.due)");
+    const e = n && findEv(n.dataset.k);
+    items = e ? eventMenu(e) : emptyMenu(ev);
+  }
+  if (!items?.length) return;
+  closePalette();
+  kontextmenue(ev, items);
+});
+
 async function boot() {
   try { planer = initPlaner(ctx); } catch (e) { console.error(e); }
+  try {
+    bz = mountBefehle({ befehle: calCommands, suche: searchAll, anlegen: quickCreate,
+      springen: (key) => { setArea("kalender"); S.anchor = key; S.mini = null; if (S.view === "agenda") S.view = "woche"; syncWatches(); render(); } });
+  } catch (e) { console.error(e); }
   const start = S.area;
   S.area = null;
   setArea(start === "mail" && window.claude?.use ? "kalender" : start); // Mail erst mit Verbindung

@@ -135,3 +135,33 @@ test("Frames: Fenster, Filter und bevorzugtes Einplanen", () => {
   assert.equal(show.b, "14:00 kurz");  // kurze Aufgabe in die Verwaltung
   assert.equal(show.c, "08:00 -");     // ohne passenden Frame lieber außerhalb der Frames
 });
+
+test("Mehrere Tage planen: Pause, Teilen, später Fälliges", () => {
+  const d1 = "2026-12-07", d2 = "2026-12-08";
+  const now = z.wallToMs(d1, 7 * 60);
+  const busy = [{ startMs: z.wallToMs(d1, 9 * 60), endMs: z.wallToMs(d1, 17 * 60) }];
+  const tasks = [
+    { id: "a", durMin: 60, prio: 3, due: d1 },
+    { id: "b", durMin: 30, prio: 2, due: d2 },
+    { id: "c", durMin: 30, prio: 1, due: "2026-12-20" },
+  ];
+  const r = p.planDays({ dayKeys: [d1, d2], nowMs: now, busy, tasks, workStart: 480, workEnd: 1080, pause: 15 });
+  const a = r.plan.find((x) => x.taskId === "a"), b = r.plan.find((x) => x.taskId === "b");
+  assert.equal(z.hhmm(a.startMs), "08:00");
+  assert.equal(z.hhmm(a.endMs), "09:00");
+  assert.ok(b.startMs >= a.endMs + 15 * 6e4, "Pause nach dem Block");
+  assert.ok(!r.plan.some((x) => x.taskId === "c"), "spät fällig und niedrig: nicht eingeplant");
+
+  const big = [{ id: "g", durMin: 120, prio: 4, due: d1 }];
+  const ohne = p.planDays({ dayKeys: [d1], nowMs: now, busy, tasks: big, workStart: 480, workEnd: 1080 });
+  assert.equal(ohne.plan.length, 0, "ohne Teilen passt die große Aufgabe nicht");
+  const geteilt = p.planDays({ dayKeys: [d1, d2], nowMs: now, busy, tasks: big, workStart: 480, workEnd: 1080, split: true, minChunk: 30 });
+  const sum = geteilt.plan.filter((x) => x.taskId === "g").reduce((s, x) => s + (x.endMs - x.startMs), 0);
+  assert.equal(sum, 120 * 6e4, "Teile ergeben zusammen die ganze Dauer");
+  assert.ok(geteilt.plan.length >= 2);
+});
+
+test("Eingabezeile nimmt nur gültige Daten an", () => {
+  assert.equal(p.parseQuick("Rechnung 31.11.", "2026-12-04").due ?? null, null);
+  assert.equal(p.parseQuick("Rechnung 24.12.", "2026-12-04").due, "2026-12-24");
+});
