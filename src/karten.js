@@ -1,0 +1,272 @@
+// Karten-Logik des Planers (Etappe 4): Pläne, Spalten, Karten und ihre Ansichten.
+// Reine Funktionen ohne DOM, getestet in tests/karten.test.mjs.
+import * as z from "./zeit.js";
+
+export const PROGRESS = ["Nicht begonnen", "In Arbeit", "Erledigt"];
+export const PRIOS = ["", "Niedrig", "Mittel", "Wichtig", "Dringend"]; // 1 bis 4
+export const PRIO_ORDER = [4, 3, 2, 1];
+export const GROUPS = [["bucket", "Spalte"], ["progress", "Fortschritt"], ["due", "Fälligkeit"], ["prio", "Priorität"], ["label", "Label"]];
+export const DUE_GROUPS = [["late", "Überfällig"], ["today", "Heute"], ["tomorrow", "Morgen"], ["week", "Diese Woche"], ["next", "Nächste Woche"], ["later", "Später"], ["none", "Ohne Datum"]];
+/** 25 feste Label-Farben je Plan, jede benennbar. Karten merken sich die Nummer. */
+export const LABEL_COLORS = [
+  ["#e36bb0", "Rosa"], ["#e5484d", "Rot"], ["#e2b93b", "Gelb"], ["#46a758", "Grün"], ["#3e8ee8", "Blau"],
+  ["#8e6fe0", "Violett"], ["#b0794a", "Bronze"], ["#9bc53d", "Limette"], ["#2bb7b3", "Aqua"], ["#8b8d98", "Grau"],
+  ["#b9bbc6", "Silber"], ["#8d5a3c", "Braun"], ["#c2255c", "Cranberry"], ["#f08a24", "Orange"], ["#f4a48a", "Pfirsich"],
+  ["#e8a400", "Ringelblume"], ["#86d98f", "Hellgrün"], ["#1f7a4d", "Dunkelgrün"], ["#12857a", "Petrol"], ["#7cc4f2", "Hellblau"],
+  ["#2b55b8", "Dunkelblau"], ["#b7a6f0", "Lavendel"], ["#93408e", "Pflaume"], ["#cfd2d9", "Hellgrau"], ["#565a66", "Dunkelgrau"],
+];
+export const PLAN_COLORS = ["#a78bfa", "#3e8ee8", "#2bb7b3", "#46a758", "#e2b93b", "#f08a24", "#e5484d", "#e36bb0", "#8b8d98"];
+export const EINGANG = "eingang";
+export const ORDER_STEP = 1024;
+
+const arr = (x) => (Array.isArray(x) ? x : []);
+const dayOk = (k) => (typeof k === "string" && /^\d{4}-\d{2}-\d{2}$/.test(k) ? k : null);
+const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+
+/** Karte aus dem Speicher in die feste Form bringen (fehlende Felder ergänzen, nichts wegwerfen). */
+export function normCard(t) {
+  const progress = [0, 1, 2].includes(t.progress) ? t.progress : t.done ? 2 : 0;
+  return {
+    ...t,
+    title: String(t.title ?? ""), note: String(t.note ?? ""),
+    plan: typeof t.plan === "string" ? t.plan : null, bucket: typeof t.bucket === "string" ? t.bucket : null,
+    order: Number.isFinite(t.order) ? t.order : (t.createdAt || 0),
+    progress, done: progress === 2,
+    prio: [1, 2, 3, 4].includes(t.prio) ? t.prio : 2,
+    start: dayOk(t.start), due: dayOk(t.due),
+    labels: [...new Set(arr(t.labels).filter((i) => Number.isInteger(i) && i >= 0 && i < LABEL_COLORS.length))],
+    checklist: arr(t.checklist).filter((x) => x && typeof x.id === "string").map((x) => ({ id: x.id, text: String(x.text ?? ""), done: !!x.done })),
+    links: arr(t.links).filter((x) => x && typeof x.id === "string" && typeof x.url === "string"),
+    comments: arr(t.comments).filter((x) => x && typeof x.id === "string"),
+    showChecklist: !!t.showChecklist,
+  };
+}
+
+export const labelName = (plan, i) => String(plan?.labels?.[i] || LABEL_COLORS[i]?.[1] || "Label");
+export const checkCount = (c) => [c.checklist.filter((x) => x.done).length, c.checklist.length];
+export const isLate = (c, today) => !c.done && !!c.due && z.diffDays(today, c.due) < 0;
+
+// ---------- Migration aus Etappe 2 ----------
+const PRIO_V1 = [2, 1, 2, 3]; // keine, niedrig, mittel, hoch -> Mittel, Niedrig, Mittel, Wichtig
+
+/**
+ * Aufgaben aus Etappe 2 (ohne Plan) in den Plan „Eingang“ übernehmen. Der Plan
+ * entsteht nur, wenn es solche Aufgaben gibt. Eigene Listen werden Spalten.
+ * Kennungen sind fest, damit zwei Geräte dasselbe Ergebnis schreiben.
+ * Ergebnis: {meta, tasks (nur geänderte), changed}.
+ */
+export function migrate(tasks, meta, now = 0) {
+  const m = meta && typeof meta === "object" ? meta : {};
+  const legacy = arr(tasks).filter((t) => t && !t.plan);
+  if (!legacy.length && m.schema >= 2) return { meta: m, tasks: [], changed: false };
+  const first = !(m.schema >= 2);
+  const plans = arr(m.plans).filter((p) => p && typeof p.id === "string").map((p) => ({ ...p, buckets: arr(p.buckets).map((b) => ({ ...b })) }));
+  const out = [];
+  const next = { ...m, plans, schema: 2 };
+  if (legacy.length) {
+    let plan = plans.find((p) => p.id === EINGANG);
+    if (!plan) { plan = { id: EINGANG, name: "Eingang", color: PLAN_COLORS[0], buckets: [], labels: {}, createdAt: now }; plans.push(plan); }
+    const lists = arr(m.lists).filter((l) => l && typeof l.id === "string");
+    const listOf = (t) => (lists.some((l) => l.id === t.list) ? t.list : "eingang");
+    const need = new Set(legacy.map(listOf));
+    for (const [id, name] of [["eingang", "To do"], ...lists.map((l) => [l.id, String(l.name ?? "Liste")])]) {
+      if ((first || need.has(id) || !plan.buckets.length) && !plan.buckets.some((b) => b.id === "b-" + id)) plan.buckets.push({ id: "b-" + id, name });
+    }
+    const last = new Map();
+    for (const c of arr(tasks)) if (c && c.plan === plan.id && Number.isFinite(c.order)) last.set(c.bucket, Math.max(last.get(c.bucket) ?? 0, c.order));
+    for (const t of [...legacy].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || cmp(String(a.id), String(b.id)))) {
+      const bucket = "b-" + listOf(t);
+      const order = (last.get(bucket) ?? 0) + ORDER_STEP;
+      last.set(bucket, order);
+      out.push({ ...t, plan: plan.id, bucket, order, progress: t.done ? 2 : 0, done: !!t.done, prio: PRIO_V1[t.prio || 0] ?? 2, prioV1: t.prio || 0, labels: [], checklist: [], links: [], comments: [] });
+    }
+    if (first) {
+      next.frames = arr(m.frames).map((f) => {
+        if (!f?.filter?.list) return f;
+        const { list, ...rest } = f.filter;
+        return { ...f, filter: { ...rest, plan: plan.id, bucket: "b-" + (lists.some((l) => l.id === list) ? list : "eingang") } };
+      });
+    }
+  }
+  return { meta: next, tasks: out, changed: true };
+}
+
+// ---------- Reihenfolge beim Ziehen ----------
+export const byOrder = (a, b) => a.order - b.order || (a.createdAt || 0) - (b.createdAt || 0) || cmp(String(a.id), String(b.id));
+
+/** Platz zwischen zwei Nachbarn; null heißt Rand der Spalte. */
+export function orderBetween(prev, next) {
+  if (prev == null && next == null) return ORDER_STEP;
+  if (prev == null) return next - ORDER_STEP;
+  if (next == null) return prev + ORDER_STEP;
+  return (prev + next) / 2;
+}
+
+/**
+ * Karte an Stelle index in eine Liste legen (list: Karten der Zielspalte, die
+ * bewegte Karte darf enthalten sein und zählt beim Index nicht mit).
+ * Ergebnis: Änderungen [{id, order, ...extra}], meist nur für die bewegte Karte.
+ */
+export function placeCard(list, card, index, extra = {}) {
+  const others = list.filter((c) => c.id !== card.id).sort(byOrder);
+  const i = Math.max(0, Math.min(Math.round(index), others.length));
+  const prev = others[i - 1]?.order ?? null, next = others[i]?.order ?? null;
+  if (prev != null && next != null && next - prev < 1e-3) {
+    // kein Platz mehr zwischen den Nachbarn: die Spalte neu durchzählen
+    const seq = [...others.slice(0, i), card, ...others.slice(i)];
+    return seq.map((c, n) => ({ id: c.id, order: (n + 1) * ORDER_STEP, ...(c.id === card.id ? extra : {}) }))
+      .filter((x, n) => x.id === card.id || seq[n].order !== x.order);
+  }
+  return [{ id: card.id, order: orderBetween(prev, next), ...extra }];
+}
+
+/** Element in einem Array von Stelle from nach Stelle to schieben (to zählt ohne das Element). */
+export function moveItem(list, from, to) {
+  const out = [...list];
+  if (from < 0 || from >= out.length) return out;
+  const [x] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(to, out.length)), 0, x);
+  return out;
+}
+
+// ---------- Gruppieren ----------
+const dueSort = (today) => (a, b) => (a.due ? z.diffDays(today, a.due) : 1e6) - (b.due ? z.diffDays(today, b.due) : 1e6) || b.prio - a.prio || byOrder(a, b);
+
+export function dueGroup(card, today) {
+  if (!card.due) return "none";
+  const d = z.diffDays(today, card.due);
+  if (d < 0) return "late";
+  if (d === 0) return "today";
+  if (d === 1) return "tomorrow";
+  const w = z.diffDays(z.weekStart(today), card.due);
+  return w < 7 ? "week" : w < 14 ? "next" : "later";
+}
+
+/** Karten eines Plans in Gruppen: [{key, title, color, cards}]. by: bucket, progress, due, prio, label. */
+export function groupCards(cards, plan, by, today) {
+  const sorted = [...cards].sort(by === "bucket" ? byOrder : dueSort(today));
+  const mk = (key, title, color, test) => ({ key: String(key), title, color: color || null, cards: sorted.filter(test) });
+  if (by === "progress") return PROGRESS.map((n, i) => mk(i, n, null, (c) => c.progress === i));
+  if (by === "prio") return PRIO_ORDER.map((p) => mk(p, PRIOS[p], null, (c) => c.prio === p));
+  if (by === "due") return DUE_GROUPS.map(([k, n]) => mk(k, n, null, (c) => dueGroup(c, today) === k));
+  if (by === "label") {
+    const used = new Set(cards.flatMap((c) => c.labels));
+    for (const k of Object.keys(plan?.labels || {})) if (plan.labels[k] && LABEL_COLORS[+k]) used.add(+k);
+    return [...[...used].sort((a, b) => a - b).map((i) => mk(i, labelName(plan, i), LABEL_COLORS[i][0], (c) => c.labels.includes(i))),
+      mk("none", "Ohne Label", null, (c) => !c.labels.length)];
+  }
+  const buckets = arr(plan?.buckets);
+  const ids = new Set(buckets.map((b) => b.id));
+  return buckets.map((b, i) => mk(b.id, String(b.name ?? "Spalte"), b.color, (c) => c.bucket === b.id || (i === 0 && !ids.has(c.bucket))));
+}
+
+/** Was sich ändert, wenn eine Karte in eine andere Gruppe gezogen wird. null: dort nicht ablegbar. */
+export function dropPatch(card, by, fromKey, toKey, today) {
+  if (by === "progress") return { progress: +toKey };
+  if (by === "prio") return { prio: +toKey };
+  if (by === "due") {
+    if (toKey === "none") return { due: null };
+    const ws = z.weekStart(today);
+    let key = { today, tomorrow: z.addDays(today, 1), week: z.addDays(ws, 6), next: z.addDays(ws, 7), later: z.addDays(ws, 14) }[toKey];
+    if (!key) return null;
+    if (toKey === "next" && z.diffDays(today, key) < 2) key = z.addDays(key, 1);
+    if (dueGroup({ due: key }, today) !== toKey) return null; // „Diese Woche“ hat am Wochenende keinen freien Tag mehr
+    return { due: key, ...(card.start && z.diffDays(card.start, key) < 0 ? { start: key } : {}) };
+  }
+  if (by === "label") {
+    let labels = card.labels.filter((i) => String(i) !== String(fromKey));
+    if (toKey !== "none" && !labels.includes(+toKey)) labels = [...labels, +toKey];
+    return { labels };
+  }
+  return { bucket: toKey };
+}
+
+// ---------- Filter und Suche ----------
+export const emptyFilter = () => ({ q: "", labels: [], prios: [], dues: [], progress: [] });
+export const filterCount = (f) => f.labels.length + f.prios.length + f.dues.length + f.progress.length;
+
+/** Innerhalb einer Art gilt oder, zwischen den Arten und. labels: Nummern, -1 für ohne Label. */
+export function matchFilter(card, f, today) {
+  if (!f) return true;
+  if (f.prios?.length && !f.prios.includes(card.prio)) return false;
+  if (f.progress?.length && !f.progress.includes(card.progress)) return false;
+  if (f.dues?.length) {
+    const g = dueGroup(card, today);
+    if (!f.dues.includes(g) || (g === "late" && card.done)) return false;
+  }
+  if (f.labels?.length && !f.labels.some((i) => (i === -1 ? !card.labels.length : card.labels.includes(i)))) return false;
+  const q = String(f.q || "").trim().toLowerCase();
+  if (q) {
+    const hay = `${card.title}\n${card.note}\n${card.checklist.map((x) => x.text).join("\n")}`.toLowerCase();
+    if (!q.split(/\s+/).every((w) => hay.includes(w))) return false;
+  }
+  return true;
+}
+
+// ---------- Raster ----------
+/** Sortierung der Tabelle. field: order, title, bucket, progress, prio, start, due, check. Leere Werte stehen unten. */
+export function sortGrid(cards, field, dir, plan) {
+  const bi = new Map(arr(plan?.buckets).map((b, i) => [b.id, i]));
+  const bidx = (c) => bi.get(c.bucket) ?? 0;
+  if (field === "order" || !field) return [...cards].sort((a, b) => (bidx(a) - bidx(b) || byOrder(a, b)) * (dir < 0 ? -1 : 1));
+  const val = {
+    title: (c) => c.title.toLowerCase(), bucket: bidx, progress: (c) => c.progress, prio: (c) => c.prio,
+    start: (c) => c.start, due: (c) => c.due,
+    check: (c) => (c.checklist.length ? c.checklist.filter((x) => x.done).length / c.checklist.length : null),
+  }[field] || (() => null);
+  return [...cards].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null || y == null) return (x == null) - (y == null) || byOrder(a, b);
+    return cmp(x, y) * (dir < 0 ? -1 : 1) || byOrder(a, b);
+  });
+}
+
+// ---------- Zeitplan ----------
+/** Zeitraum einer Karte: von Start bis Fällig, sonst der eine Tag. null ohne Datum. */
+export function cardSpan(card) {
+  const a = card.start || card.due, b = card.due || card.start;
+  if (!a) return null;
+  return z.diffDays(a, b) < 0 ? { from: b, to: b } : { from: a, to: b };
+}
+
+/** Balken einer Zeile des Zeitplans ab Tag from über days Tage: [{id, card, from, to, order, cutL, cutR}]. */
+export function scheduleRow(cards, from, days) {
+  const out = [];
+  for (const c of cards) {
+    const s = cardSpan(c);
+    if (!s) continue;
+    const a = z.diffDays(from, s.from), b = z.diffDays(from, s.to);
+    if (b < 0 || a >= days) continue;
+    out.push({ id: c.id, card: c, from: Math.max(0, a), to: Math.min(days - 1, b), order: a, cutL: a < 0, cutR: b >= days });
+  }
+  return out;
+}
+
+/** Karte auf einen Tag ziehen. grab: am wievielten Tag des Balkens angefasst wurde. Start und Fällig wandern gemeinsam. */
+export function dropOnDay(card, key, grab = 0) {
+  const s = cardSpan(card);
+  if (!s) return { due: key };
+  const delta = z.diffDays(s.from, key) - grab;
+  const patch = {};
+  if (card.start) patch.start = z.addDays(card.start, delta);
+  if (card.due) patch.due = z.addDays(card.due, delta);
+  return patch;
+}
+
+// ---------- Diagramme ----------
+/** Zahlen für die Diagramme eines Plans. counts: [nicht begonnen, in Arbeit, erledigt]. */
+export function stats(cards, plan, today) {
+  const count = (list) => { const n = [0, 0, 0]; for (const c of list) n[c.progress]++; return n; };
+  const late = cards.filter((c) => isLate(c, today)).sort(dueSort(today));
+  const groups = (by) => groupCards(cards, plan, by, today).map((g) => ({
+    key: g.key, name: g.title, color: g.color, total: g.cards.length, counts: count(g.cards), late: g.cards.filter((c) => isLate(c, today)).length,
+  }));
+  const counts = count(cards);
+  const lateBy = count(late);
+  return {
+    total: cards.length, counts, late: late.length, lateCards: late,
+    // Stand wie bei Planner: pünktlich offen, pünktlich in Arbeit, überfällig, erledigt
+    status: [counts[0] - lateBy[0], counts[1] - lateBy[1], late.length, counts[2]],
+    buckets: groups("bucket"), prios: groups("prio"),
+  };
+}

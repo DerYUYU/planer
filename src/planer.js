@@ -2,7 +2,7 @@
 // Zeitblöcke erkennen und den Tag automatisch einplanen. Reine Funktionen.
 import * as z from "./zeit.js";
 
-export const PRIOS = ["keine", "niedrig", "mittel", "hoch"];
+export const PRIOS = ["", "niedrig", "mittel", "wichtig", "dringend"]; // 1 bis 4, ohne Angabe gilt mittel
 export const MARK_RE = /\[planer:([A-Za-z0-9_-]{4,64})\]/;
 export const DONE = "✓ ";
 
@@ -32,7 +32,7 @@ export function findBlocks(events) {
 /**
  * Eingabezeile lesen: "Bericht schreiben 45m !2 morgen" ->
  * {title, durMin, prio, due}. Dauer als 30m, 1h, 1h30, 1,5h oder [30m];
- * Priorität als !, !!, !!! oder !1 bis !3; Fälligkeit als heute, morgen,
+ * Priorität als !1 bis !4 (niedrig bis dringend) oder ! bis !!!!; Fälligkeit als heute, morgen,
  * übermorgen oder TT.MM.
  */
 export function parseQuick(text, todayKey) {
@@ -40,8 +40,8 @@ export function parseQuick(text, todayKey) {
   let durMin = null, prio = 0, due = null;
   t = t.replace(/\s\[?(\d+(?:[.,]\d+)?)\s*h(?:\s*(\d{1,2})\s*m?)?\]?(?=\s)/i, (_, h, m) => { durMin = Math.round(parseFloat(h.replace(",", ".")) * 60) + (m ? +m : 0); return " "; });
   if (durMin == null) t = t.replace(/\s\[?(\d{1,3})\s*(?:m|min)\]?(?=\s)/i, (_, m) => { durMin = +m; return " "; });
-  t = t.replace(/\s!([1-3])(?=\s)/, (_, p) => { prio = +p; return " "; });
-  if (!prio) t = t.replace(/\s(!{1,3})(?=\s)/, (_, p) => { prio = p.length; return " "; });
+  t = t.replace(/\s!([1-4])(?=\s)/, (_, p) => { prio = +p; return " "; });
+  if (!prio) t = t.replace(/\s(!{1,4})(?=\s)/, (_, p) => { prio = p.length; return " "; });
   const words = [...t.matchAll(/\s(heute|morgen|übermorgen)(?=\s)/gi)];
   if (words.length) {
     const m = words.at(-1), k = m[1].toLowerCase();
@@ -77,6 +77,8 @@ export function inList(t, list, dayKey) {
   if (list === "heute") return d === 0;
   if (list === "morgen") return d === 1;
   if (list === "bald") return d != null && d >= 2 && d <= 7;
+  if (list === "spaeter") return d != null && d > 7;
+  if (list === "ohne") return d == null;
   return (t.list || "eingang") === list;
 }
 
@@ -123,10 +125,11 @@ export function frameWindows(frames, dayKey) {
     .map((f) => ({ id: f.id, startMs: z.wallToMs(dayKey, f.start), endMs: z.wallToMs(dayKey, f.end) }));
 }
 
-/** Passt eine Aufgabe zum Filter eines Frames (Liste, Mindest-Priorität, Höchstdauer)? */
+/** Passt eine Karte zum Filter eines Frames (Plan, Spalte, Mindest-Priorität, Höchstdauer)? */
 export function taskFits(task, frame) {
   const f = frame?.filter || {};
-  if (f.list && (task.list || "eingang") !== f.list) return false;
+  if (f.plan && task.plan !== f.plan) return false;
+  if (f.bucket && task.bucket !== f.bucket) return false;
   if (f.minPrio && (task.prio || 0) < f.minPrio) return false;
   if (f.maxDur && (task.durMin || 0) > f.maxDur) return false;
   return true;
@@ -157,7 +160,7 @@ export function planDay({ dayKey, nowMs, busy, tasks, workStart = 480, workEnd =
   const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), wins);
   const todo = tasks.filter((t) => !t.done && !t.blocked)
     .map((t) => ({ t, k: rank(t, dayKey) }))
-    .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 2)
+    .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 3) // später Fälliges nur ab „wichtig“
     .sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
   const plan = [], rest = [];
   for (const t of todo) {

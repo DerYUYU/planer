@@ -1,0 +1,244 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as k from "../src/karten.js";
+
+const T = "2026-12-04"; // Freitag
+const card = (id, x = {}) => k.normCard({ id, title: id, plan: "p1", bucket: "b1", order: 0, createdAt: 0, ...x });
+const plan = { id: "p1", name: "Plan", buckets: [{ id: "b1", name: "To do" }, { id: "b2", name: "Läuft", color: "#3e8ee8" }, { id: "b3", name: "Fertig" }], labels: { 4: "Kunde" } };
+
+test("Migration: Aufgaben aus Etappe 2 landen ohne Verlust im Plan Eingang", () => {
+  const tasks = [
+    { id: "t1", title: "Erste", note: "Notiz", durMin: 45, due: "2026-12-05", prio: 3, list: "eingang", done: false, createdAt: 10, block: { calId: "c", eventId: "e", startMs: 1, endMs: 2 }, source: { kind: "mail", link: "https://mail.example/1" } },
+    { id: "t2", title: "Zweite", prio: 0, list: "larbeit", done: true, doneAt: 99, createdAt: 30 },
+    { id: "t3", title: "Dritte", prio: 1, list: "larbeit", createdAt: 20 },
+    { id: "t4", title: "Liste gibt es nicht mehr", prio: 2, list: "weg", createdAt: 5 },
+  ];
+  const meta = { lists: [{ id: "larbeit", name: "Arbeit" }, { id: "lleer", name: "Leer" }], settings: { workStart: 540 }, frames: [{ id: "f1", name: "Fokus", days: [0], start: 540, end: 600, filter: { list: "larbeit", minPrio: 2 } }, { id: "f2", name: "Frei", days: [1], start: 1, end: 2 }] };
+  const r = k.migrate(tasks, meta, 1234);
+  assert.equal(r.changed, true);
+  assert.equal(r.meta.schema, 2);
+  assert.deepEqual(r.meta.settings, meta.settings);
+  assert.deepEqual(r.meta.lists, meta.lists); // alte Listen bleiben stehen
+  assert.equal(r.meta.plans.length, 1);
+  const p = r.meta.plans[0];
+  assert.deepEqual([p.id, p.name, p.createdAt], ["eingang", "Eingang", 1234]);
+  assert.deepEqual(p.buckets, [{ id: "b-eingang", name: "To do" }, { id: "b-larbeit", name: "Arbeit" }, { id: "b-lleer", name: "Leer" }]);
+  assert.equal(r.tasks.length, 4);
+  const by = Object.fromEntries(r.tasks.map((t) => [t.id, t]));
+  // jedes alte Feld ist noch da
+  for (const t of tasks) for (const [key, v] of Object.entries(t)) if (key !== "prio") assert.deepEqual(by[t.id][key], v, `${t.id}.${key}`);
+  assert.deepEqual(r.tasks.map((t) => [t.id, t.plan, t.bucket, t.progress, t.prio, t.prioV1]), [
+    ["t4", "eingang", "b-eingang", 0, 2, 2], ["t1", "eingang", "b-eingang", 0, 3, 3], ["t3", "eingang", "b-larbeit", 0, 1, 1], ["t2", "eingang", "b-larbeit", 2, 2, 0],
+  ]);
+  // Reihenfolge je Spalte nach Anlagezeit
+  assert.ok(by.t4.order < by.t1.order && by.t3.order < by.t2.order);
+  // Frame-Filter zeigt jetzt auf Plan und Spalte
+  assert.deepEqual(r.meta.frames[0].filter, { minPrio: 2, plan: "eingang", bucket: "b-larbeit" });
+  assert.deepEqual(r.meta.frames[1], meta.frames[1]);
+  // zweiter Lauf ändert nichts mehr
+  const again = k.migrate(r.tasks, r.meta, 9999);
+  assert.deepEqual([again.changed, again.tasks.length], [false, 0]);
+  assert.equal(again.meta, r.meta);
+});
+
+test("Migration: ohne Aufgaben entsteht kein Plan", () => {
+  const r = k.migrate([], { lists: [{ id: "l1", name: "Arbeit" }] }, 1);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.meta.plans, []);
+  assert.equal(r.meta.schema, 2);
+  assert.deepEqual(k.migrate([], undefined, 1).meta, { plans: [], schema: 2 });
+  assert.equal(k.migrate([], r.meta, 1).changed, false);
+});
+
+test("Migration: späte Aufgabe ohne Plan kommt hinter die vorhandenen Karten", () => {
+  const meta = { schema: 2, plans: [{ id: "eingang", name: "Posteingang", buckets: [{ id: "b-eingang", name: "Umbenannt" }] }, { id: "p2", name: "Anderer", buckets: [{ id: "x", name: "To do" }] }], lists: [{ id: "l1", name: "Alt" }] };
+  const tasks = [{ id: "a", plan: "eingang", bucket: "b-eingang", order: 4096 }, { id: "b", plan: "p2", bucket: "x", order: 1 }, { id: "neu", title: "vom anderen Gerät", createdAt: 7 }];
+  const r = k.migrate(tasks, meta, 5);
+  assert.deepEqual(r.tasks.map((t) => [t.id, t.plan, t.bucket, t.order]), [["neu", "eingang", "b-eingang", 4096 + k.ORDER_STEP]]);
+  assert.deepEqual(r.meta.plans[0].buckets, meta.plans[0].buckets); // umbenannte Spalte bleibt, keine alte Liste kommt zurück
+  assert.equal(r.meta.plans.length, 2);
+});
+
+test("Karte normieren: fehlende Felder, Fortschritt und erledigt bleiben im Takt", () => {
+  const c = k.normCard({ id: "x", title: 5, done: true, labels: [1, 1, 99, "a"], checklist: [{ id: "c", text: 1, done: 1 }, null], due: "morgen", prio: 9 });
+  assert.deepEqual([c.title, c.progress, c.done, c.prio, c.due, c.labels], ["5", 2, true, 2, null, [1]]);
+  assert.deepEqual(c.checklist, [{ id: "c", text: "1", done: true }]);
+  assert.equal(k.normCard({ id: "y", progress: 1, done: true }).done, false);
+  assert.deepEqual(k.checkCount(k.normCard({ id: "z", checklist: [{ id: "1", done: true }, { id: "2" }, { id: "3" }] })), [1, 3]);
+});
+
+test("Ziehen: Platz zwischen Nachbarn, an den Rändern und in leerer Spalte", () => {
+  const col = [card("a", { order: 1024 }), card("b", { order: 2048 }), card("c", { order: 3072 })];
+  const x = card("x", { bucket: "b2", order: 500 });
+  assert.deepEqual(k.placeCard([], x, 0, { bucket: "b1" }), [{ id: "x", order: 1024, bucket: "b1" }]);
+  assert.deepEqual(k.placeCard(col, x, 0), [{ id: "x", order: 0 }]);
+  assert.deepEqual(k.placeCard(col, x, 1), [{ id: "x", order: 1536 }]);
+  assert.deepEqual(k.placeCard(col, x, 3), [{ id: "x", order: 4096 }]);
+  assert.deepEqual(k.placeCard(col, x, 99), [{ id: "x", order: 4096 }]);
+  // innerhalb der Spalte: die bewegte Karte zählt beim Index nicht mit
+  assert.deepEqual(k.placeCard(col, col[0], 2), [{ id: "a", order: 4096 }]);
+  assert.deepEqual(k.placeCard(col, col[2], 0), [{ id: "c", order: 0 }]);
+  assert.deepEqual(k.placeCard(col, col[1], 1), [{ id: "b", order: 2048 }]);
+  // nach dem Ablegen stimmt die Reihenfolge
+  const after = (list, moved, index) => {
+    const ch = new Map(k.placeCard(list, moved, index).map((p) => [p.id, p]));
+    const all = [...list.filter((c) => c.id !== moved.id), moved].map((c) => ({ ...c, ...(ch.get(c.id) || {}) }));
+    return all.sort(k.byOrder).map((c) => c.id).join("");
+  };
+  assert.equal(after(col, x, 1), "axbc");
+  assert.equal(after(col, col[0], 2), "bca");
+  assert.equal(after(col, col[2], 1), "acb");
+});
+
+test("Ziehen: ohne Lücke wird die Spalte neu durchgezählt", () => {
+  const tight = [card("a", { order: 1 }), card("b", { order: 1.0001 }), card("c", { order: 1.0002 })];
+  const ch = k.placeCard(tight, card("x", { order: 77 }), 1, { bucket: "b1" });
+  assert.deepEqual(ch, [{ id: "a", order: 1024 }, { id: "x", order: 2048, bucket: "b1" }, { id: "b", order: 3072 }, { id: "c", order: 4096 }]);
+  // viele Male an dieselbe Stelle: die Reihenfolge bleibt eindeutig
+  let list = [card("a", { order: 1024 }), card("b", { order: 2048 })];
+  for (let i = 0; i < 60; i++) {
+    const n = card("n" + i);
+    const m = new Map(k.placeCard(list, n, 1).map((p) => [p.id, p]));
+    list = [...list, n].map((c) => ({ ...c, ...(m.get(c.id) || {}) })).sort(k.byOrder);
+    assert.equal(list[0].id, "a");
+    assert.equal(list[1].id, "n" + i);
+    assert.equal(new Set(list.map((c) => c.order)).size, list.length);
+  }
+});
+
+test("Spalten umordnen", () => {
+  assert.deepEqual(k.moveItem(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
+  assert.deepEqual(k.moveItem(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
+  assert.deepEqual(k.moveItem(["a", "b", "c"], 1, 99), ["a", "c", "b"]);
+  assert.deepEqual(k.moveItem(["a", "b"], 5, 0), ["a", "b"]);
+});
+
+test("Gruppieren nach Spalte, Fortschritt, Priorität und Label", () => {
+  const cards = [
+    card("a", { order: 2, progress: 1, prio: 4, labels: [4, 7] }),
+    card("b", { order: 1, bucket: "b2", prio: 1 }),
+    card("c", { order: 3, bucket: "weg", progress: 2, labels: [4] }),
+  ];
+  const keys = (by) => k.groupCards(cards, plan, by, T).map((g) => `${g.title}:${g.cards.map((c) => c.id).join("")}`);
+  assert.deepEqual(keys("bucket"), ["To do:ac", "Läuft:b", "Fertig:"]); // unbekannte Spalte landet in der ersten
+  assert.deepEqual(keys("progress"), ["Nicht begonnen:b", "In Arbeit:a", "Erledigt:c"]);
+  assert.deepEqual(keys("prio"), ["Dringend:a", "Wichtig:", "Mittel:c", "Niedrig:b"]);
+  assert.deepEqual(keys("label"), ["Kunde:ac", "Limette:a", "Ohne Label:b"]);
+  assert.equal(k.groupCards(cards, plan, "bucket", T)[1].color, "#3e8ee8");
+  assert.equal(k.groupCards(cards, plan, "label", T)[0].color, k.LABEL_COLORS[4][0]);
+});
+
+test("Gruppieren nach Fälligkeit und Ablegen in einer Gruppe", () => {
+  const due = (d) => card("k" + d, { due: d });
+  const cards = ["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-13", "2026-12-14", null].map(due);
+  assert.deepEqual(k.groupCards(cards, plan, "due", T).map((g) => [g.key, g.cards.length]), [["late", 1], ["today", 1], ["tomorrow", 1], ["week", 1], ["next", 2], ["later", 1], ["none", 1]]);
+  const c = card("x", { due: "2026-12-20", start: "2026-12-18", labels: [1, 2] });
+  assert.deepEqual(k.dropPatch(c, "due", "later", "today", T), { due: T, start: T });
+  assert.deepEqual(k.dropPatch(c, "due", "later", "week", T), { due: "2026-12-06", start: "2026-12-06" });
+  assert.deepEqual(k.dropPatch(c, "due", "later", "next", T), { due: "2026-12-07", start: "2026-12-07" });
+  assert.deepEqual(k.dropPatch(card("y", { due: T }), "due", "today", "later", T), { due: "2026-12-14" });
+  assert.deepEqual(k.dropPatch(c, "due", "later", "none", T), { due: null });
+  assert.equal(k.dropPatch(c, "due", "later", "late", T), null);
+  // am Samstag ist in „Diese Woche“ kein Tag mehr frei, am Sonntag beginnt „Nächste Woche“ erst am Dienstag
+  assert.equal(k.dropPatch(c, "due", "later", "week", "2026-12-05"), null);
+  assert.deepEqual(k.dropPatch(card("z"), "due", "none", "next", "2026-12-06"), { due: "2026-12-08" });
+  // jede abgelegte Karte landet wirklich in der Zielgruppe
+  for (const day of ["2026-12-01", "2026-12-04", "2026-12-06", "2026-12-31"]) for (const [g] of k.DUE_GROUPS) {
+    const p = k.dropPatch(card("q"), "due", "none", g, day);
+    if (p) assert.equal(k.dueGroup({ ...card("q"), ...p }, day), g, `${day} ${g}`);
+  }
+  assert.deepEqual(k.dropPatch(c, "progress", "0", "2", T), { progress: 2 });
+  assert.deepEqual(k.dropPatch(c, "prio", "2", "4", T), { prio: 4 });
+  assert.deepEqual(k.dropPatch(c, "label", "1", "5", T), { labels: [2, 5] });
+  assert.deepEqual(k.dropPatch(c, "label", "1", "2", T), { labels: [2] });
+  assert.deepEqual(k.dropPatch(c, "label", "1", "none", T), { labels: [2] });
+  assert.deepEqual(k.dropPatch(card("n"), "label", "none", "3", T), { labels: [3] });
+  assert.deepEqual(k.dropPatch(c, "bucket", "b1", "b2", T), { bucket: "b2" });
+});
+
+test("Filter und Suche", () => {
+  const cards = [
+    card("a", { title: "Angebot schreiben", prio: 4, due: "2026-12-01", labels: [4], note: "für Kunde Meier" }),
+    card("b", { title: "Rechnung", prio: 2, due: T, progress: 1, checklist: [{ id: "1", text: "Porto prüfen" }] }),
+    card("c", { title: "Altes Angebot", prio: 4, due: "2026-12-01", progress: 2 }),
+    card("d", { title: "Ohne alles", prio: 1 }),
+  ];
+  const ids = (f) => cards.filter((c) => k.matchFilter(c, { ...k.emptyFilter(), ...f }, T)).map((c) => c.id).join("");
+  assert.equal(ids({}), "abcd");
+  assert.equal(ids({ prios: [4] }), "ac");
+  assert.equal(ids({ prios: [4, 2] }), "abc");
+  assert.equal(ids({ progress: [0, 1] }), "abd");
+  assert.equal(ids({ dues: ["late"] }), "a"); // erledigte Karten sind nicht überfällig
+  assert.equal(ids({ dues: ["today", "none"] }), "bd");
+  assert.equal(ids({ labels: [4] }), "a");
+  assert.equal(ids({ labels: [-1] }), "bcd");
+  assert.equal(ids({ labels: [4, -1] }), "abcd");
+  assert.equal(ids({ prios: [4], progress: [0] }), "a");
+  assert.equal(ids({ q: "angebot" }), "ac");
+  assert.equal(ids({ q: "meier angebot" }), "a");
+  assert.equal(ids({ q: "porto" }), "b");
+  assert.equal(k.filterCount({ ...k.emptyFilter(), prios: [1, 2], dues: ["late"], q: "x" }), 3);
+});
+
+test("Raster sortieren: leere Werte unten, Richtung wechselbar", () => {
+  const cards = [
+    card("a", { title: "Zebra", order: 1, due: "2026-12-10", prio: 1 }),
+    card("b", { title: "apfel", order: 2, bucket: "b2", prio: 4, start: "2026-12-01", checklist: [{ id: "1", done: true }, { id: "2" }] }),
+    card("c", { title: "Mitte", order: 0, bucket: "b2", due: "2026-12-05", progress: 2 }),
+  ];
+  const ids = (f, d = 1) => k.sortGrid(cards, f, d, plan).map((c) => c.id).join("");
+  assert.equal(ids("order"), "acb");
+  assert.equal(ids("title"), "bca");
+  assert.equal(ids("title", -1), "acb");
+  assert.equal(ids("due"), "cab");
+  assert.equal(ids("due", -1), "acb"); // ohne Datum bleibt unten
+  assert.equal(ids("prio", -1), "bca");
+  assert.equal(ids("progress", -1), "cab");
+  assert.equal(ids("start"), "bca");
+  assert.equal(ids("bucket", -1), "cba");
+  assert.equal(ids("check"), "bca");
+});
+
+test("Zeitplan: Zeitraum, Zeile und Ziehen auf einen Tag", () => {
+  assert.equal(k.cardSpan(card("a")), null);
+  assert.deepEqual(k.cardSpan(card("a", { due: "2026-12-10" })), { from: "2026-12-10", to: "2026-12-10" });
+  assert.deepEqual(k.cardSpan(card("a", { start: "2026-12-08" })), { from: "2026-12-08", to: "2026-12-08" });
+  assert.deepEqual(k.cardSpan(card("a", { start: "2026-12-08", due: "2026-12-10" })), { from: "2026-12-08", to: "2026-12-10" });
+  assert.deepEqual(k.cardSpan(card("a", { start: "2026-12-12", due: "2026-12-10" })), { from: "2026-12-10", to: "2026-12-10" });
+  const cards = [
+    card("a", { due: "2026-12-09" }),
+    card("b", { start: "2026-12-05", due: "2026-12-08" }),  // beginnt vor der Woche
+    card("c", { start: "2026-12-12", due: "2026-12-16" }),  // endet nach der Woche
+    card("d", { due: "2026-12-20" }),                       // außerhalb
+    card("e"),                                              // ohne Datum
+  ];
+  const row = k.scheduleRow(cards, "2026-12-07", 7);
+  assert.deepEqual(row.map((r) => [r.id, r.from, r.to, r.cutL, r.cutR]), [["a", 2, 2, false, false], ["b", 0, 1, true, false], ["c", 5, 6, false, true]]);
+  // Ziehen: ohne Datum wird fällig, mit Zeitraum wandern Start und Fällig gemeinsam
+  assert.deepEqual(k.dropOnDay(cards[4], "2026-12-11"), { due: "2026-12-11" });
+  assert.deepEqual(k.dropOnDay(cards[0], "2026-12-11"), { due: "2026-12-11" });
+  assert.deepEqual(k.dropOnDay(cards[1], "2026-12-10"), { start: "2026-12-10", due: "2026-12-13" });
+  assert.deepEqual(k.dropOnDay(cards[1], "2026-12-10", 2), { start: "2026-12-08", due: "2026-12-11" }); // am dritten Tag angefasst
+  assert.deepEqual(k.dropOnDay(card("s", { start: "2026-12-08" }), "2026-12-01"), { start: "2026-12-01" });
+  assert.deepEqual(k.dropOnDay(cards[1], "2026-12-05"), { start: "2026-12-05", due: "2026-12-08" });
+});
+
+test("Diagramme: Stand nach Fortschritt, Spalte, Priorität und überfällig", () => {
+  const cards = [
+    card("a", { due: "2026-12-01", prio: 4 }),                   // überfällig, nicht begonnen
+    card("b", { due: "2026-12-02", progress: 1, bucket: "b2" }), // überfällig, in Arbeit
+    card("c", { due: "2026-12-01", progress: 2, bucket: "b3" }), // erledigt zählt nicht als überfällig
+    card("d", { progress: 1 }),
+    card("e", { due: "2026-12-24", bucket: "b2", prio: 1 }),
+  ];
+  const s = k.stats(cards, plan, T);
+  assert.equal(s.total, 5);
+  assert.deepEqual(s.counts, [2, 2, 1]);
+  assert.equal(s.late, 2);
+  assert.deepEqual(s.lateCards.map((c) => c.id), ["a", "b"]);
+  assert.deepEqual(s.status, [1, 1, 2, 1]);
+  assert.equal(s.status.reduce((x, y) => x + y, 0), s.total);
+  assert.deepEqual(s.buckets.map((b) => [b.name, b.total, b.counts, b.late]), [["To do", 2, [1, 1, 0], 1], ["Läuft", 2, [1, 1, 0], 1], ["Fertig", 1, [0, 0, 1], 0]]);
+  assert.deepEqual(s.prios.map((p) => [p.name, p.total, p.late]), [["Dringend", 1, 1], ["Wichtig", 0, 0], ["Mittel", 3, 1], ["Niedrig", 1, 0]]);
+  assert.deepEqual(k.stats([], plan, T).status, [0, 0, 0, 0]);
+});
