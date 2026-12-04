@@ -1,0 +1,98 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as z from "../src/zeit.js";
+import * as p from "../src/planer.js";
+
+const T = "2026-12-04"; // Freitag
+const at = (h, m = 0, key = T) => z.wallToMs(key, h * 60 + m);
+
+test("Eingabezeile: Dauer, Priorität, Fälligkeit", () => {
+  assert.deepEqual(p.parseQuick("Bericht schreiben 45m !2 morgen", T), { title: "Bericht schreiben", durMin: 45, prio: 2, due: "2026-12-05" });
+  assert.deepEqual(p.parseQuick("Steuer [1h30] !!! 10.01.", T), { title: "Steuer", durMin: 90, prio: 3, due: "2027-01-10" });
+  assert.deepEqual(p.parseQuick("Anruf 1,5h heute", T), { title: "Anruf", durMin: 90, prio: 0, due: "2026-12-04" });
+  assert.deepEqual(p.parseQuick("Einfach nur Text", T), { title: "Einfach nur Text", durMin: null, prio: 0, due: null });
+  assert.deepEqual(p.parseQuick("Mail an Herrn 2m", T).durMin, 2);
+  assert.equal(p.parseQuick("Rechnung 30.11.2026", T).due, "2026-11-30");
+  assert.equal(p.parseQuick("Wort mit h im Namen", T).title, "Wort mit h im Namen");
+  assert.equal(p.parseQuick("Projekt 2h", T).durMin, 120);
+});
+
+test("Kennung im Termin erkennen und Titel abhaken", () => {
+  const task = { id: "tabc123", title: "Bericht", note: "Teil 1" };
+  const desc = p.blockDescription(task);
+  assert.match(desc, /\[planer:tabc123\]$/);
+  assert.equal(p.taskIdOf({ description: desc }), "tabc123");
+  assert.equal(p.taskIdOf({ description: "nichts" }), null);
+  assert.equal(p.taskIdOf({}), null);
+  assert.equal(p.blockSummary("Bericht", true), "✓ Bericht");
+  assert.equal(p.blockSummary("✓ Bericht", false), "Bericht");
+  assert.equal(p.blockSummary("✓ Bericht", true), "✓ Bericht");
+  const evs = [
+    { key: "a", raw: { description: desc } },
+    { key: "b", raw: { description: "x" } },
+  ];
+  assert.equal(p.findBlocks(evs).get("tabc123").key, "a");
+});
+
+test("Sortieren und Filtern", () => {
+  const tasks = [
+    { id: "1", title: "ohne Datum", prio: 0, createdAt: 1 },
+    { id: "2", title: "überfällig", prio: 1, due: "2026-12-01", createdAt: 2 },
+    { id: "3", title: "heute hoch", prio: 3, due: T, createdAt: 3 },
+    { id: "4", title: "später", prio: 3, due: "2026-12-20", createdAt: 4 },
+    { id: "5", title: "erledigt", done: true, createdAt: 5 },
+    { id: "6", title: "Liste Arbeit", list: "arbeit", createdAt: 6 },
+  ];
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*" }).map((t) => t.id), ["3", "2", "1", "6", "4"]);
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "heute" }).map((t) => t.id), ["3", "2"]);
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "arbeit" }).map((t) => t.id), ["6"]);
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*", showDone: true }).map((t) => t.id).at(-1), "5");
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*", query: "HEUTE" }).map((t) => t.id), ["3"]);
+  assert.deepEqual(p.sortTasks(tasks, { dayKey: T, list: "*", by: "neu" }).map((t) => t.id)[0], "6");
+});
+
+test("Freie Lücken: Arbeitszeit, jetzt, belegte Zeiten", () => {
+  const busy = [{ startMs: at(9), endMs: at(10) }, { startMs: at(9, 30), endMs: at(11) }, { startMs: at(14), endMs: at(15) }];
+  const s = p.freeSlots({ dayKey: T, nowMs: at(7), busy });
+  assert.deepEqual(s.map((x) => [z.hhmm(x.startMs), z.hhmm(x.endMs)]), [["08:00", "09:00"], ["11:00", "14:00"], ["15:00", "18:00"]]);
+  const s2 = p.freeSlots({ dayKey: T, nowMs: at(11, 7), busy });
+  assert.equal(z.hhmm(s2[0].startMs), "11:15"); // ab jetzt, auf 15 Minuten aufgerundet
+  assert.deepEqual(p.freeSlots({ dayKey: T, nowMs: at(19), busy }), []);
+});
+
+test("Tag automatisch einplanen", () => {
+  const busy = [{ startMs: at(9), endMs: at(12) }];
+  const tasks = [
+    { id: "a", title: "lang", durMin: 120, prio: 1, due: T, createdAt: 1 },
+    { id: "b", title: "kurz hoch", durMin: 30, prio: 3, createdAt: 2 },
+    { id: "c", title: "überfällig", durMin: 45, prio: 0, due: "2026-12-01", createdAt: 3 },
+    { id: "d", title: "schon geplant", durMin: 30, blocked: true, createdAt: 4 },
+    { id: "e", title: "erledigt", done: true, createdAt: 5 },
+    { id: "f", title: "riesig", durMin: 600, prio: 3, due: T, createdAt: 6 },
+    { id: "g", title: "später niedrig", durMin: 30, prio: 1, due: "2026-12-20", createdAt: 7 },
+  ];
+  const r = p.planDay({ dayKey: T, nowMs: at(7), busy, tasks });
+  const show = r.plan.map((x) => `${x.taskId} ${z.hhmm(x.startMs)}-${z.hhmm(x.endMs)}`);
+  // f (heute, hoch) passt nicht; a (heute) braucht 2 Stunden: 12-14; c (überfällig) 08:00; b: Rest 08:45-09:00 zu kurz, also 14:00
+  assert.deepEqual(show, ["c 08:00-08:45", "a 12:00-14:00", "b 14:00-14:30"]);
+  assert.deepEqual(r.rest, ["f"]);
+  // Aufschlag von 20 % wird auf 15 Minuten aufgerundet
+  const r2 = p.planDay({ dayKey: T, nowMs: at(7), busy: [], tasks: [{ id: "x", durMin: 50, prio: 3 }], buffer: 0.2 });
+  assert.equal((r2.plan[0].endMs - r2.plan[0].startMs) / 6e4, 60);
+});
+
+test("Belegt: frei markierte und abgelehnte Termine zählen nicht", () => {
+  const evs = [
+    { allDay: false, startMs: 1, endMs: 2, raw: {} },
+    { allDay: false, startMs: 3, endMs: 4, raw: { transparency: "transparent" } },
+    { allDay: true, startMs: 5, endMs: 6, raw: {} },
+    { allDay: false, startMs: 7, endMs: 8, raw: { attendees: [{ self: true, responseStatus: "declined" }] } },
+  ];
+  assert.deepEqual(p.busyFrom(evs), [{ startMs: 1, endMs: 2 }]);
+});
+
+test("Kennungen sind gültige Pfadteile", () => {
+  const id = p.newId();
+  assert.match(id, /^t[0-9a-z]{10}$/);
+  assert.notEqual(id, p.newId());
+});

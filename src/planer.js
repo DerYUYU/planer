@@ -1,0 +1,141 @@
+// Planer-Logik (Etappe 2): Aufgaben sortieren, Eingabezeile lesen,
+// Zeitblöcke erkennen und den Tag automatisch einplanen. Reine Funktionen.
+import * as z from "./zeit.js";
+
+export const PRIOS = ["keine", "niedrig", "mittel", "hoch"];
+export const MARK_RE = /\[planer:([A-Za-z0-9_-]{4,64})\]/;
+export const DONE = "✓ ";
+
+/** Kennung, die einen Termin als Zeitblock einer Aufgabe ausweist. */
+export const marker = (taskId) => `[planer:${taskId}]`;
+export const blockDescription = (task) =>
+  `Zeitblock aus dem Planer${task.note ? "\n\n" + String(task.note).slice(0, 2000) : ""}\n\n${marker(task.id)}`;
+export const blockSummary = (title, done) => (done ? DONE : "") + stripDone(title);
+export const stripDone = (s) => String(s ?? "").replace(/^✓\s*/, "");
+
+/** Aufgaben-Kennung aus einem Google-Termin (Beschreibung), sonst null. */
+export function taskIdOf(rawEvent) {
+  const m = MARK_RE.exec(String(rawEvent?.description ?? ""));
+  return m ? m[1] : null;
+}
+
+/** Zeitblöcke in den geladenen Terminen: Map Aufgaben-Kennung -> Termin (normiert). */
+export function findBlocks(events) {
+  const out = new Map();
+  for (const e of events) {
+    const id = taskIdOf(e.raw);
+    if (id && !out.has(id)) out.set(id, e);
+  }
+  return out;
+}
+
+/**
+ * Eingabezeile lesen: "Bericht schreiben 45m !2 morgen" ->
+ * {title, durMin, prio, due}. Dauer als 30m, 1h, 1h30, 1,5h oder [30m];
+ * Priorität als !, !!, !!! oder !1 bis !3; Fälligkeit als heute, morgen,
+ * übermorgen oder TT.MM.
+ */
+export function parseQuick(text, todayKey) {
+  let t = ` ${String(text ?? "")} `;
+  let durMin = null, prio = 0, due = null;
+  t = t.replace(/\s\[?(\d+(?:[.,]\d+)?)\s*h(?:\s*(\d{1,2})\s*m?)?\]?(?=\s)/i, (_, h, m) => { durMin = Math.round(parseFloat(h.replace(",", ".")) * 60) + (m ? +m : 0); return " "; });
+  if (durMin == null) t = t.replace(/\s\[?(\d{1,3})\s*(?:m|min)\]?(?=\s)/i, (_, m) => { durMin = +m; return " "; });
+  t = t.replace(/\s!([1-3])(?=\s)/, (_, p) => { prio = +p; return " "; });
+  if (!prio) t = t.replace(/\s(!{1,3})(?=\s)/, (_, p) => { prio = p.length; return " "; });
+  t = t.replace(/\s(heute|morgen|übermorgen)(?=\s)/i, (_, w) => {
+    const k = w.toLowerCase();
+    due = z.addDays(todayKey, k === "heute" ? 0 : k === "morgen" ? 1 : 2);
+    return " ";
+  });
+  if (!due) t = t.replace(/\s(\d{1,2})\.(\d{1,2})\.?(\d{2,4})?(?=\s)/, (_, d, m, y) => {
+    let year = y ? +y : +todayKey.slice(0, 4);
+    if (year < 100) year += 2000;
+    let k = z.keyOf(year, +m, +d);
+    if (!y && z.diffDays(todayKey, k) < -31) k = z.keyOf(year + 1, +m, +d);
+    due = k;
+    return " ";
+  });
+  const title = t.replace(/\s+/g, " ").trim();
+  return { title, durMin: durMin && durMin > 0 && durMin <= 24 * 60 ? durMin : null, prio, due };
+}
+
+/** Rang für Sortierung und Einplanen: überfällig und heute zuerst, dann Priorität, dann Fälligkeit. */
+export function rank(task, dayKey) {
+  const d = task.due;
+  const bucket = !d ? 1 : z.diffDays(dayKey, d) <= 0 ? 0 : 2;
+  return [bucket, -(task.prio || 0), d ? z.diffDays(dayKey, d) : 9999, task.createdAt || 0];
+}
+const cmp = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
+
+/** Sortierte und gefilterte Aufgabenliste. */
+export function sortTasks(tasks, { by = "faellig", dayKey, query = "", showDone = false, list = null } = {}) {
+  const q = String(query).trim().toLowerCase();
+  const out = tasks.filter((t) => (showDone || !t.done)
+    && (!list || list === "*" || (list === "heute" ? !t.done && t.due && z.diffDays(dayKey, t.due) <= 0 : (t.list || "eingang") === list))
+    && (!q || `${t.title} ${t.note || ""}`.toLowerCase().includes(q)));
+  const key = {
+    faellig: (t) => [t.done ? 1 : 0, ...rank(t, dayKey)],
+    prio: (t) => [t.done ? 1 : 0, -(t.prio || 0), t.due ? z.diffDays(dayKey, t.due) : 9999, t.createdAt || 0],
+    neu: (t) => [t.done ? 1 : 0, -(t.createdAt || 0)],
+    titel: (t) => [t.done ? 1 : 0, String(t.title).toLowerCase()],
+  }[by] || ((t) => rank(t, dayKey));
+  return out.map((t) => ({ t, k: key(t) })).sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
+}
+
+/** Freie Lücken eines Tages in der Arbeitszeit (Minuten), ab jetzt, ohne belegte Zeiten. */
+export function freeSlots({ dayKey, nowMs, busy, workStart = 480, workEnd = 1080, step = 15 }) {
+  const dayStart = z.wallToMs(dayKey, 0);
+  let from = z.wallToMs(dayKey, workStart);
+  const to = z.wallToMs(dayKey, workEnd);
+  if (nowMs > from) {
+    const m = Math.ceil(((nowMs - dayStart) / 6e4) / step) * step;
+    from = Math.max(from, z.wallToMs(dayKey, m));
+  }
+  if (from >= to) return [];
+  const bs = busy.filter((b) => b.endMs > from && b.startMs < to).map((b) => [Math.max(b.startMs, from), Math.min(b.endMs, to)]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let cur = from;
+  for (const [s, e] of bs) {
+    if (s > cur) out.push({ startMs: cur, endMs: s });
+    cur = Math.max(cur, e);
+  }
+  if (cur < to) out.push({ startMs: cur, endMs: to });
+  return out.filter((s) => s.endMs - s.startMs >= step * 6e4);
+}
+
+/**
+ * Tag automatisch einplanen: offene, nicht eingeplante Aufgaben nach Rang in
+ * die erste passende Lücke. Große Aufgaben werden nicht geteilt.
+ * Ergebnis: {plan: [{taskId, startMs, endMs}], rest: [taskId]}.
+ */
+export function planDay({ dayKey, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0 }) {
+  const slots = freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step });
+  const todo = tasks.filter((t) => !t.done && !t.blocked)
+    .map((t) => ({ t, k: rank(t, dayKey) }))
+    .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 2)
+    .sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
+  const plan = [], rest = [];
+  for (const t of todo) {
+    const dur = Math.ceil(((t.durMin || defaultMin) * (1 + buffer)) / step) * step * 6e4;
+    const s = slots.find((x) => x.endMs - x.startMs >= dur);
+    if (!s) { rest.push(t.id); continue; }
+    plan.push({ taskId: t.id, startMs: s.startMs, endMs: s.startMs + dur });
+    s.startMs += dur;
+  }
+  plan.sort((a, b) => a.startMs - b.startMs);
+  return { plan, rest };
+}
+
+/** Belegte Zeiten aus Terminen: zeitgebunden, nicht abgelehnt, nicht als „frei“ markiert. */
+export function busyFrom(events) {
+  return events.filter((e) => !e.allDay && e.raw?.transparency !== "transparent"
+    && !(e.raw?.attendees || []).some((a) => a?.self && a.responseStatus === "declined"))
+    .map((e) => ({ startMs: e.startMs, endMs: e.endMs }));
+}
+
+/** Neue Kennung für Aufgaben (Buchstaben und Ziffern). */
+export function newId() {
+  const a = new Uint8Array(10);
+  globalThis.crypto.getRandomValues(a);
+  return "t" + Array.from(a, (b) => (b % 36).toString(36)).join("");
+}

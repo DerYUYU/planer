@@ -26,7 +26,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,system-u
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.app{display:grid;height:100%;grid-template-columns:56px 248px minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"rail side top detail" "rail side main detail"}
+.app{display:grid;height:100%;grid-template-columns:56px 280px minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"rail side top detail" "rail side main detail"}
 .app.noside{grid-template-columns:56px 0 minmax(0,1fr) auto}
 .app.noside .side{display:none}
 .rail{grid-area:rail;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--pane);border-right:1px solid var(--line)}
@@ -53,7 +53,63 @@ button{cursor:pointer}
 .side{grid-area:side;overflow:auto;padding:12px 12px 24px 14px;display:flex;flex-direction:column;gap:18px;background:var(--pane);border-right:1px solid var(--line)}
 .side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px}
 .side-head b{font-size:17px;font-weight:600;padding-left:6px}
-.tasks-slot{flex:1 1 auto;min-height:0}
+.side>*{flex-shrink:0}
+.tasks-slot{flex:none;display:flex;flex-direction:column;gap:8px}
+.t-head{display:flex;align-items:center;gap:8px;padding-left:6px}
+.t-head b{font-size:14px;font-weight:600}
+.t-count{font-size:12px;color:var(--mute);flex:1}
+.ib.sm{width:32px;height:32px;border-radius:8px}
+.t-lists{display:flex;flex-wrap:wrap;gap:4px}
+.pill{min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--line);background:var(--bg);font-size:13px}
+.pill[aria-selected=true]{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-color:color-mix(in srgb,var(--acc) 40%,var(--line));color:var(--acc);font-weight:600}
+.pill.add{color:var(--mute);border-style:dashed}
+.pill-form input{min-height:28px;border-radius:14px;border:1px solid var(--acc);padding:0 10px;font-size:13px;width:140px;background:var(--bg)}
+.t-add input{width:100%;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:14px}
+.t-add input:focus{border-color:var(--acc);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
+.t-tools{display:flex;gap:6px;align-items:center}
+.t-tools input[type=search]{flex:1;min-height:32px;border:1px solid var(--line);border-radius:8px;padding:0 8px;font-size:13px;background:var(--bg)}
+.t-tools select{min-height:32px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:var(--bg);max-width:92px}
+.t-done{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mute);white-space:nowrap}
+.t-note{margin:0;font-size:12px;color:var(--bad)}
+.t-list{list-style:none;margin:0;padding:0;overflow:auto;max-height:42vh}
+.task{display:flex;gap:10px;align-items:flex-start;padding:8px 6px;border-radius:8px;cursor:grab;touch-action:none;user-select:none}
+.task:hover{background:var(--hover)}
+.task.dragging{opacity:.4}
+.tchk{flex:none;width:20px;height:20px;margin-top:1px;border-radius:50%;border:2px solid var(--mute);background:transparent;padding:0;display:grid;place-items:center}
+.tchk:hover{border-color:var(--acc)}
+.task.done .tchk{background:var(--acc);border-color:var(--acc)}
+.task.done .tchk::after{content:"";width:5px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.tbody{display:grid;gap:2px;min-width:0}
+.ttl{font-size:14px;overflow-wrap:anywhere}
+.task.done .ttl{text-decoration:line-through;color:var(--mute)}
+.tmeta{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:12px;color:var(--mute)}
+.tmeta .late{color:var(--bad);font-weight:600}
+.tmeta .today{color:var(--acc);font-weight:600}
+.tmeta .plan{color:#1e7d4f;font-weight:600}
+.prio{font-weight:700;color:var(--mute)}
+.prio.p3{color:var(--bad)}
+.prio.p2{color:#c26401}
+.t-empty{font-size:13px;color:var(--mute);padding:8px 6px;list-style:none}
+.tghost{position:fixed;z-index:50;pointer-events:none;padding:6px 10px;border-radius:8px;background:#33b679;color:#fff;font-size:13px;font-weight:600;box-shadow:var(--shadow);max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.droptarget{background:color-mix(in srgb,var(--acc) 10%,transparent)}
+.ev.blk{background:color-mix(in srgb,var(--c) 22%,var(--bg));color:var(--ink);border-left:4px solid var(--c)}
+.ev.blk.done b{text-decoration:line-through}
+.ev.blk.done{opacity:.7}
+.ev.prev{background:color-mix(in srgb,#33b679 14%,var(--bg));color:var(--ink);border:2px dashed #33b679;pointer-events:none;z-index:2}
+.custom{display:flex;flex-direction:column;gap:12px}
+.custom input.big{font-size:20px;border:0;border-bottom:2px solid var(--line);border-radius:0;padding-left:0;min-height:44px;background:transparent;width:100%}
+.custom input.big:focus{border-bottom-color:var(--acc);outline:none}
+.custom input,.custom select,.custom textarea{font-size:16px;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
+.custom textarea{min-height:80px;resize:vertical}
+.custom .when{margin:0;font-weight:600}
+.facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:0;font-size:14px}
+.facts dt{color:var(--mute)}
+.facts dd{margin:0}
+.plist{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.plist li{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line);font-size:14px}
+.plist li b{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.plist li span{flex:1;overflow-wrap:anywhere}
+.linkbtn{border:0;background:transparent;color:var(--acc);padding:0;font-size:inherit;text-decoration:underline;cursor:pointer}
 .install{margin-top:auto}
 .install:empty{display:none}
 .newbtn{display:flex;align-items:center;gap:6px;min-height:36px;padding:0 12px 0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-weight:500;font-size:14px}
@@ -193,6 +249,7 @@ button{cursor:pointer}
     <button disabled aria-label="Aufgaben, kommt in Etappe 2" title="Aufgaben (kommt in Etappe 2)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M9.5 16.2 5.8 12.5l1.4-1.4 2.3 2.3 6.3-6.3 1.4 1.4zM4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h14V5z"/></svg></button>
     <button disabled aria-label="Mail, kommt später" title="Mail (kommt später)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 3.2V17h14V8.2l-7 4.7zM6.4 7l5.6 3.7L17.6 7z"/></svg></button>
     <span class="sp"></span>
+    <button id="b-settings" aria-label="Einstellungen" title="Einstellungen"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
   </nav>
   <header class="top">
     <button class="btn" id="b-today" title="Heute (T)">Heute</button>
@@ -235,6 +292,8 @@ button{cursor:pointer}
       <dt><kbd>D</kbd> <kbd>W</kbd> <kbd>M</kbd></dt><dd>Tag, Woche, Monat</dd>
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Zurück, weiter</dd>
       <dt><kbd>N</kbd></dt><dd>Neuer Termin</dd>
+      <dt><kbd>A</kbd></dt><dd>Neue Aufgabe</dd>
+      <dt><kbd>P</kbd></dt><dd>Tag planen</dd>
       <dt><kbd>Entf</kbd></dt><dd>Gewählten Termin löschen</dd>
       <dt><kbd>Esc</kbd></dt><dd>Details schließen</dd>
     </dl>
@@ -253,6 +312,7 @@ button{cursor:pointer}
     </div>
     <div id="d-view" class="view" hidden></div>
     <div id="d-confirm" hidden></div>
+    <div id="d-custom" class="custom" hidden></div>
     <p class="info" id="d-info"></p>
     <p class="err" id="d-err" role="alert"></p>
     <div class="acts" id="d-acts"></div>

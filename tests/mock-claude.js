@@ -33,7 +33,7 @@
   const tools = {
     list_calendars: () => ({ calendars: cals }),
     list_events: (i) => ({ accessRole: i.calendarId.includes("#") ? "reader" : "owner", events: events.filter((e) => e.cal === i.calendarId && (e.start.dateTime || e.start.date) < i.endTime && (e.end.dateTime || e.end.date) > i.startTime) }),
-    create_event: (i) => { const e = ev(i.calendarId, i.summary, i.allDay ? i.startTime.slice(0, 10) : i.startTime + "+01:00", i.allDay ? i.endTime.slice(0, 10) : i.endTime + "+01:00"); events.push(e); return e; },
+    create_event: (i) => { const e = ev(i.calendarId, i.summary, i.allDay ? i.startTime.slice(0, 10) : i.startTime + "+01:00", i.allDay ? i.endTime.slice(0, 10) : i.endTime + "+01:00", { description: i.description, colorId: i.colorId, organizer: { self: true } }); events.push(e); return e; },
     update_event: (i) => { const e = events.find((x) => x.id === i.eventId); if (i.startTime) { e.start = i.allDay ? { date: i.startTime.slice(0, 10) } : { dateTime: i.startTime + "+01:00" }; e.end = i.allDay ? { date: i.endTime.slice(0, 10) } : { dateTime: i.endTime + "+01:00" }; } if (i.summary) e.summary = i.summary; return e; },
     delete_event: (i) => { const k = events.findIndex((x) => x.id === i.eventId); events.splice(k, 1); return {}; },
   };

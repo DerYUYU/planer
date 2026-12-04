@@ -134,6 +134,60 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
   await wait(300);
 
+  // ---------- Etappe 2: Aufgaben ----------
+  const type = async (sel, text) => { await evalJs(`document.querySelector(${JSON.stringify(sel)}).focus()`); await send("Input.insertText", { text }); };
+  const enter = () => send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await type("#t-quick", "Bericht schreiben 45m !2 heute");
+  await enter(); await wait(300);
+  await type("#t-quick", "Kurze Mail 15m");
+  await enter(); await wait(300);
+  const rows = await evalJs("[...document.querySelectorAll('#t-list .task')].map((n) => n.textContent)");
+  ok("Eingabezeile legt Aufgaben an", rows.length === 2 && rows[0].includes("Bericht schreiben") && rows[0].includes("45 Min") && rows[0].includes("heute"), JSON.stringify(rows));
+  // Aufgabe in den Kalender ziehen (Samstag 10:00)
+  const tRow = await box("#t-list .task");
+  const cols2 = await box(".cols");
+  await evalJs("document.querySelector('.wk-scroll').scrollTop = 8 * 48");
+  const cols3 = await box(".cols");
+  void cols2;
+  const tx = cols3.x + colW * 5 + 30, ty = cols3.y + 10 * 48 + 18 * 0.8;
+  await drag(tRow.x + 40, tRow.y + 10, tx, ty, 12);
+  await wait(400);
+  const w5 = await writes();
+  const lastCreate = JSON.parse(w5).filter((w) => w.tool === "create_event").at(-1);
+  ok("Ziehen in den Kalender legt Zeitblock an", lastCreate && /\[planer:t[0-9a-z]+\]/.test(lastCreate.input.description) && lastCreate.input.summary === "Bericht schreiben" && lastCreate.input.colorId === "2", JSON.stringify(lastCreate?.input).slice(0, 220));
+  ok("Block dauert 45 Minuten", lastCreate && (Date.parse(lastCreate.input.endTime) - Date.parse(lastCreate.input.startTime)) / 6e4 === 45, `${lastCreate?.input.startTime} bis ${lastCreate?.input.endTime}`);
+  await wait(300);
+  ok("Aufgabe zeigt Einplanung", (await evalJs("document.querySelector('#t-list .task .plan')?.textContent || ''")).includes(":"));
+  ok("Block erscheint im Kalender", (await evalJs("!!document.querySelector('.ev.blk')")) === true);
+  await shot("9-block");
+  // Abhaken: Block bekommt ✓
+  await evalJs("[...document.querySelectorAll('#t-list .task')].find((n) => n.textContent.includes('Bericht')).querySelector('.tchk').click()");
+  await wait(400);
+  const up = JSON.parse(await writes()).filter((w) => w.tool === "update_event").at(-1);
+  ok("Abhaken markiert den Block", up?.input.summary === "✓ Bericht schreiben", JSON.stringify(up?.input));
+  // Block löschen nimmt die Aufgabe zurück
+  await evalJs("document.getElementById('t-showdone').click()");
+  const blk = await box(".ev.blk");
+  await click(blk.x + 8, blk.y + 6);
+  await evalJs("document.getElementById('a-del').click()");
+  await evalJs("document.getElementById('a-delok').click()");
+  await wait(500);
+  ok("Block gelöscht: Aufgabe ohne Einplanung", (await evalJs("[...document.querySelectorAll('#t-list .task')].find((n) => n.textContent.includes('Bericht'))?.querySelector('.plan') == null")) === true);
+  // Tag planen: Vorschau, dann übernehmen
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "p", text: "p" });
+  await wait(300);
+  await evalJs("document.getElementById('a-pauto').click()");
+  await wait(400);
+  const prevN = await evalJs("document.querySelectorAll('.ev.prev').length");
+  const nCreate = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
+  ok("Automatisch einplanen zeigt Vorschau ohne zu schreiben", prevN >= 1, `${prevN} Vorschläge`);
+  await shot("10-plan");
+  await evalJs("document.getElementById('a-pyes').click()");
+  await wait(600);
+  const nCreate2 = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
+  ok("Übernehmen schreibt die Blöcke", nCreate2 === nCreate + prevN, `${nCreate} -> ${nCreate2}`);
+  await shot("11-geplant");
+
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });

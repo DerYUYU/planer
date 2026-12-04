@@ -1,6 +1,7 @@
 // Planer, Etappe 1: Kalender über die claude.ai-Verbindung „Google Calendar“.
 // Werte aus der Verbindung kommen nur per textContent in die Seite.
 import * as z from "./zeit.js";
+import { initTasks } from "./aufgaben.js";
 
 const SERVER = "Google Calendar";
 const HOUR = 48, PXMIN = HOUR / 60, STEP = 15;
@@ -151,11 +152,11 @@ async function onEvents(calId, sig, input, ev) {
       const e = z.normEvent(x, calId);
       if (Number.isFinite(e.startMs) && Number.isFinite(e.endMs)) events.push(e);
     }
-    S.data.set(calId, { events, error: null, storedAt: ev.result?.cache?.storedAt || Date.now() });
+    S.data.set(calId, { events, error: null, sig, storedAt: ev.result?.cache?.storedAt || Date.now() });
   } else {
     const code = ev.error?.code || "upstream_error";
     const cur = S.data.get(calId) || { events: [] };
-    S.data.set(calId, { events: DENY.has(code) ? [] : cur.events, error: code, storedAt: cur.storedAt });
+    S.data.set(calId, { events: DENY.has(code) ? [] : cur.events, error: code, sig: cur.sig, storedAt: cur.storedAt });
   }
   const errs = S.cals.filter((c) => !hidden(c.id)).map((c) => S.data.get(c.id)?.error).filter(Boolean);
   if (errs.length && errs.length === S.cals.filter((c) => !hidden(c.id)).length && errs.every((x) => x === errs[0])) {
@@ -164,6 +165,7 @@ async function onEvents(calId, sig, input, ev) {
       : { label: "Neu laden", run: () => refresh() });
   } else if (S.conn === "ok") banner("");
   renderSide();
+  tasks?.onEvents();
   schedule();
 }
 
@@ -185,8 +187,9 @@ const rawAllDay = (e, a, b) => ({ ...e.raw, start: { date: a }, end: { date: b }
 
 async function write(tool, input, okText, onFail, undo) {
   try {
-    await S.mcp.callTool(SERVER, tool, input);
+    const res = await S.mcp.callTool(SERVER, tool, input);
     toast(okText, undo);
+    return res;
   } catch (err) {
     const c = err?.code;
     if (c === "server_unavailable" || c === "upstream_error" || c === "cancelled") {
@@ -339,6 +342,7 @@ function paintEv(n, e) {
   if (declined(e)) n.classList.add("declined");
   if (e.saving) n.classList.add("saving");
   if (D?.e?.key === e.key) n.classList.add("sel");
+  if (tasks?.isBlock(e)) { n.classList.add("blk"); if (tasks.isDone(e)) n.classList.add("done"); }
   if (e.endMs <= Date.now()) n.classList.add("past");
   n.title = (e.title || "(Ohne Titel)") + ", " + calName(e.calId);
 }
@@ -413,6 +417,16 @@ function renderWeek(v, days) {
       if (editable(s.e) && endsHere) box.append(el("div", "grip"));
       box.dataset.i = i;
       col.append(box);
+    }
+    for (const x of S.preview || []) {
+      const sg = z.daySegment(x, k);
+      if (!sg) continue;
+      const pv = el("div", "ev prev");
+      pv.style.top = `${sg.from * PXMIN + 1}px`;
+      pv.style.height = `${Math.max((sg.to - sg.from) * PXMIN, 18) - 2}px`;
+      pv.style.left = "1px"; pv.style.width = "calc(100% - 6px)";
+      pv.append(el("b", null, x.title || "(Ohne Titel)"), el("span", null, `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`));
+      col.append(pv);
     }
     if (k === S.today) { const now = el("div", "now"); now.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`; col.append(now); }
     cols.append(col);
@@ -692,6 +706,7 @@ function showPanel(which) {
   $("d-edit").hidden = which !== "edit";
   $("d-view").hidden = which !== "view";
   $("d-confirm").hidden = which !== "confirm";
+  $("d-custom").hidden = which !== "custom";
 }
 
 function actions(list) {
@@ -711,10 +726,13 @@ function headDot(color) { dlg.querySelector("h2 .dot").style.setProperty("--c", 
 function infoFor(e) {
   const p = $("d-info");
   p.textContent = "";
+  document.querySelectorAll(".blkinfo").forEach((x) => x.remove());
   const bits = [];
   if (e?.raw?.recurringEventId) bits.push("Teil einer Serie: Änderungen gelten nur für diesen einen Termin.");
   if (e && !editable(e)) bits.push(writable(e.calId) ? "Diesen Termin hat jemand anderes angelegt, hier nur lesen." : "Dieser Kalender ist nur zum Lesen freigegeben.");
   if (bits.length) p.append(bits.join(" ") + " ");
+  const bi = e && tasks?.blockInfo(e);
+  if (bi) p.before(bi), bi.classList.add("blkinfo");
   const link = e?.raw?.htmlLink;
   if (typeof link === "string" && link.startsWith("https://")) {
     const a = el("a", null, "In Google Kalender öffnen");
@@ -893,6 +911,7 @@ function confirmDelete(e) {
     const raw = e.raw;
     replaceLocal(e, null);
     render();
+    tasks?.onEventDeleted(e);
     await write("delete_event", input, "Termin gelöscht", () => { const d = S.data.get(e.calId); d?.events.push(z.normEvent(raw, e.calId)); });
   } }]);
   openDialog();
@@ -969,6 +988,8 @@ document.addEventListener("keydown", (ev) => {
   else if (k === "arrowleft" || k === "j") step(-1);
   else if (k === "arrowright" || k === "k") step(1);
   else if (k === "c" || k === "n") $("b-new").click();
+  else if (k === "a") { $("app").classList.add("sideopen"); $("app").classList.remove("noside"); tasks?.focusQuick(); }
+  else if (k === "p") tasks?.openPlan();
   else return;
   ev.preventDefault();
 });
@@ -1018,7 +1039,44 @@ async function setupDesktop() {
 }
 
 // ---------- Start ----------
+// ---------- Planer (Etappe 2) ----------
+const panel = {
+  open(d, title, color) {
+    D = d;
+    $("d-headtext").textContent = title;
+    headDot(color);
+    showPanel("custom");
+    $("d-info").textContent = "";
+    document.querySelectorAll(".blkinfo").forEach((x) => x.remove());
+    openDialog();
+  },
+  close: () => closeDialog(),
+  actions: (list) => actions(list),
+  body: () => $("d-custom"),
+};
+const ctx = {
+  S, el, fmtD, toast, $, pref, savePref, schedule, render, panel, writable, editable,
+  allEvents: () => allEvents(),
+  write: (tool, input, okText, onFail, undo) => write(tool, input, okText, onFail, undo),
+  addLocalEvent(calId, raw) {
+    const d = S.data.get(calId) || { events: [] };
+    const n = z.normEvent(raw, calId); n.saving = true;
+    d.events.push(n); S.data.set(calId, d); schedule();
+    return n;
+  },
+  removeLocalEvent(e) { replaceLocal(e, null); schedule(); },
+  goTo(key) {
+    const { from, days } = z.viewRange(S.view, S.anchor);
+    if (S.view === "monat" || z.diffDays(from, key) < 0 || z.diffDays(from, key) >= days) { S.anchor = key; if (S.view === "monat") S.view = "woche"; }
+    S.scrollTop = null; S.mini = null;
+    syncWatches(); render();
+  },
+};
+let tasks = null;
+$("b-settings").onclick = () => tasks?.openSettings();
+
 async function boot() {
+  try { tasks = initTasks(ctx); } catch (e) { console.error(e); }
   render();
   renderSide();
   if (!window.claude?.use) {
