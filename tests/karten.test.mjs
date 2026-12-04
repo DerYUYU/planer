@@ -258,6 +258,29 @@ test("Wiederkehrende Karten: nächste Fälligkeit und Folgekarte", () => {
   assert.equal(k.nextCard({ ...card, repeat: "" }, "z", 5, "2026-12-04"), null);
 });
 
+test("Automatisch einplanen: Schalter je Plan, Standard nach Namen", () => {
+  assert.equal(k.autoPlanOn({ name: "Bachelorarbeit" }), true);
+  assert.equal(k.autoPlanOn({ name: "Bewerbungen" }), false);
+  assert.equal(k.autoPlanOn({ name: " bücher " }), false);
+  assert.equal(k.autoPlanOn({ name: "Bücher" }), false); // zerlegtes ü
+  assert.equal(k.autoPlanOn({ name: "Bewerbungen", autoPlan: true }), true); // bewusst gesetzt geht vor
+  assert.equal(k.autoPlanOn({ name: "Firma", autoPlan: false }), false);
+  assert.equal(k.autoPlanOn({ name: "Firma", autoPlan: "ja" }), true); // kaputter Wert: Standard
+});
+
+test("Automatisch einplanen: Spalten Erledigt, Gelesen, Später, Irgendwann, Ideen bleiben draußen", () => {
+  for (const n of ["Erledigt", "erledigt ✓", "Gelesen", "Später lesen", "SPÄTER", "Spaeter", "Irgendwann", "Ideen", "Ideensammlung"]) assert.equal(k.skipBucket(n), true, n);
+  for (const n of ["To do", "In Arbeit", "Bald erledigt", "Neue Ideen", "", null]) assert.equal(k.skipBucket(n), false, String(n));
+  const pl = { id: "p1", name: "Firma", buckets: [{ id: "b1", name: "To do" }, { id: "b2", name: "Erledigt" }, { id: "b3", name: "Ideen und Wünsche" }] };
+  assert.equal(k.autoPlannable(card("a", { bucket: "b1" }), pl), true);
+  assert.equal(k.autoPlannable(card("b", { bucket: "b2" }), pl), false);
+  assert.equal(k.autoPlannable(card("c", { bucket: "b3" }), pl), false);
+  assert.equal(k.autoPlannable(card("d", { bucket: "weg" }), pl), true); // unbekannte Spalte sperrt nicht
+  assert.equal(k.autoPlannable(card("e", { bucket: "b1", progress: 2 }), pl), false); // erledigt
+  assert.equal(k.autoPlannable(card("f", { bucket: "b1" }), { ...pl, name: "Bewerbungen" }), false);
+  assert.equal(k.autoPlannable(card("g", { bucket: "b1" }), null), false); // Plan gibt es nicht
+});
+
 test("Planungszeit: Standard 08:00 bis 22:00, alter ungewählter Standard rückt nach, Gewähltes bleibt", () => {
   assert.deepEqual([k.planSettings(undefined).workStart, k.planSettings(undefined).workEnd], [480, 1320]);
   // früher beim Speichern einer anderen Einstellung mitgeschrieben

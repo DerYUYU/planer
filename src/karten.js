@@ -306,6 +306,22 @@ export function stats(cards, plan, today) {
   };
 }
 
+// ---------- Automatisch einplanen ----------
+const low = (s) => String(s ?? "").normalize("NFC").trim().toLocaleLowerCase("de");
+/** Pläne, die ohne eigene Einstellung nicht automatisch eingeplant werden. */
+export const NO_AUTO_PLANS = ["bewerbungen", "bücher"];
+/** Schalter „Automatisch einplanen“ eines Plans; fehlt das Feld, gilt der Standard nach dem Namen. */
+export const autoPlanOn = (plan) => (typeof plan?.autoPlan === "boolean" ? plan.autoPlan : !NO_AUTO_PLANS.includes(low(plan?.name)));
+/** Spalten, deren Karten nie eingeplant werden (Anfang des Namens, Groß und klein egal). */
+export const SKIP_BUCKETS = ["erledigt", "gelesen", "später", "spaeter", "irgendwann", "ideen"];
+export const skipBucket = (name) => { const n = low(name); return SKIP_BUCKETS.some((s) => n.startsWith(s)); };
+/** Darf „Automatisch einplanen“ diese Karte nehmen? Karten ohne gültigen Plan nicht. */
+export function autoPlannable(card, plan) {
+  if (!card || card.done || !plan || !autoPlanOn(plan)) return false;
+  const b = (plan.buckets || []).find((x) => x.id === card.bucket);
+  return !b || !skipBucket(b.name);
+}
+
 // ---------- Einstellungen fürs Planen ----------
 /** Standard-Planungszeit in Minuten: 08:00 bis 22:00. */
 export const WORK = { start: 480, end: 1320 };

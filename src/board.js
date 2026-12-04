@@ -310,18 +310,24 @@ export function initPlaner(ctx) {
     return ask({ title: plan ? "Plan bearbeiten" : "Neuer Plan", ok: plan ? "Speichern" : "Anlegen", build: (box) => {
       const name = h("input", { type: "text", id: "plan-name", maxlength: "60", placeholder: "zum Beispiel Bachelorarbeit", value: plan?.name || "" });
       const sw = swatches(k.PLAN_COLORS, plan?.color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length]);
-      box.append(field("Name", name), h("div", { class: "fld" }, h("span", { text: "Farbe" }), sw.el));
-      return () => (name.value.trim() ? { name: name.value.trim(), color: sw.get() } : null);
+      // ohne eigenen Wert folgt der Schalter dem Namen (Bewerbungen und Bücher aus), bis jemand ihn umlegt
+      let touched = typeof plan?.autoPlan === "boolean";
+      const auto = h("input", { type: "checkbox", id: "plan-auto", checked: k.autoPlanOn(plan || { name: "" }), onchange: () => { touched = true; } });
+      name.addEventListener("input", () => { if (!touched) auto.checked = k.autoPlanOn({ name: name.value }); });
+      box.append(field("Name", name), h("div", { class: "fld" }, h("span", { text: "Farbe" }), sw.el),
+        h("label", { class: "chk" }, auto, "Automatisch einplanen"),
+        h("p", { class: "info", text: "Karten dieses Plans nimmt „Automatisch einplanen“ in Mein Tag. Spalten wie Erledigt, Gelesen, Später, Irgendwann und Ideen bleiben immer draußen." }));
+      return () => (name.value.trim() ? { name: name.value.trim(), color: sw.get(), ...(touched ? { autoPlan: auto.checked } : {}) } : null);
     } }).then((v) => {
       if (!v) return null;
       if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
-      const made = createPlan(v.name, v.color);
+      const made = createPlan(v.name, v.color, v.autoPlan);
       go({ kind: "plan", id: made.id, view: "board" });
       return made;
     });
   }
-  function createPlan(name, color) {
-    const plan = { id: p.newId().replace(/^t/, "p"), name, color: color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length], buckets: [{ id: p.newId().replace(/^t/, "b"), name: "To do" }], labels: {}, createdAt: Date.now() };
+  function createPlan(name, color, autoPlan) {
+    const plan = { id: p.newId().replace(/^t/, "p"), name, color: color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length], buckets: [{ id: p.newId().replace(/^t/, "b"), name: "To do" }], labels: {}, createdAt: Date.now(), ...(typeof autoPlan === "boolean" ? { autoPlan } : {}) };
     P.saveMeta({ ...T.meta, plans: [...P.plans(), plan], schema: 2 });
     return plan;
   }
@@ -446,7 +452,7 @@ export function initPlaner(ctx) {
       top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Meine Aufgaben" })), h("span", { class: "sp" }), searchBox(), filterBtn(false));
     } else if (plan) {
       const more = h("button", { type: "button", class: "ib", id: "pl-planmenu", "aria-label": "Plan bearbeiten", title: "Plan bearbeiten", "aria-haspopup": "menu", onclick: () => menu(more, [
-        { label: "Umbenennen und Farbe", icon: "edit", id: "pm-edit", run: () => editPlan(plan) },
+        { label: "Planeinstellungen", icon: "edit", id: "pm-edit", run: () => editPlan(plan) },
         { label: "Labels benennen", icon: "flag", id: "pm-labels", run: () => editLabels(plan) },
         "sep",
         { label: "Plan löschen", icon: "trash", kind: "warn", id: "pm-del", run: () => deletePlan(plan) },

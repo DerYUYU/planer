@@ -48,7 +48,9 @@ export function initMine(P) {
     if (r.failed) { T.dayPlan = null; toast("Die Termine ließen sich nicht vollständig laden. Ohne sie wird nicht geplant."); P.render(); return; }
     // eigene Blöcke, die neu geplant werden dürfen, zählen nicht als belegt
     const movable = new Set();
-    const cards = P.cards().filter((c) => !c.done).map((c) => {
+    // nur Pläne mit „Automatisch einplanen“, ohne Spalten wie Erledigt oder Später
+    const plans = new Map(P.plans().map((x) => [x.id, x]));
+    const cards = P.cards().filter((c) => k.autoPlannable(c, plans.get(c.plan))).map((c) => {
       const b = P.blockOf(c);
       const later = b && b.startMs > Date.now() && !(c.parts || []).length;
       if (replan && later && b.eventId) movable.add(b.eventId);
