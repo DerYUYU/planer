@@ -102,7 +102,7 @@ export function initMine(P) {
     const n = keys.length;
     const st = settings();
     T.dayPlan = { busy: true, keys, range: rg };
-    T.restOpen = false; T.restAll = false;
+    T.restOpen = false; T.restAll = false; T.nodurOpen = false; T.nodurAll = false;
     P.render();
     let r;
     try { r = await ctx.rangeEvents(rg.from, n); } catch { r = { events: [], failed: true }; }
@@ -114,14 +114,15 @@ export function initMine(P) {
     const cards = P.cards().filter((c) => k.autoPlannable(c, plans.get(c.plan))).map((c) => {
       const b = P.blockOf(c);
       const later = b && b.startMs > Date.now() && !(c.parts || []).length;
-      if (replan && later && b.eventId) movable.add(b.eventId);
+      // nur Karten mit Dauer werden neu geplant; der Block einer Karte ohne Dauer bleibt und belegt seine Zeit
+      if (replan && later && b.eventId && c.durMin > 0) movable.add(b.eventId);
       return { ...c, blocked: replan ? !!b && !later : futureBlock(c) };
     });
     const busy = p.busyFrom(r.events.filter((e) => !movable.has(e.id)));
     const freeMin = keys.reduce((sum, key) => sum + p.freeSlots({ dayKey: key, nowMs: Date.now(), busy, workStart: st.workStart, workEnd: st.workEnd })
       .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0), 0);
-    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30 });
-    T.dayPlan = { keys, plan: res.plan, rest: res.rest, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin };
+    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true });
+    T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin };
     if (rg.from === S.today) T.day = { key: S.today, n: 1, events: r.events.filter((e) => e.startMs < z.wallToMs(z.addDays(S.today, 1), 0)), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
@@ -212,23 +213,26 @@ export function initMine(P) {
       h("div", { class: "day-acts" }, h("button", { type: "button", class: "btn", id: "tag-to-morgen", onclick: () => P.planFor({ kind: "morgen" }, true) }, "Morgen planen")));
   }
 
-  /** „N Karten passen nicht mehr“, aufklappbar: wichtigste zuerst, erst 5, dann alle. */
-  function restBox(ids) {
+  /** Aufklappbare Zeile mit Karten, wichtigste zuerst, erst 5, dann alle.
+   *  key: rest („passen nicht mehr“) oder nodur („ohne Dauer“), daraus Kennungen und Zustand. */
+  function foldBox(key, ids, label, hint) {
     const cards = ids.map((id) => P.card(id)).filter(Boolean).sort(p.byUrgency);
     if (!cards.length) return null;
-    const open = !!T.restOpen, MAX = 5;
-    const shown = open ? (T.restAll ? cards : cards.slice(0, MAX)) : [];
+    const open = !!T[key + "Open"], MAX = 5;
+    const shown = open ? (T[key + "All"] ? cards : cards.slice(0, MAX)) : [];
     const n = cards.length;
     return h("div", { class: "rest" },
-      h("button", { type: "button", class: "rest-tg", id: "tag-rest-toggle", "aria-expanded": String(open), "aria-controls": "tag-rest",
-        onclick: () => { T.restOpen = !open; T.restAll = false; P.renderBody(); } }, ico(open ? "up" : "down", 16), n === 1 ? "1 Karte passt nicht mehr" : `${n} Karten passen nicht mehr`),
-      open ? h("ul", { class: "rest-l", id: "tag-rest" }, shown.map((c) => {
+      h("button", { type: "button", class: "rest-tg", id: `tag-${key}-toggle`, "aria-expanded": String(open), "aria-controls": `tag-${key}`, title: hint || null,
+        onclick: () => { T[key + "Open"] = !open; T[key + "All"] = false; P.renderBody(); } }, ico(open ? "up" : "down", 16), label(n)),
+      open && hint ? h("p", { class: "info rest-hint", text: hint }) : null,
+      open ? h("ul", { class: "rest-l", id: `tag-${key}` }, shown.map((c) => {
         const pl = P.plan(c.plan);
         return h("li", {}, h("button", { type: "button", class: "rest-i", data: { id: c.id }, title: "Karte öffnen", onclick: () => P.openCard(c.id) },
           h("i", { class: "pdot", style: { "--c": pl?.color || "var(--acc)" } }), h("span", { class: "nm", text: c.title || "(Ohne Titel)" }), h("small", { text: pl?.name || "" })));
       })) : null,
-      open && n > shown.length ? h("button", { type: "button", class: "linkbtn rest-more", id: "tag-rest-more", onclick: () => { T.restAll = true; P.renderBody(); } }, `weitere anzeigen (${n - shown.length})`) : null);
+      open && n > shown.length ? h("button", { type: "button", class: "linkbtn rest-more", id: `tag-${key}-more`, onclick: () => { T[key + "All"] = true; P.renderBody(); } }, `weitere anzeigen (${n - shown.length})`) : null);
   }
+  const NODUR_HINT = "Dauer in der Karte setzen, damit sie eingeplant wird.";
 
   function previewBox() {
     const d = T.dayPlan;
@@ -241,7 +245,8 @@ export function initMine(P) {
       sec.append(h("p", { class: "info", id: "tag-empty", text:
         d.freeMin <= 0 ? (today ? `Heute ist keine Planungszeit mehr frei. Sie geht bis ${z.minToHhmm(st.workEnd)} Uhr.` : "In diesem Zeitraum ist keine Planungszeit frei.")
           : !d.pool ? "Keine offene Karte zum Einplanen. Pläne ohne „Automatisch einplanen“ und Spalten wie Erledigt, Gelesen, Später, Irgendwann oder Ideen zählen nicht mit."
-            : "Nichts passt in die freie Zeit." }));
+            : d.noDur?.length >= d.pool ? `Keine Karte hat eine Dauer, deshalb ist nichts eingeplant. ${NODUR_HINT}`
+              : "Nichts passt in die freie Zeit." }));
       if (today && d.freeMin <= 0) sec.append(h("div", { class: "day-acts" }, h("button", { type: "button", class: "btn", id: "tag-to-morgen", onclick: () => P.planFor({ kind: "morgen" }, true) }, "Morgen planen")));
     }
     for (const [key, xs] of byDay) {
@@ -254,7 +259,8 @@ export function initMine(P) {
             h("span", { class: "nm" }, c?.title || "", x.part > 0 ? h("small", { text: `Teil ${x.part + 1}` }) : null, fr ? h("small", { text: String(fr.name ?? "") }) : null));
         })));
     }
-    if (d.rest.length) sec.append(restBox(d.rest) || "");
+    if (d.rest.length) sec.append(foldBox("rest", d.rest, (n) => (n === 1 ? "1 Karte passt nicht mehr" : `${n} Karten passen nicht mehr`)) || "");
+    if (d.noDur?.length) sec.append(foldBox("nodur", d.noDur, (n) => (n === 1 ? "1 Karte ohne Dauer nicht eingeplant" : `${n} Karten ohne Dauer nicht eingeplant`), NODUR_HINT) || "");
     sec.append(h("p", { class: "info", text: "Vorschau gestrichelt im Kalender. Erst „Übernehmen“ schreibt in Google Kalender." }),
       h("div", { class: "day-acts" },
         h("button", { type: "button", class: "btn", id: "tag-drop", onclick: dropPlan }, "Verwerfen"),

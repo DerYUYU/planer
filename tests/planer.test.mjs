@@ -199,3 +199,23 @@ test("Passt nicht mehr: wichtigste zuerst (Priorität, dann Fälligkeit)", () =>
   const xs = [{ title: "c", prio: 2, due: null }, { title: "b", prio: 4, due: "2026-12-09" }, { title: "a", prio: 4, due: "2026-12-05" }, { title: "d", prio: 2, due: "2026-12-04" }, { title: "e", prio: 1 }];
   assert.deepEqual([...xs].sort(p.byUrgency).map((x) => x.title), ["a", "b", "d", "c", "e"]);
 });
+
+test("Nur Karten mit Dauer: ohne Dauer bleibt draußen, auch über mehrere Tage", () => {
+  const d1 = "2026-12-07", d2 = "2026-12-08";
+  const tasks = [
+    { id: "fit", title: "Gewicht von 110 auf 80 kg", prio: 4, due: d1 }, // keine Dauer
+    { id: "null", durMin: null, prio: 3 },
+    { id: "null0", durMin: 0, prio: 3 },
+    { id: "mit", durMin: 45, prio: 2 },
+    { id: "zu", durMin: 30, prio: 2, done: true },
+  ];
+  const r = p.planDays({ dayKeys: [d1, d2], nowMs: z.wallToMs(d1, 7 * 60), busy: [], tasks, workStart: 480, workEnd: 1320, defaultMin: 30, needDur: true });
+  assert.deepEqual(r.plan.map((x) => x.taskId), ["mit"]);
+  assert.equal(r.plan[0].endMs - r.plan[0].startMs, 45 * 6e4);
+  assert.deepEqual(r.noDur.sort(), ["fit", "null", "null0"]);
+  assert.deepEqual(r.rest, [], "ohne Dauer zählt nicht als „passt nicht mehr“");
+  // ohne needDur (Blocken von Hand) gilt die Standarddauer weiter
+  const hand = p.planDay({ dayKey: d1, nowMs: z.wallToMs(d1, 7 * 60), busy: [], tasks: [{ id: "fit", prio: 4, due: d1 }], workStart: 480, workEnd: 1320, defaultMin: 30 });
+  assert.equal(hand.plan[0].endMs - hand.plan[0].startMs, 30 * 6e4);
+  assert.deepEqual(hand.noDur, []);
+});

@@ -173,14 +173,17 @@ export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(
  * Abstand nach jedem Block. split: große Aufgaben dürfen in Teile von mindestens
  * minChunk Minuten zerfallen, auch über mehrere Tage. Später Fälliges kommt nur
  * dran, wenn es im Zeitraum fällig ist oder mindestens „wichtig“ ist.
- * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId]}.
+ * needDur: nur Aufgaben mit eigener Dauer (durMin > 0), die anderen stehen in noDur.
+ * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId], noDur: [taskId]}.
  */
-export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30 }) {
+export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false }) {
   const last = dayKeys[dayKeys.length - 1];
   const left = new Map();
   const seen = new Set();
   const plan = [];
-  const pool = tasks.filter((t) => !t.done && !t.blocked);
+  const open = tasks.filter((t) => !t.done && !t.blocked);
+  const hasDur = (t) => t.durMin > 0;
+  const pool = needDur ? open.filter(hasDur) : open;
   const gap = pause * 6e4, minMs = Math.max(step, minChunk) * 6e4;
   for (const dayKey of dayKeys) {
     const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), frameWindows(frames, dayKey));
@@ -215,7 +218,7 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
     }
   }
   plan.sort((a, b) => a.startMs - b.startMs);
-  return { plan, rest: [...seen].filter((id) => left.get(id) > 0) };
+  return { plan, rest: [...seen].filter((id) => left.get(id) > 0), noDur: needDur ? open.filter((t) => !hasDur(t)).map((t) => t.id) : [] };
 }
 
 /** Belegte Zeiten aus Terminen: zeitgebunden, nicht abgelehnt, nicht als „frei“ markiert. */

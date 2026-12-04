@@ -69,8 +69,8 @@ export function initSettings(P) {
       h("p", { class: "info", text: `Gilt jeden Tag. Standard ${z.minToHhmm(k.WORK.start)} bis ${z.minToHhmm(k.WORK.end)}.` }),
       h("div", { class: "row" },
         field("Aufschlag auf Schätzungen", select({ id: "st-buffer", onchange: (ev) => save({ buffer: +ev.target.value }) }, [["0", "kein Aufschlag"], ["0.1", "10 %"], ["0.2", "20 %"], ["0.3", "30 %"]], String(st.buffer || 0))),
-        field("Dauer ohne Angabe", select({ id: "st-dur", onchange: (ev) => save({ defDur: +ev.target.value }) }, [15, 30, 45, 60].map((m) => [m, durText(m)]), st.defDur || 30))),
-      h("p", { class: "info", text: "Der Block im Kalender wird so lang angelegt wie in der Vorschau, also mit Aufschlag." }),
+        field("Dauer ohne Angabe beim Blocken", select({ id: "st-dur", onchange: (ev) => save({ defDur: +ev.target.value }) }, [15, 30, 45, 60].map((m) => [m, durText(m)]), st.defDur || 30))),
+      h("p", { class: "info", text: "Der Block im Kalender wird so lang angelegt wie in der Vorschau, also mit Aufschlag. Automatisch eingeplant werden nur Karten mit eigener Dauer." }),
       field("Pause nach jedem Block", select({ id: "st-pause", onchange: (ev) => save({ pause: +ev.target.value }) }, [[0, "keine"], [5, "5 Min"], [10, "10 Min"], [15, "15 Min"]], st.pause || 0)),
       chk("st-split", "Große Aufgaben teilen (Teile ab 30 Minuten, auch über mehrere Tage)", !!st.split, (v) => save({ split: v })));
 

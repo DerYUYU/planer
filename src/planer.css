@@ -289,6 +289,7 @@
 .rest-i .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rest-i small{color:var(--mute);font-size:12px;white-space:nowrap}
 .rest-more{font-size:13px;margin:2px 8px}
+.rest-hint{margin:6px 8px 0}
 
 /* Kartendetails */
 .kdlg{width:min(980px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:hidden}
