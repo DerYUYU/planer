@@ -392,3 +392,137 @@ export function errorText(e) {
     default: return `Unerwarteter Fehler${c ? " (" + c + ")" : ""}.`;
   }
 }
+
+// ---------- Anhänge aus der Rohfassung (get_message mit messageFormat RAW) ----------
+// Seiten dürfen download_gmail_attachment nicht aufrufen. Deshalb holt der Planer die ganze
+// Mail als base64url und schneidet den Anhang selbst heraus. Bis etwa 4 MB.
+export const RAW_LIMIT = 4 * 1024 * 1024;
+
+const latin = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return s; };
+const bytesOf = (str) => { const u = new Uint8Array(str.length); for (let i = 0; i < str.length; i++) u[i] = str.charCodeAt(i) & 255; return u; };
+const decodeText = (bytes, charset) => { try { return new TextDecoder(charset || "utf-8").decode(bytes); } catch { return new TextDecoder("utf-8").decode(bytes); } };
+
+/** base64 oder base64url (mit oder ohne Auffüllung, mit Zeilenumbrüchen) in Bytes. */
+export function b64ToBytes(s) {
+  let t = String(s ?? "").replace(/[^A-Za-z0-9+/_-]/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  t = t.slice(0, t.length - (t.length % 4 === 1 ? 1 : 0));
+  while (t.length % 4) t += "=";
+  return bytesOf(atob(t));
+}
+
+function qpToBytes(s) {
+  const t = String(s).replace(/=\r?\n/g, "");
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(t.slice(i + 1, i + 3))) { out.push(parseInt(t.slice(i + 1, i + 3), 16)); i += 2; }
+    else out.push(t.charCodeAt(i) & 255);
+  }
+  return Uint8Array.from(out);
+}
+
+/** Encoded Words nach RFC 2047, sonst rohe Bytes als UTF-8 lesen. */
+function decodeWords(v) {
+  const s = String(v).replace(/(=\?[^?]+\?[bBqQ]\?[^?]*\?=)\s+(?==\?)/g, "$1");
+  if (!/=\?[^?]+\?[bBqQ]\?/.test(s)) return decodeText(bytesOf(s), "utf-8");
+  return s.replace(/=\?([^?*]+)(?:\*[^?]*)?\?([bBqQ])\?([^?]*)\?=/g, (_, cs, enc, data) =>
+    decodeText(enc.toUpperCase() === "B" ? b64ToBytes(data) : qpToBytes(data.replace(/_/g, " ")), cs));
+}
+
+/** Kopfzeilen-Wert in Hauptwert und Parameter zerlegen, mit RFC 2231 (name*=, name*0*=). */
+function params(v) {
+  const out = { value: "", p: {} };
+  const parts = [];
+  let cur = "", q = false;
+  for (const ch of String(v ?? "")) {
+    if (ch === '"') q = !q;
+    if (ch === ";" && !q) { parts.push(cur); cur = ""; } else cur += ch;
+  }
+  parts.push(cur);
+  out.value = parts.shift().trim().toLowerCase();
+  const ext = {};
+  for (const x of parts) {
+    const i = x.indexOf("=");
+    if (i < 0) continue;
+    const k = x.slice(0, i).trim().toLowerCase();
+    let val = x.slice(i + 1).trim();
+    if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1).replace(/\\(.)/g, "$1");
+    const m = /^([^*]+)\*(?:(\d+)\*?)?$/.exec(k);
+    if (m) (ext[m[1]] ||= []).push({ n: m[2] == null ? 0 : +m[2], enc: k.endsWith("*"), val });
+    else out.p[k] = decodeWords(val);
+  }
+  for (const [k, list] of Object.entries(ext)) {
+    list.sort((a, b) => a.n - b.n);
+    let cs = "utf-8";
+    const bytes = [];
+    list.forEach((x, idx) => {
+      let val = x.val;
+      if (idx === 0 && x.enc) { const m = /^([^']*)'[^']*'(.*)$/.exec(val); if (m) { cs = m[1] || "utf-8"; val = m[2]; } }
+      if (x.enc) for (let i = 0; i < val.length; i++) {
+        if (val[i] === "%" && /^[0-9A-Fa-f]{2}$/.test(val.slice(i + 1, i + 3))) { bytes.push(parseInt(val.slice(i + 1, i + 3), 16)); i += 2; } else bytes.push(val.charCodeAt(i) & 255);
+      } else for (const b of bytesOf(val)) bytes.push(b);
+    });
+    out.p[k] = decodeText(Uint8Array.from(bytes), cs);
+  }
+  return out;
+}
+
+function splitEntity(str) {
+  const m = /\r?\n\r?\n/.exec(str);
+  const head = m ? str.slice(0, m.index) : str, body = m ? str.slice(m.index + m[0].length) : "";
+  const headers = {};
+  for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i > 0) { const k = line.slice(0, i).trim().toLowerCase(); if (!(k in headers)) headers[k] = line.slice(i + 1).trim(); }
+  }
+  return { headers, body };
+}
+
+/**
+ * MIME-Mail (Bytes) in ihre Blätter zerlegen: [{partId, filename, mimeType, bytes}].
+ * partId zählt wie die Gmail-API: Kinder der Wurzel "0", "1", darunter "1.0" usw.
+ */
+export function parseMime(bytes, maxDepth = 12) {
+  const leaves = [];
+  const walk = (str, partId, depth) => {
+    const { headers, body } = splitEntity(str);
+    const ct = params(headers["content-type"] || "text/plain");
+    if (ct.value.startsWith("multipart/") && ct.p.boundary && depth < maxDepth) {
+      const b = "--" + ct.p.boundary;
+      const chunks = body.split(b);
+      chunks.shift();
+      let i = 0;
+      for (const c of chunks) {
+        if (c.startsWith("--")) break;
+        walk(c.replace(/^[ \t]*\r?\n/, "").replace(/\r?\n$/, ""), partId === "" ? String(i) : `${partId}.${i}`, depth + 1);
+        i++;
+      }
+      return;
+    }
+    const cd = params(headers["content-disposition"] || "");
+    const name = cd.p.filename ?? ct.p.name ?? "";
+    const te = String(headers["content-transfer-encoding"] || "").trim().toLowerCase();
+    const data = te === "base64" ? b64ToBytes(body) : te === "quoted-printable" ? qpToBytes(body) : bytesOf(body);
+    leaves.push({ partId, filename: name, mimeType: ct.value, bytes: data });
+  };
+  walk(latin(bytes), "", 0);
+  return leaves;
+}
+
+/** Passendes Blatt zum Anhang aus der Liste (partId und Name, sonst Name, sonst partId). */
+export function findAttachment(leaves, a) {
+  const name = String(a?.name ?? ""), pid = String(a?.partId ?? "");
+  return leaves.find((x) => pid && x.partId === pid && x.filename === name)
+    || leaves.find((x) => name && x.filename === name)
+    || (pid ? leaves.find((x) => x.partId === pid) : null)
+    || null;
+}
+
+/** Aus der Antwort von get_message (RAW) den Anhang holen: {bytes, mimeType} oder {error}. */
+export function rawAttachment(payload, a, limit = RAW_LIMIT) {
+  const raw = typeof payload?.raw === "string" ? payload.raw : typeof payload?.message?.raw === "string" ? payload.message.raw : null;
+  if (!raw) return { error: "keine_daten" };
+  if (raw.length * 0.75 > limit * 1.4) return { error: "zu_gross" };
+  const leaf = findAttachment(parseMime(b64ToBytes(raw)), a);
+  if (!leaf) return { error: "nicht_gefunden" };
+  return { bytes: leaf.bytes, mimeType: leaf.mimeType || a?.mime || "application/octet-stream" };
+}

@@ -18,4 +18,4 @@ Struktur-Entwurf: Pane-Sitzung Sonstiges, plans/planer-kalender/struktur.html
 ## Veröffentlichen
 
 Artefakt „Planer“ (claude-artifacts, privat). Veröffentlicht werden nur `index.html` und `src/**` (ohne Tests und Demo-Seiten).
-Deklariert: `desktop`, `db`, `user`, `sample` und `mcp` mit „Google Calendar“ (5 Werkzeuge) und „Gmail“ (14 Werkzeuge; `download_gmail_attachment` ist für Seiten gesperrt).
+Deklariert: `desktop`, `db`, `user`, `sample` und `mcp` mit „Google Calendar“ (5 Werkzeuge) und „Gmail“ (14 Werkzeuge). `download_gmail_attachment` ist für Seiten gesperrt; Anhänge holt das Mail-Modul über `get_message` mit `messageFormat: "RAW"` (bis etwa 4 MB, darüber Hinweis mit Link zu Gmail).

@@ -92,6 +92,17 @@ const toMsg = (tid, m, fmt) => {
   if (fmt === "FULL_CONTENT") o.htmlBody = m.html || `<div style="font-family:Arial">${m.text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/\n/g, "<br>")}</div>`;
   return o;
 };
+// Rohfassung (RFC 822, base64url) wie get_message mit messageFormat RAW; Anhänge mit ausgedachtem Inhalt
+const b64u8 = (u8) => { let s = ""; for (const b of u8) s += String.fromCharCode(b); return btoa(s); };
+const rawOf = (m) => {
+  const enc = new TextEncoder();
+  const N = "\r\n";
+  const parts = [["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", b64u8(enc.encode(m.text))].join(N),
+    ...(m.att || []).map((a) => [`Content-Type: ${a.mimeType}; name="${a.filename}"`, `Content-Disposition: attachment; filename="${a.filename}"`, "Content-Transfer-Encoding: base64", "", b64u8(enc.encode("Ausgedachter Anhang aus der Demo: " + a.filename))].join(N))];
+  const mime = [`From: ${m.from.replace(/[^ -~]/g, "?")}`, "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="demo"', ""].join(N) + N
+    + parts.map((x) => `--demo${N}${x}${N}`).join("") + `--demo--${N}`;
+  return btoa(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
 const labelsOf = (t) => [...new Set(t.msgs.flatMap((m) => m.labels))];
 function matches(t, q) {
   const L = labelsOf(t);
@@ -116,7 +127,7 @@ async function call(tool, input = {}) {
       return { threads: list.slice(0, input.pageSize || 20).map((t) => ({ id: t.id, messageCount: t.msgs.length, messages: t.msgs.slice(-5).map((m) => toMsg(t.id, m, mode === "thin" ? "THIN" : input.view === "THREAD_VIEW_METADATA_ONLY" ? "METADATA_ONLY" : "MINIMAL")) })), resultCountEstimate: String(list.length) };
     }
     case "get_thread": { const t = T.find((x) => x.id === input.threadId); if (!t) throw { code: "tool_error", message: "Nicht gefunden" }; return { id: t.id, messageCount: t.msgs.length, messages: t.msgs.map((m) => toMsg(t.id, m, input.messageFormat || "PLAIN_TEXT")), viewUrl: URL0 + t.id }; }
-    case "get_message": { for (const t of T) for (const m of t.msgs) if (m.id === input.messageId) return toMsg(t.id, m, input.messageFormat); throw { code: "tool_error", message: "Nicht gefunden" }; }
+    case "get_message": { for (const t of T) for (const m of t.msgs) if (m.id === input.messageId) return input.messageFormat === "RAW" ? (log(`Rohfassung geladen: ${m.id}`), { id: m.id, threadId: t.id, raw: rawOf(m) }) : toMsg(t.id, m, input.messageFormat); throw { code: "tool_error", message: "Nicht gefunden" }; }
     case "list_labels": return { labels: LABELS };
     case "list_drafts": return drafts.length ? { drafts: drafts.map((d) => ({ ...d, snippet: d.body.slice(0, 100), plaintextBody: d.body, toRecipients: d.to, ccRecipients: d.cc, sender: ME, ...at(d.t), labelIds: ["DRAFT"] })) } : {};
     case "create_draft": { const d = { id: "r" + Math.floor(Math.random() * 1e9), to: input.to || [], cc: input.cc || [], subject: input.subject || "", body: input.body || "", t: Date.now() }; drafts.push(d); log(`Entwurf angelegt: an ${d.to.join(", ")}, „${d.subject}“`); return { id: d.id }; }
@@ -128,7 +139,6 @@ async function call(tool, input = {}) {
     case "unlabel_thread": setLabels(input.threadId, [], input.labelIds); return write(`Label entfernt: ${input.labelIds.join(", ")} von ${input.threadId}`);
     case "trash_thread": setLabels(input.threadId, ["TRASH"], ["INBOX"]); return write(`In den Papierkorb: ${input.threadId}`);
     case "untrash_thread": setLabels(input.threadId, ["INBOX"], ["TRASH"]); return write(`Aus dem Papierkorb: ${input.threadId}`);
-    case "download_gmail_attachment": log(`Anhang geladen: ${input.filename}`); return { __content: [{ type: "resource", resource: { uri: "gmail-attachment://demo", mimeType: "text/plain", blob: btoa("Ausgedachter Anhang aus der Demo.") } }] };
     default: throw { code: "not_in_manifest", message: tool };
   }
 }

@@ -598,9 +598,11 @@ export function mountMail(container, opts = {}) {
     btn.disabled = true;
     btn.textContent = "Lädt …";
     try {
-      const r = await gmail.callTool("download_gmail_attachment", { messageId: m.id, attachmentId: a.id, filename: a.name, mimeType: a.mime || undefined });
-      const blob = blobFrom(r, a.mime);
-      if (!blob) throw { code: "tool_error", message: "Die Verbindung hat keine Datei geliefert." };
+      // Seiten dürfen download_gmail_attachment nicht nutzen: ganze Mail roh holen und den Anhang herausschneiden.
+      const r = await gmail.callTool("get_message", { messageId: m.id, messageFormat: "RAW" });
+      const f = L.rawAttachment(r?.payload, a);
+      if (f.error) throw { code: f.error === "zu_gross" ? "zu_gross" : "raw", message: f.error === "nicht_gefunden" ? "Der Anhang steckt nicht in der Rohfassung der Mail." : "Gmail hat keine Rohfassung geliefert." };
+      const blob = new Blob([f.bytes], { type: a.mime || f.mimeType || "application/octet-stream" });
       const url = URL.createObjectURL(blob);
       const link = h("a", { href: url, download: a.name });
       document.body.append(link); link.click(); link.remove();
@@ -609,19 +611,11 @@ export function mountMail(container, opts = {}) {
     } catch (e) {
       btn.textContent = "Herunterladen";
       btn.disabled = false;
-      setNote(`${L.errorText(e)} Den Anhang findest du auch über „In Gmail öffnen“.`, "bad");
+      const big = e?.code === "zu_gross" || /size|large|limit|groß|exceed/i.test(String(e?.message || ""));
+      const text = big ? "Der Anhang ist zu groß für den Planer (über etwa 4 MB)." : e?.code === "raw" ? String(e.message) : L.errorText(e);
+      const url = L.safeUrl(m.url);
+      setNote(`${text} Öffne ihn in Gmail.`, "bad", url ? { label: "In Gmail öffnen", run: () => window.open(url, "_blank", "noopener") } : undefined);
     }
-  }
-  function blobFrom(r, mime) {
-    const b64 = (data, type) => { const bin = atob(data); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: type || mime || "application/octet-stream" }); };
-    for (const c of r?.content || []) {
-      if (c.type === "image" && c.data) return b64(c.data, c.mimeType);
-      if (c.type === "resource" && c.resource?.blob) return b64(c.resource.blob, c.resource.mimeType);
-      if (c.type === "resource" && typeof c.resource?.text === "string") return new Blob([c.resource.text], { type: c.resource.mimeType || mime || "text/plain" });
-    }
-    const p = r?.payload;
-    if (p && typeof p === "object" && typeof (p.data || p.content) === "string") return b64(p.data || p.content, p.mimeType);
-    return null;
   }
 
   // ---------- Handeln ----------

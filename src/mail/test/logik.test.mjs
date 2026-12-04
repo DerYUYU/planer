@@ -146,3 +146,80 @@ test("Fehlertexte je Code", () => {
   assert.match(L.errorText({ code: "irgendwas" }), /irgendwas/);
   assert.ok(L.DENY.has("approval_required"));
 });
+
+// ---------- Anhänge aus der Rohfassung (ausgedachte Mail) ----------
+const PDF = Uint8Array.from({ length: 300 }, (_, i) => (i * 7) % 256);
+const b64 = (u) => Buffer.from(u).toString("base64").replace(/(.{76})/g, "$1\r\n");
+const RAW_MAIL = [
+  "From: Probe <probe@beispiel.example>",
+  "To: ich@beispiel.de",
+  "Subject: Unterlagen",
+  "MIME-Version: 1.0",
+  'Content-Type: multipart/mixed; boundary="aussen"',
+  "",
+  "--aussen",
+  "Content-Type: multipart/alternative;",
+  ' boundary="innen"',
+  "",
+  "--innen",
+  "Content-Type: text/plain; charset=utf-8",
+  "",
+  "Hallo, anbei die Unterlagen.",
+  "--innen",
+  "Content-Type: text/html; charset=utf-8",
+  "",
+  "<p>Hallo</p>",
+  "--innen--",
+  "",
+  "--aussen",
+  'Content-Type: application/pdf; name="Angebot.pdf"',
+  'Content-Disposition: attachment; filename="Angebot.pdf"',
+  "Content-Transfer-Encoding: base64",
+  "",
+  b64(PDF),
+  "--aussen",
+  "Content-Type: text/plain; charset=utf-8; name=\"=?UTF-8?B?w5xiZXJzaWNodC50eHQ=?=\"",
+  "Content-Disposition: attachment; filename=\"=?UTF-8?Q?=C3=9Cbersicht.txt?=\"",
+  "Content-Transfer-Encoding: quoted-printable",
+  "",
+  "Gr=C3=BC=C3=9Fe und eine sehr lange Zeile, die weich umbrochen=",
+  " wird.",
+  "--aussen",
+  "Content-Type: text/plain",
+  "Content-Disposition: attachment;",
+  " filename*0*=UTF-8''R%C3%A9sum%C3%A9;",
+  " filename*1=\".txt\"",
+  "",
+  "Kurz.",
+  "--aussen--",
+  "",
+].join("\r\n");
+const rawB64Url = Buffer.from(RAW_MAIL, "latin1").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+test("Rohfassung: Teile, Nummern wie Gmail und Dateinamen", () => {
+  const leaves = L.parseMime(L.b64ToBytes(rawB64Url));
+  assert.deepEqual(leaves.map((x) => [x.partId, x.mimeType, x.filename]), [
+    ["0.0", "text/plain", ""],
+    ["0.1", "text/html", ""],
+    ["1", "application/pdf", "Angebot.pdf"],
+    ["2", "text/plain", "Übersicht.txt"],
+    ["3", "text/plain", "Résumé.txt"],
+  ]);
+  assert.deepEqual([...leaves[2].bytes], [...PDF]);
+  assert.equal(new TextDecoder().decode(leaves[3].bytes), "Grüße und eine sehr lange Zeile, die weich umbrochen wird.");
+});
+
+test("Rohfassung: Anhang finden und Fehlerfälle", () => {
+  const pdf = L.rawAttachment({ raw: rawB64Url }, { name: "Angebot.pdf", partId: "1", mime: "application/pdf" });
+  assert.equal(pdf.mimeType, "application/pdf");
+  assert.equal(pdf.bytes.length, 300);
+  // ohne passende partId zählt der Name
+  assert.equal(L.rawAttachment({ raw: rawB64Url }, { name: "Übersicht.txt", partId: "9" }).bytes.length > 10, true);
+  // Antwort mit verschachteltem message.raw
+  assert.equal(L.rawAttachment({ message: { raw: rawB64Url } }, { name: "Résumé.txt" }).mimeType, "text/plain");
+  assert.deepEqual(L.rawAttachment({ raw: rawB64Url }, { name: "Fehlt.zip", partId: "" }), { error: "nicht_gefunden" });
+  assert.deepEqual(L.rawAttachment({}, { name: "Angebot.pdf" }), { error: "keine_daten" });
+  assert.deepEqual(L.rawAttachment({ raw: rawB64Url }, { name: "Angebot.pdf" }, 100), { error: "zu_gross" });
+  // base64 mit Zeilenumbrüchen und Auffüllung
+  assert.deepEqual([...L.b64ToBytes("AAEC\r\nAw==")], [0, 1, 2, 3]);
+});

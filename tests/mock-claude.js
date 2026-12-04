@@ -44,11 +44,18 @@
     { id: "g1", from: "Lena Probe <lena@werkstatt.example>", subject: "Termin für die Montage", text: "Hallo,\n\nkönnen wir die Montage am 18.12.2026 um 08:30 machen?\n\nLena", t: Date.now() - 2 * 3600e3, labels: ["INBOX", "UNREAD"] },
     { id: "g2", from: "Newsletter Bohne <news@bohne.example>", subject: "Neue Sorten im Dezember", text: "Jetzt probieren.", t: Date.now() - 30 * 3600e3, labels: ["INBOX"] },
   ];
-  const gmsg = (m, full) => ({ id: m.id + "m", threadId: m.id, sender: m.from.match(/<(.+)>/)[1], toRecipients: [ICH], ccRecipients: [], addressDisplayNames: [{ displayName: m.from.split(" <")[0], emailAddress: m.from.match(/<(.+)>/)[1] }], labelIds: m.labels, viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id, date: new Date(m.t).toISOString(), internalDate: String(m.t), subject: m.subject, snippet: m.text.slice(0, 80), ...(full ? { plaintextBody: m.text } : {}) });
+  const gmsg = (m, full) => ({ id: m.id + "m", threadId: m.id, sender: m.from.match(/<(.+)>/)[1], toRecipients: [ICH], ccRecipients: [], addressDisplayNames: [{ displayName: m.from.split(" <")[0], emailAddress: m.from.match(/<(.+)>/)[1] }], labelIds: m.labels, viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id, date: new Date(m.t).toISOString(), internalDate: String(m.t), subject: m.subject, snippet: m.text.slice(0, 80), ...(full ? { plaintextBody: m.text, ...(m.id === "g1" ? { attachments: [{ id: "a1", filename: "Angebot.pdf", mimeType: "application/pdf", partId: "1" }] } : {}) } : {}) });
   const gmail = {
     search_threads: () => ({ threads: MAILS.map((m) => ({ id: m.id, messageCount: 1, messages: [gmsg(m, false)] })), resultCountEstimate: String(MAILS.length) }),
     get_thread: (i) => { const m = MAILS.find((x) => x.id === i.threadId); return { id: m.id, messageCount: 1, messages: [gmsg(m, true)], viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id }; },
-    get_message: (i) => gmsg(MAILS.find((x) => x.id + "m" === i.messageId), true),
+    get_message: (i) => {
+      const m = MAILS.find((x) => x.id + "m" === i.messageId);
+      if (i.messageFormat !== "RAW") return gmsg(m, true);
+      const N = "\r\n";
+      const mime = ["MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="b"', "", "--b", "Content-Type: text/plain", "", "Text", "--b",
+        'Content-Type: application/pdf; name="Angebot.pdf"', 'Content-Disposition: attachment; filename="Angebot.pdf"', "Content-Transfer-Encoding: base64", "", btoa("%PDF-ausgedacht"), "--b--", ""].join(N);
+      return { id: m.id + "m", raw: btoa(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") };
+    },
     list_labels: () => ({ labels: [{ labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" }] }),
     list_drafts: () => ({}),
     label_thread: () => ({}), unlabel_thread: () => ({}),

@@ -251,6 +251,15 @@ try {
   await wait(500);
   const nTasks2 = await evalJs("document.querySelectorAll('#t-list .task').length");
   ok("Aus Mail eine Aufgabe", nTasks2 === nTasks + 1 && (await evalJs("[...document.querySelectorAll('#t-list .task')].some((n) => n.textContent.includes('aus Mail'))")), `${nTasks} -> ${nTasks2}`);
+  // Anhang über get_message RAW (Download abgefangen, nichts landet auf der Platte)
+  await evalJs(`window.__dl = []; URL.createObjectURL = (b) => { window.__dl.push({ size: b.size, type: b.type }); return "blob:pruef"; };
+    const oc = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__dl.at(-1).name = this.download; return; } return oc.call(this); };
+    [...document.querySelectorAll('#mailview button')].find((b) => b.textContent === 'Herunterladen').click();`);
+  await wait(500);
+  const dl = await evalJs("window.__dl");
+  const rawCall = JSON.parse(await evalJs("JSON.stringify(window.__writes.filter((w) => w.tool === 'get_message').at(-1))"));
+  ok("Anhang über get_message RAW", dl.length === 1 && dl[0].name === "Angebot.pdf" && dl[0].size === 15 && dl[0].type === "application/pdf" && rawCall?.input.messageFormat === "RAW", JSON.stringify({ dl, rawCall }));
   await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Termin').click()");
   await wait(400);
   const evForm = await evalJs("({ open: !document.getElementById('d-form').hidden, title: document.getElementById('f-title').value, date: document.getElementById('f-sdate').value, time: document.getElementById('f-stime').value })");
