@@ -75,10 +75,16 @@ test("Verlauf normalisieren, auch mit fehlenden Feldern", () => {
 });
 
 test("Suchanfragen bauen", () => {
-  assert.equal(L.buildQuery("inbox", null, ""), "in:inbox");
-  assert.equal(L.buildQuery("unread", null, " from:anna "), "in:inbox is:unread from:anna");
-  assert.equal(L.buildQuery("inbox", 'Bewerbungen/"Neu"', ""), 'label:"Bewerbungen/Neu"');
-  assert.equal(L.buildQuery("all", null, ""), "");
+  const f = (id) => ({ kind: "folder", id });
+  assert.equal(L.viewQuery(f("inbox")), "in:inbox");
+  assert.equal(L.viewQuery(f("important")), "is:important");
+  assert.equal(L.viewQuery(f("snoozed")), "in:snoozed");
+  assert.equal(L.viewQuery({ kind: "search", q: " from:anna is:unread " }), "from:anna is:unread", "die Suche geht wie in Gmail über alle Mails");
+  assert.equal(L.viewQuery({ kind: "label", name: 'Bewerbungen/"Neu"' }), 'label:"Bewerbungen/Neu"');
+  assert.equal(L.viewQuery(f("all")), "");
+  assert.equal(L.wantsTrash(f("trash")), true);
+  assert.equal(L.wantsTrash({ kind: "search", q: "rechnung in:anywhere" }), true);
+  assert.equal(L.wantsTrash({ kind: "search", q: "rechnung" }), false);
 });
 
 test("Eigene Labels mit gültigen Farben", () => {
@@ -86,6 +92,149 @@ test("Eigene Labels mit gültigen Farben", () => {
   assert.deepEqual(l.map((x) => x.name), ["Arbeit", "Zebra"]);
   assert.equal(l[0].bg, "#4a86e8");
   assert.equal(l[0].fg, null);
+});
+
+// ---------- Gmail-Ansicht ----------
+const LABELS = { labels: [
+  { labelId: "INBOX", labelType: "SYSTEM", name: "INBOX", threadsTotal: 214, threadsUnread: 3, messagesTotal: 224 },
+  { labelId: "DRAFT", labelType: "SYSTEM", name: "DRAFT", threadsTotal: 2, messagesTotal: 2 },
+  { labelId: "SPAM", labelType: "SYSTEM", name: "SPAM", threadsTotal: 19, threadsUnread: 19 },
+  { labelId: "STARRED", labelType: "SYSTEM", name: "STARRED", threadsTotal: 2 },
+  { labelId: "CATEGORY_PERSONAL", labelType: "SYSTEM", name: "CATEGORY_PERSONAL", threadsTotal: 120 },
+  { labelId: "CATEGORY_PROMOTIONS", labelType: "SYSTEM", name: "CATEGORY_PROMOTIONS", threadsTotal: 32 },
+  { labelId: "CATEGORY_SOCIAL", labelType: "SYSTEM", name: "CATEGORY_SOCIAL", threadsTotal: 0 },
+  { labelId: "CATEGORY_UPDATES", labelType: "SYSTEM", name: "CATEGORY_UPDATES", threadsTotal: 275 },
+  { labelId: "CATEGORY_FORUMS", labelType: "SYSTEM", name: "CATEGORY_FORUMS", threadsTotal: 0 },
+  { labelId: "L1", labelType: "USER", name: "Wohnung", threadsTotal: 12, threadsUnread: 1, color: { backgroundColor: "#16a765", textColor: "#ffffff" } },
+  { labelId: "L2", labelType: "USER", name: "Wohnung/Nebenkosten", threadsTotal: 4 },
+  { labelId: "L3", labelType: "USER", name: "Wohnung/Nebenkosten/2025", threadsTotal: 1 },
+  { labelId: "L4", labelType: "USER", name: "Uni/Prüfungen", threadsTotal: 3, threadsUnread: 2 },
+  { labelId: "L5", labelType: "USER", name: "belege", threadsTotal: 9 },
+  { labelId: "L6", labelType: "USER", name: "Versteckt", labelListVisibility: "LABEL_HIDE" },
+] };
+
+test("Linke Spalte: Reihenfolge wie Gmail und Zahlen aus list_labels", () => {
+  assert.deepEqual(L.FOLDERS.filter((f) => !f.more).map((f) => f.name), ["Posteingang", "Markiert", "Zurückgestellt", "Wichtig", "Gesendet", "Entwürfe"]);
+  assert.deepEqual(L.FOLDERS.filter((f) => f.more).map((f) => f.name), ["Alle Nachrichten", "Spam", "Papierkorb"]);
+  const c = L.systemCounts(LABELS);
+  const n = (id) => L.folderCount(L.FOLDERS.find((f) => f.id === id), c);
+  assert.equal(n("inbox"), 3, "Posteingang zeigt ungelesene");
+  assert.equal(n("drafts"), 2, "Entwürfe zeigen die Anzahl");
+  assert.equal(n("spam"), 19);
+  assert.equal(n("starred"), 0, "Markiert zeigt keine Zahl");
+  assert.equal(L.folderCount(L.FOLDERS[0], new Map()), 0);
+  assert.equal(c.has("L1"), false, "eigene Labels zählen nicht als Systemlabel");
+});
+
+test("Reiter nur bei genutzten Kategorien, Allgemein per Ausschluss", () => {
+  const tabs = L.inboxTabs(LABELS);
+  assert.deepEqual(tabs.map((t) => t.name), ["Allgemein", "Werbung", "Soziale Netzwerke", "Benachrichtigungen"]);
+  assert.equal(L.tabQuery("primary", tabs), "in:inbox -category:promotions -category:social -category:updates");
+  assert.equal(L.tabQuery("updates", tabs), "in:inbox category:updates");
+  assert.equal(L.viewQuery({ kind: "folder", id: "inbox" }, "promotions", tabs), "in:inbox category:promotions");
+  assert.equal(L.viewQuery({ kind: "folder", id: "sent" }, "promotions", tabs), "in:sent", "Reiter gelten nur im Posteingang");
+  assert.deepEqual(L.inboxTabs({ labels: [{ labelId: "CATEGORY_PERSONAL", labelType: "SYSTEM", threadsTotal: 50 }] }), [], "ohne Kategorien keine Reiter");
+  const mitForen = L.inboxTabs({ labels: [...LABELS.labels.filter((l) => l.labelId !== "CATEGORY_FORUMS"), { labelId: "CATEGORY_FORUMS", labelType: "SYSTEM", threadsTotal: 2 }] });
+  assert.equal(mitForen.at(-1).name, "Foren");
+  assert.match(L.tabQuery("primary", mitForen), /-category:forums$/);
+});
+
+test("Labels verschachtelt wie in Gmail, auf- und zuklappbar", () => {
+  const labels = L.userLabels(LABELS);
+  assert.deepEqual(labels.map((l) => l.name), ["belege", "Uni/Prüfungen", "Versteckt", "Wohnung", "Wohnung/Nebenkosten", "Wohnung/Nebenkosten/2025"]);
+  assert.equal(labels.find((l) => l.id === "L4").unread, 2);
+  const roots = L.labelTree(labels);
+  assert.deepEqual(roots.map((r) => r.short), ["belege", "Uni/Prüfungen", "Versteckt", "Wohnung"], "ohne Eltern-Label bleibt der Schrägstrich im Namen");
+  const flat = L.flatLabels(roots, new Set());
+  assert.deepEqual(flat.map((r) => `${r.depth}:${r.label.short}`), ["0:belege", "0:Uni/Prüfungen", "0:Wohnung", "1:Nebenkosten", "2:2025"], "in Gmail ausgeblendete Labels fehlen");
+  assert.equal(flat[2].kids, true);
+  const zu = L.flatLabels(roots, new Set(["L1"]));
+  assert.deepEqual(zu.map((r) => r.label.short), ["belege", "Uni/Prüfungen", "Wohnung"]);
+  assert.equal(zu[2].open, false);
+  assert.deepEqual(L.flatLabels(roots, new Set(["L2"])).map((r) => r.label.short), ["belege", "Uni/Prüfungen", "Wohnung", "Nebenkosten"]);
+});
+
+test("Absenderzeile: Vornamen, ich, ungelesen, Gesendet zeigt Empfänger", () => {
+  const t = L.normThread({ id: "t", messages: [
+    { id: "a", sender: "lena@werk.example", addressDisplayNames: [{ displayName: "Lena Hartmann", emailAddress: "lena@werk.example" }], toRecipients: ["ich@beispiel.de"], labelIds: ["INBOX"], date: "2026-12-01T08:00:00Z", subject: "x" },
+    { id: "b", sender: "ich@beispiel.de", toRecipients: ["lena@werk.example"], addressDisplayNames: [{ displayName: "Lena Hartmann", emailAddress: "lena@werk.example" }], labelIds: ["SENT"], date: "2026-12-01T09:00:00Z", subject: "x" },
+    { id: "c", sender: "lena@werk.example", addressDisplayNames: [{ displayName: "Lena Hartmann", emailAddress: "lena@werk.example" }], toRecipients: ["ich@beispiel.de"], labelIds: ["INBOX", "UNREAD"], date: "2026-12-01T10:00:00Z", subject: "x" },
+  ] });
+  assert.deepEqual(L.senderLine(t, ME), [{ name: "Lena", unread: true }, { name: "ich", unread: false }]);
+  const einer = L.normThread({ id: "t", messages: [t.messages[0]].map(() => ({ id: "a", sender: "lena@werk.example", addressDisplayNames: [{ displayName: "Lena Hartmann", emailAddress: "lena@werk.example" }], labelIds: ["INBOX"], date: "2026-12-01T08:00:00Z", subject: "x" })) });
+  assert.deepEqual(L.senderLine(einer, ME), [{ name: "Lena Hartmann", unread: false }], "ein Absender mit vollem Namen");
+  assert.deepEqual(L.senderLine({ ...t, messages: [t.messages[1]] }, ME, true), [{ name: "An: Lena Hartmann", unread: false }]);
+  const viele = { messages: ["a", "b", "c", "d", "e"].map((x) => L.normMessage({ id: x, sender: `${x}@x.example`, labelIds: [] })) };
+  assert.deepEqual(L.senderLine(viele, ME).map((p) => p.name), ["a", "..", "d", "e"]);
+  assert.deepEqual(L.senderLine({ messages: [], senders: ["Anna"], unread: true }, ME), [{ name: "Anna", unread: true }], "ohne Nachrichten bleibt der Stand der Suche");
+  assert.equal(L.toLine(t.messages[0], ME), "an mich");
+  assert.equal(L.toLine(L.normMessage({ sender: "a@x.example", toRecipients: ["ich@beispiel.de", "tom@x.example"], ccRecipients: ["mia@x.example"], addressDisplayNames: [{ displayName: "Tom Berg", emailAddress: "tom@x.example" }] }), ME), "an mich, Tom, mia");
+});
+
+test("Seitenzähler wie in Gmail", () => {
+  assert.equal(L.pageText(0, 50, 214, true, true), "1–50 von 214");
+  assert.equal(L.pageText(50, 50, 224, false, true), "51–100 von etwa 224");
+  assert.equal(L.pageText(200, 14, 224, false, false), "201–214 von 214", "auf der letzten Seite steht die echte Zahl");
+  assert.equal(L.pageText(0, 50, null, false, true), "1–50 von vielen");
+  assert.equal(L.pageText(0, 50, 40, false, true), "1–50 von vielen", "eine zu kleine Schätzung wird nicht gezeigt");
+  assert.equal(L.pageText(1000, 50, 12345, true, true), "1.001–1.050 von 12.345");
+  assert.equal(L.pageText(0, 0, 0, true, false), "");
+});
+
+test("Auswahl über das Kästchen-Menü", () => {
+  const list = [{ id: "1", unread: true, labels: ["STARRED"] }, { id: "2", unread: false, labels: [] }, { id: "3", unread: null, labels: null }];
+  assert.deepEqual(L.selectIds(list, "all"), ["1", "2", "3"]);
+  assert.deepEqual(L.selectIds(list, "none"), []);
+  assert.deepEqual(L.selectIds(list, "unread"), ["1"]);
+  assert.deepEqual(L.selectIds(list, "read"), ["2"], "unbekannt zählt nicht als gelesen");
+  assert.deepEqual(L.selectIds(list, "starred"), ["1"]);
+  assert.deepEqual(L.selectIds(list, "unstarred"), ["2", "3"]);
+  assert.deepEqual(L.selectIds(list, "quatsch"), []);
+});
+
+test("Suchoptionen werden Gmail-Operatoren", () => {
+  assert.equal(L.advancedQuery({ from: "anna@firma.example", subject: "Angebot Regal", words: "Eiche", not: "lackiert -matt", attachment: true, within: "7d", where: "in:inbox" }),
+    "from:anna@firma.example subject:(Angebot Regal) Eiche -lackiert -matt has:attachment newer_than:7d in:inbox");
+  assert.equal(L.advancedQuery({ to: " tom ", within: "morgen" }), "to:tom", "unbekannter Zeitraum fällt weg");
+  assert.equal(L.advancedQuery({}), "");
+  assert.equal(L.advancedQuery(null), "");
+});
+
+test("Anhänge: Suche im Zeitraum der Seite", () => {
+  const neu = Date.parse("2026-12-04T10:00:00Z"), alt = Date.parse("2026-11-20T23:30:00Z");
+  assert.equal(L.attachmentQuery("in:inbox", neu, alt), "in:inbox has:attachment after:2026/11/19 before:2026/12/06");
+  assert.equal(L.attachmentQuery("", neu, neu), "has:attachment after:2026/12/03 before:2026/12/06");
+  assert.equal(L.attachmentQuery("from:a OR from:b", neu, alt), "(from:a OR from:b) has:attachment after:2026/11/19 before:2026/12/06");
+  assert.equal(L.attachmentQuery("in:inbox", null, alt), null);
+  assert.equal(L.attKind("Angebot.PDF", ""), "pdf");
+  assert.equal(L.attKind("foto.jpeg", "application/octet-stream"), "bild");
+  assert.equal(L.attKind("ohne", "image/png"), "bild");
+  assert.equal(L.attKind("zahlen.xlsx", ""), "tabelle");
+  assert.equal(L.attKind("einladung.ics", ""), "termin");
+  assert.equal(L.attKind("x.bin", ""), "datei");
+  assert.equal(L.sizeText(512), "512 B");
+  assert.equal(L.sizeText(1536), "1,5 KB");
+  assert.equal(L.sizeText(5 * 1024 * 1024), "5 MB");
+});
+
+test("Anhang zum Senden: Bytes werden base64 und zurück", () => {
+  const bytes = Uint8Array.from([0, 1, 2, 250, 251, 252, 253, 254, 255, 37, 80, 68, 70]);
+  const b64 = L.bytesToB64(bytes);
+  assert.match(b64, /^[A-Za-z0-9+/]+=*$/);
+  assert.deepEqual([...L.b64ToBytes(b64)], [...bytes]);
+  assert.equal(L.bytesToB64(new Uint8Array(0)), "");
+  assert.ok(L.SEND_LIMIT <= 25 * 1024 * 1024);
+});
+
+test("Zeit im Kopf einer Nachricht und Avatar-Farbe", () => {
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  assert.equal(L.msgDate(Date.parse("2026-12-04T10:00:00Z"), now), "11:00 (vor 2 Stunden)");
+  assert.equal(L.msgDate(Date.parse("2026-12-04T11:59:40Z"), now), "12:59 (vor 1 Minute)");
+  assert.match(L.msgDate(Date.parse("2026-12-03T08:14:00Z"), now), /^Do\., 3\. Dez\.?, 09:14 \(vor 1 Tag\)$/);
+  assert.match(L.msgDate(Date.parse("2026-10-01T08:14:00Z"), now), /^1\. Okt\.? 2026, 10:14$/);
+  assert.equal(L.msgDate(null, now), "");
+  assert.equal(L.avatarTone("Lena@Werk.example"), L.avatarTone("lena@werk.example"));
+  assert.match(L.avatarTone(""), /^#[0-9a-f]{6}$/);
 });
 
 test("Datum in der Liste nach Berliner Zeit", () => {
@@ -123,9 +272,40 @@ test("Aufgabe und Termin mit Verweis zurück zur Mail", () => {
 test("KI-Ordnung: nur bekannte Kennungen und Gruppen", () => {
   const out = L.parseTriage('Hier: [{"id":"a","gruppe":"wichtig","grund":"Frist morgen"},{"id":"b","gruppe":"später"},{"id":"zz","gruppe":"werbung"},{"id":"c","gruppe":"egal"}]', ["a", "b", "c"]);
   assert.deepEqual([...out.keys()], ["a", "b"]);
-  assert.equal(out.get("b").group, "spaeter");
+  assert.equal(out.get("a").group, "antwort", "alte Gruppennamen werden übertragen");
+  assert.equal(out.get("b").group, "kenntnis");
   assert.equal(L.parseTriage({ mails: [{ id: "a", group: "werbung" }] }, ["a"]).get("a").group, "werbung");
+  assert.equal(L.parseTriage('[{"id":"a","gruppe":"warten"}]', ["a"]).size, 0, "warten kommt nur aus der Regel");
   assert.equal(L.parseTriage("kein json", ["a"]).size, 0);
+});
+
+test("Dauerhafte Ordnung: Warte auf Antwort, veraltete Einträge, Aufräumen", () => {
+  const me = new Set(["ich@beispiel.example"]);
+  const fremd = L.normThread({ id: "t", messages: [{ id: "m1", threadId: "t", sender: "Anna <anna@firma.example>", subject: "Frage", internalDate: "1000", labelIds: ["INBOX"] }] });
+  const meins = L.normThread({ id: "u", messages: [
+    { id: "m1", threadId: "u", sender: "anna@firma.example", subject: "Frage", internalDate: "1000", labelIds: ["INBOX"] },
+    { id: "m2", threadId: "u", sender: "ich@beispiel.example", subject: "Re: Frage", internalDate: "2000", labelIds: ["SENT"] }] });
+  assert.equal(L.waitsForReply(fremd, me), false);
+  assert.equal(L.waitsForReply(meins, me), true);
+  assert.equal(L.orderGroup(meins, { g: "antwort", mid: "m1" }, me), "warten");
+  assert.equal(L.orderGroup(fremd, { g: "antwort", mid: "m1" }, me), "antwort");
+  assert.equal(L.orderGroup(fremd, { g: "antwort", mid: "alt" }, me), null, "neue Nachricht: alte Einordnung gilt nicht mehr");
+  assert.equal(L.orderGroup(meins, { g: "kenntnis", mid: "m2", manual: true }, me), "kenntnis", "eigene Wahl geht vor");
+  assert.equal(L.needsOrder(fremd, null, me), true);
+  assert.equal(L.needsOrder(fremd, { g: "antwort", mid: "m1" }, me), false);
+  assert.equal(L.needsOrder(meins, null, me), false);
+  assert.deepEqual(L.pruneOrder([["a", { at: 3 }], ["b", { at: 1 }], ["c", { at: 2 }]], 2), ["b"]);
+});
+
+test("Entwurf senden: geleerte Felder und Anhänge aus Gmail erzwingen eine neue Mail", () => {
+  const orig = { to: ["a@x.example"], cc: ["c@x.example"], bcc: [], subject: "Hallo", body: "Text" };
+  assert.deepEqual(L.clearedFields(orig, { ...orig, cc: [], body: " " }), ["cc", "body"]);
+  assert.deepEqual(L.clearedFields(orig, { ...orig, to: ["b@x.example"] }), []);
+  assert.equal(L.draftPlan({ draftId: "d", changed: false }), "as-is");
+  assert.equal(L.draftPlan({ draftId: "d", changed: true }), "update");
+  assert.equal(L.draftPlan({ draftId: "d", changed: true, cleared: ["cc"] }), "fresh");
+  assert.equal(L.draftPlan({ draftId: "d", changed: true, remoteAtt: 1 }), "fresh");
+  assert.equal(L.draftPlan({ changed: true }), "new");
 });
 
 test("KI-Aufträge enthalten Ton, Schutzsatz und Verlauf", () => {
