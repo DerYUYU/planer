@@ -1,0 +1,154 @@
+// Prüft die Seite in Edge ohne Fenster über das DevTools-Protokoll:
+// lädt /pruef.html (Attrappe), klickt, zieht, macht Fotos und sammelt Fehler.
+// Aufruf: node tests/browser-check.mjs <ausgabeordner> [basis-url]
+import { spawn, execSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const out = process.argv[2];
+const base = process.argv[3] || "http://127.0.0.1:8781";
+const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const port = 9300 + Math.floor(Math.random() * 500);
+mkdirSync(out, { recursive: true });
+const prof = join(out, "profil-" + Date.now());
+const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+const stop = () => { try { execSync(`taskkill /PID ${edge.pid} /T /F`, { stdio: "ignore" }); } catch { /* schon weg */ } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let ws, seq = 0;
+const pending = new Map();
+const errors = [];
+const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
+const evalJs = async (expr) => (await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result?.value;
+const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(out, name + ".png"), Buffer.from(r.data, "base64")); };
+const mouse = (type, x, y, buttons = 1) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+async function drag(x1, y1, x2, y2, steps = 8) {
+  await mouse("mousePressed", x1, y1);
+  for (let i = 1; i <= steps; i++) { await mouse("mouseMoved", x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps); await wait(20); }
+  await mouse("mouseReleased", x2, y2, 0);
+  await wait(250);
+}
+const click = (x, y) => drag(x, y, x, y, 1);
+const box = (sel) => evalJs(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})][0]; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+const evBox = (title) => evalJs(`(() => { const e = [...document.querySelectorAll(".ev, .chip")].find((n) => n.textContent.includes(${JSON.stringify(title)})); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+const writes = () => evalJs("JSON.stringify(window.__writes.filter((w) => !w.tool.startsWith('list')))");
+const check = [];
+const ok = (name, cond, info = "") => { check.push(`${cond ? "OK  " : "FEHL"} ${name}${info ? " | " + info : ""}`); };
+
+try {
+  let target;
+  for (let i = 0; i < 40 && !target; i++) {
+    try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
+    if (!target) await wait(150);
+  }
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener("open", r));
+  ws.addEventListener("message", (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && pending.has(d.id)) { pending.get(d.id).res(d.result || {}); pending.delete(d.id); }
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails?.exception?.description || d.params.exceptionDetails?.text);
+    if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value ?? a.description).join(" "));
+    if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(d.params.entry.text + " " + (d.params.entry.url || ""));
+  });
+  await send("Runtime.enable"); await send("Log.enable"); await send("Page.enable");
+  const hell = process.argv.includes("--hell") ? "?hell" : "";
+  await send("Page.navigate", { url: `${base}/pruef.html${hell}` });
+  await wait(1500);
+  await shot("1-woche");
+
+  // Termin anklicken: Detailbereich öffnet sich
+  const b = await evBox("Zahnarzt");
+  ok("Termin sichtbar", !!b);
+  await click(b.x + 10, b.y + 10);
+  const title = await evalJs("document.getElementById('f-title').value");
+  ok("Klick öffnet Details", title === "Zahnarzt", title);
+  await shot("2-details");
+  await evalJs("document.getElementById('d-close').click()");
+
+  // Termin um eine Stunde nach unten und einen Tag nach rechts ziehen
+  const b2 = await evBox("Zahnarzt");
+  const colW = (await box(".col")).w;
+  await drag(b2.x + 20, b2.y + 10, b2.x + 20 + colW, b2.y + 10 + 48);
+  const w1 = await writes();
+  ok("Ziehen schreibt update_event", w1.includes("update_event") && w1.includes("T15:00:00") && w1.includes("T16:00:00"), w1);
+  await wait(300);
+  await shot("3-verschoben");
+
+  // Länge ändern: unteren Rand eine halbe Stunde nach unten
+  const b3 = await evBox("Zahnarzt");
+  await drag(b3.x + 20, b3.y + b3.h - 3, b3.x + 20, b3.y + b3.h - 3 + 24);
+  const w2 = await writes();
+  ok("Dehnen ändert nur das Ende", /T16:30:00/.test(w2), w2.slice(-160));
+
+  // In freier Zeit ziehen: neuer Termin mit Zeitbereich
+  const cols = await box(".cols");
+  const sc = await evalJs("document.querySelector('.wk-scroll').scrollTop");
+  const yOf = (h) => cols.y + h * 48;
+  void sc;
+  await drag(cols.x + colW * 5 + 30, yOf(13) + 2, cols.x + colW * 5 + 30, yOf(14) + 22);
+  const nv = await evalJs("[document.getElementById('f-sdate').value, document.getElementById('f-stime').value, document.getElementById('f-etime').value, document.getElementById('d-headtext').textContent].join(' ')");
+  ok("Ziehen in freie Zeit öffnet neuen Termin", /13:00 14:30 Neuer Termin/.test(nv), nv);
+  await evalJs("document.getElementById('f-title').value = 'Test aus der Prüfung'; document.getElementById('a-save').click()");
+  await wait(400);
+  const w3 = await writes();
+  ok("Speichern schreibt create_event", w3.includes("create_event") && w3.includes("Test aus der Prüfung") && w3.includes("Europe/Berlin"), w3.slice(-200));
+  await shot("4-angelegt");
+
+  // Termin mit Gästen ziehen: Rückfrage im Detailbereich
+  const g = await evBox("Kundentermin");
+  await drag(g.x + 10, g.y + 30, g.x + 10, g.y + 30 + 48);
+  const q = await evalJs("document.getElementById('d-headtext').textContent");
+  ok("Gäste-Rückfrage erscheint", q === "Gäste benachrichtigen?", q);
+  await evalJs("document.getElementById('a-nomail').click()");
+  await wait(300);
+  const w4 = await writes();
+  ok("Ohne Mail setzt notificationLevel NONE", w4.includes('"notificationLevel":"NONE"'), w4.slice(-200));
+
+  // Löschen nur nach Rückfrage
+  const z2 = await evBox("Laufen");
+  await click(z2.x + 10, z2.y + 10);
+  await evalJs("document.getElementById('a-del').click()");
+  const before = await writes();
+  ok("Löschen fragt erst nach", !before.includes("delete_event") && (await evalJs("document.getElementById('d-headtext').textContent")) === "Termin löschen?");
+  await shot("5-loeschen-frage");
+  await evalJs("document.getElementById('a-delok').click()");
+  await wait(300);
+  ok("Bestätigt: delete_event", (await writes()).includes("delete_event"));
+
+  // Nur-lesen-Termin lässt sich nicht ziehen
+  const n = (await writes()).length;
+  const f = await evBox("Gedenktag");
+  await drag(f.x + 10, f.y + 5, f.x + 10 + colW, f.y + 5);
+  ok("Feiertag bleibt unverändert", (await writes()).length === n);
+  await evalJs("document.getElementById('d-close')?.click()");
+
+  // Tastenkürzel und Ansichten
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "m", text: "m" });
+  await wait(400);
+  ok("Taste M: Monat", (await evalJs("!!document.querySelector('.mo-grid')")) === true);
+  await shot("6-monat");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "d", text: "d" });
+  await wait(400);
+  ok("Taste D: Tag", (await evalJs("document.querySelectorAll('.col').length")) === 1);
+  await shot("7-tag");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
+  await wait(300);
+
+  // schmale Breiten
+  for (const [w, h] of [[720, 900], [400, 800]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });
+    await wait(400);
+    const sw = await evalJs("document.documentElement.scrollWidth");
+    ok(`Breite ${w}: kein seitliches Scrollen`, sw <= w, `scrollWidth ${sw}`);
+    await shot(`8-breite-${w}`);
+  }
+  const errs = errors.filter((x) => !String(x).includes("favicon.ico"));
+  ok("Keine Fehler in der Konsole", errs.length === 0, errs.join(" || ").slice(0, 600));
+} catch (e) {
+  check.push("ABBRUCH " + (e?.stack || e));
+} finally {
+  writeFileSync(join(out, "ergebnis.txt"), check.join("\n") + "\n");
+  console.log(check.join("\n"));
+  try { ws?.close(); } catch { /* egal */ }
+  stop();
+}

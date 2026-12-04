@@ -1,0 +1,1041 @@
+// Planer, Etappe 1: Kalender über die claude.ai-Verbindung „Google Calendar“.
+// Werte aus der Verbindung kommen nur per textContent in die Seite.
+import * as z from "./zeit.js";
+
+const SERVER = "Google Calendar";
+const HOUR = 48, PXMIN = HOUR / 60, STEP = 15;
+const PALETTE = [
+  ["#039be5", "Pfau"], ["#0b8043", "Basilikum"], ["#7986cb", "Lavendel"], ["#f4511e", "Mandarine"],
+  ["#8e24aa", "Weintraube"], ["#e67c73", "Flamingo"], ["#f6bf26", "Banane"], ["#33b679", "Salbei"],
+  ["#3f51b5", "Heidelbeere"], ["#d50000", "Tomate"], ["#616161", "Graphit"], ["#795548", "Kakao"],
+];
+const EVCOL = { 1: "#7986cb", 2: "#33b679", 3: "#8e24aa", 4: "#e67c73", 5: "#f6bf26", 6: "#f4511e", 7: "#039be5", 8: "#616161", 9: "#3f51b5", 10: "#0b8043", 11: "#d50000" };
+const DENY = new Set(["needs_reauth", "server_not_connected", "blocked_by_policy", "approval_required", "not_in_manifest", "not_granted", "capability_disabled", "capability_removed", "selection_required", "consent_required"]);
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const fgFor = (hex) => {
+  const v = parseInt(hex.slice(1), 16), r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.66 ? "#1f1f1f" : "#ffffff";
+};
+const fmtD = (key, opts) => { const [y, m, d] = key.split("-").map(Number); return new Intl.DateTimeFormat("de-DE", { ...opts, timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d))); };
+const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
+
+// ---------- gespeicherte Vorlieben (nur in diesem Browser) ----------
+const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
+pref.view = ["tag", "woche", "monat"].includes(pref.view) ? pref.view : "woche";
+pref.hidden = Array.isArray(pref.hidden) ? pref.hidden : [];
+pref.colors = pref.colors && typeof pref.colors === "object" ? pref.colors : {};
+const savePref = () => { try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ } };
+
+// ---------- Zustand ----------
+const S = {
+  view: pref.view, anchor: z.dayKey(Date.now()), mini: null,
+  mcp: null, conn: "pending", connErr: null,
+  cals: [], access: {}, data: new Map(), watches: new Map(),
+  drag: null, dirty: false, scrollTop: null, today: z.dayKey(Date.now()),
+};
+const hidden = (id) => pref.hidden.includes(id);
+const calColor = (id) => pref.colors[id] || PALETTE[Math.max(0, S.cals.findIndex((c) => c.id === id)) % PALETTE.length][0];
+const evColor = (e) => EVCOL[e.raw?.colorId] || calColor(e.calId);
+const writable = (calId) => ["owner", "writer"].includes(S.access[calId]);
+const editable = (e) => writable(e.calId) && !["FROM_GMAIL", "BIRTHDAY", "WORKING_LOCATION"].includes(e.raw?.eventType)
+  && (e.raw?.organizer?.self !== false || e.raw?.guestsCanModify === true);
+const guests = (e) => (e.raw?.attendees || []).some((a) => a && !a.self && !a.resource);
+const declined = (e) => (e.raw?.attendees || []).some((a) => a?.self && a.responseStatus === "declined");
+const calName = (id) => String(S.cals.find((c) => c.id === id)?.summary ?? "Kalender");
+const allEvents = () => {
+  const out = [];
+  for (const c of S.cals) if (!hidden(c.id)) for (const e of S.data.get(c.id)?.events || []) out.push(e);
+  return out;
+};
+const findEv = (key) => { const [calId] = key.split("|"); return (S.data.get(calId)?.events || []).find((e) => e.key === key); };
+
+// ---------- Texte zu Fehlern ----------
+function errText(e) {
+  const c = e?.code || e;
+  switch (c) {
+    case "server_not_connected": return "Google Kalender ist in claude.ai nicht verbunden. Unter Einstellungen, Connectors Google Calendar hinzufügen.";
+    case "needs_reauth": return "Die Verbindung zu Google Kalender ist abgelaufen. In claude.ai unter Einstellungen, Connectors neu verbinden.";
+    case "selection_required": return "Es gibt mehrere Google-Kalender-Verbindungen. Bitte in claude.ai eine auswählen.";
+    case "not_in_manifest": case "consent_required": return "Der Zugriff auf Google Kalender ist für diese Seite nicht erlaubt.";
+    case "approval_required": return "Die Seite braucht deine Zustimmung zur Kalender-Verbindung.";
+    case "blocked_by_policy": return "Deine Organisation erlaubt diese Verbindung nicht.";
+    case "server_unavailable": return "Google Kalender antwortet gerade nicht. Gleich noch einmal versuchen.";
+    case "not_granted": case "capability_disabled": case "capability_removed": return "Diese Ansicht kann keine Verbindungen nutzen. Den Planer in der Claude-App oder auf claude.ai öffnen.";
+    case "tool_error": return "Google hat abgelehnt: " + String(e?.message || "ohne Begründung").slice(0, 200);
+    default: return "Fehler bei Google Kalender (" + String(c || "unbekannt") + ").";
+  }
+}
+
+function banner(text, bad, action) {
+  const b = $("banner");
+  b.textContent = "";
+  if (!text) { b.hidden = true; return; }
+  b.hidden = false;
+  b.className = bad ? "banner bad" : "banner";
+  b.append(el("span", null, text));
+  if (action) { const btn = el("button", "btn", action.label); btn.type = "button"; btn.onclick = action.run; b.append(btn); }
+}
+
+let toastTimer = 0;
+function toast(text, undo) {
+  const t = $("toast"), u = $("t-undo");
+  $("t-text").textContent = text;
+  u.hidden = !undo;
+  u.onclick = () => { t.hidden = true; undo?.(); };
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, undo ? 8000 : 5000);
+}
+
+// ---------- Verbindung und Daten ----------
+async function loadCals(fresh) {
+  if (!S.mcp) return;
+  try {
+    const r = await S.mcp.callTool(SERVER, "list_calendars", { pageSize: 250 },
+      { cache: fresh ? { staleTime: 0, gcTime: 864e5, refresh: true } : { staleTime: 3e5, gcTime: 864e5 } });
+    const list = (r.payload?.calendars || []).filter((c) => c && typeof c.id === "string");
+    const rank = (c) => (c.id.includes("#") ? 2 : c.id.includes("@group.") ? 1 : 0);
+    S.cals = list.sort((a, b) => rank(a) - rank(b));
+    S.conn = "ok"; S.connErr = null;
+    banner(S.cals.length ? "" : "Keine Kalender gefunden.");
+  } catch (e) {
+    S.conn = "err"; S.connErr = e;
+    const ask = e?.code === "approval_required" || e?.code === "upstream_error";
+    banner(errText(e), true, ask || e?.retryable ? { label: "Erneut versuchen", run: () => loadCals(true) } : null);
+  }
+  renderSide(); syncWatches(); render();
+}
+
+function rangeInput(calId) {
+  const { from, days } = z.viewRange(S.view, S.anchor);
+  return { calendarId: calId, startTime: z.isoDay(from), endTime: z.isoDay(z.addDays(from, days)), timeZone: z.TZ, pageSize: 250 };
+}
+
+function syncWatches() {
+  if (!S.mcp) return;
+  const { from, days } = z.viewRange(S.view, S.anchor);
+  const sig = `${from}/${days}`;
+  for (const [id, w] of S.watches) {
+    if (w.sig !== sig || hidden(id) || !S.cals.some((c) => c.id === id)) { w.unsub(); S.watches.delete(id); }
+  }
+  for (const c of S.cals) {
+    if (hidden(c.id) || S.watches.has(c.id)) continue;
+    const input = rangeInput(c.id);
+    const w = { sig, unsub: () => {} };
+    S.watches.set(c.id, w);
+    w.unsub = S.mcp.watchTool(SERVER, "list_events", input, (ev) => onEvents(c.id, sig, input, ev),
+      { cache: { staleTime: 6e4, gcTime: 864e5 }, refetchInterval: 3e5 });
+  }
+}
+
+async function onEvents(calId, sig, input, ev) {
+  if (S.watches.get(calId)?.sig !== sig) return;
+  if (ev.type === "data") {
+    const p = ev.result?.payload || {};
+    let items = Array.isArray(p.events) ? p.events : [];
+    if (typeof p.accessRole === "string") S.access[calId] = p.accessRole;
+    let token = p.nextPageToken, guard = 0;
+    while (token && guard++ < 8) {
+      try {
+        const r = await S.mcp.callTool(SERVER, "list_events", { ...input, pageToken: token });
+        items = items.concat(r.payload?.events || []);
+        token = r.payload?.nextPageToken;
+      } catch { break; }
+    }
+    if (S.watches.get(calId)?.sig !== sig) return;
+    const events = [];
+    for (const x of items) {
+      if (!x || typeof x.id !== "string" || x.status === "cancelled" || !(x.start?.dateTime || x.start?.date)) continue;
+      const e = z.normEvent(x, calId);
+      if (Number.isFinite(e.startMs) && Number.isFinite(e.endMs)) events.push(e);
+    }
+    S.data.set(calId, { events, error: null, storedAt: ev.result?.cache?.storedAt || Date.now() });
+  } else {
+    const code = ev.error?.code || "upstream_error";
+    const cur = S.data.get(calId) || { events: [] };
+    S.data.set(calId, { events: DENY.has(code) ? [] : cur.events, error: code, storedAt: cur.storedAt });
+  }
+  const errs = S.cals.filter((c) => !hidden(c.id)).map((c) => S.data.get(c.id)?.error).filter(Boolean);
+  if (errs.length && errs.length === S.cals.filter((c) => !hidden(c.id)).length && errs.every((x) => x === errs[0])) {
+    banner(errText(errs[0]), true, errs[0] === "approval_required"
+      ? { label: "Zugriff erlauben", run: () => S.mcp.callTool(SERVER, "list_events", rangeInput(S.cals[0].id)).then(refresh, (e) => banner(errText(e), true)) }
+      : { label: "Neu laden", run: () => refresh() });
+  } else if (S.conn === "ok") banner("");
+  renderSide();
+  schedule();
+}
+
+const refresh = () => S.mcp?.invalidate(SERVER, "list_events").catch(() => {});
+
+// ---------- Schreiben ----------
+function replaceLocal(old, raw) {
+  const d = S.data.get(old.calId);
+  if (!d) return null;
+  const i = d.events.findIndex((x) => x.key === old.key);
+  if (raw === null) { if (i >= 0) d.events.splice(i, 1); return null; }
+  const n = z.normEvent(raw, old.calId);
+  n.saving = true;
+  if (i >= 0) d.events[i] = n; else d.events.push(n);
+  return n;
+}
+const rawTimed = (e, s, t) => ({ ...e.raw, start: { dateTime: new Date(s).toISOString() }, end: { dateTime: new Date(t).toISOString() } });
+const rawAllDay = (e, a, b) => ({ ...e.raw, start: { date: a }, end: { date: b } });
+
+async function write(tool, input, okText, onFail, undo) {
+  try {
+    await S.mcp.callTool(SERVER, tool, input);
+    toast(okText, undo);
+  } catch (err) {
+    const c = err?.code;
+    if (c === "server_unavailable" || c === "upstream_error" || c === "cancelled") {
+      toast("Unklar, ob Google die Änderung gespeichert hat. Die Ansicht wird neu geladen.");
+    } else { onFail?.(); toast(errText(err)); }
+  } finally { refresh(); render(); }
+}
+
+/** Verschieben oder Länge ändern, mit Rückfrage zu Gästen und Rückgängig. */
+async function commitMove(e, next) {
+  const notify = guests(e) ? await askNotify(e) : undefined;
+  if (notify === null) { render(); return; }
+  const prev = e.allDay ? { startKey: e.startKey, endKey: e.endKey } : { startMs: e.startMs, endMs: e.endMs };
+  const timeIn = e.allDay ? z.allDayInput(next.startKey, next.endKey) : z.timedInput(next.startMs, next.endMs);
+  const input = { calendarId: e.calId, eventId: e.id, ...timeIn };
+  if (notify !== undefined) input.notificationLevel = notify ? "ALL" : "NONE";
+  const n = replaceLocal(e, e.allDay ? rawAllDay(e, next.startKey, next.endKey) : rawTimed(e, next.startMs, next.endMs));
+  render();
+  const undo = () => {
+    const cur = findEv(e.key) || n;
+    if (cur) commitMoveDirect(cur, prev, notify);
+  };
+  await write("update_event", input, "Termin geändert", () => replaceLocal(n || e, e.raw), undo);
+}
+async function commitMoveDirect(e, to, notify) {
+  const timeIn = e.allDay ? z.allDayInput(to.startKey, to.endKey) : z.timedInput(to.startMs, to.endMs);
+  const input = { calendarId: e.calId, eventId: e.id, ...timeIn };
+  if (notify !== undefined) input.notificationLevel = notify ? "ALL" : "NONE";
+  replaceLocal(e, e.allDay ? rawAllDay(e, to.startKey, to.endKey) : rawTimed(e, to.startMs, to.endMs));
+  render();
+  await write("update_event", input, "Rückgängig gemacht", () => replaceLocal(e, e.raw));
+}
+
+// ---------- Darstellung ----------
+let raf = 0;
+function schedule() {
+  if (S.drag) { S.dirty = true; return; }
+  if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); });
+}
+
+function render() {
+  if (S.drag) { S.dirty = true; return; }
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view));
+  const { from, days } = z.viewRange(S.view, S.anchor);
+  const t = $("title");
+  t.textContent = "";
+  if (S.view === "monat") t.append(fmtD(S.anchor, { month: "long", year: "numeric" }));
+  else if (S.view === "tag") t.append(fmtD(S.anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+  else {
+    const [y1, m1, d1] = from.split("-").map(Number), [y2, m2, d2] = z.addDays(from, 6).split("-").map(Number);
+    t.append(new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+      .formatRange(new Date(Date.UTC(y1, m1 - 1, d1)), new Date(Date.UTC(y2, m2 - 1, d2))));
+    t.append(el("small", null, "KW " + z.isoWeek(from)));
+  }
+  renderMini();
+  const v = $("view");
+  const keep = v.querySelector(".wk-scroll");
+  if (keep) S.scrollTop = keep.scrollTop;
+  v.textContent = "";
+  if (S.view === "monat") renderMonth(v, from);
+  else renderWeek(v, Array.from({ length: days }, (_, i) => z.addDays(from, i)));
+}
+
+function renderMini() {
+  const m = S.mini || z.monthStart(S.anchor);
+  $("m-title").textContent = fmtD(m, { month: "long", year: "numeric" });
+  const g = $("m-grid");
+  g.textContent = "";
+  for (const w of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) g.append(el("span", null, w));
+  const { from, days } = z.viewRange(S.view, S.anchor);
+  const start = z.weekStart(m);
+  for (let i = 0; i < 42; i++) {
+    const k = z.addDays(start, i);
+    const b = el("button", null, String(+k.slice(8)));
+    b.type = "button";
+    b.dataset.k = k;
+    b.setAttribute("aria-label", fmtD(k, { weekday: "long", day: "numeric", month: "long" }));
+    if (k.slice(0, 7) !== m.slice(0, 7)) b.classList.add("out");
+    if (S.view !== "monat" && z.diffDays(from, k) >= 0 && z.diffDays(from, k) < days) b.classList.add("inrange");
+    if (k === S.today) b.classList.add("today");
+    g.append(b);
+  }
+}
+
+function renderSide() {
+  const ul = $("cal-list");
+  ul.textContent = "";
+  if (!S.cals.length) { ul.append(el("li", "ro", S.conn === "pending" ? "Wird geladen." : "Keine Kalender.")); return; }
+  for (const c of S.cals) {
+    const li = el("li");
+    li.style.setProperty("--c", calColor(c.id));
+    const lab = el("label");
+    const cb = el("input");
+    cb.type = "checkbox"; cb.checked = !hidden(c.id); cb.dataset.cal = c.id;
+    cb.onchange = () => {
+      pref.hidden = cb.checked ? pref.hidden.filter((x) => x !== c.id) : [...pref.hidden, c.id];
+      savePref(); syncWatches(); renderSide(); render();
+    };
+    lab.append(cb, el("span", "box"), el("span", "nm", String(c.summary ?? c.id)));
+    li.append(lab);
+    const d = S.data.get(c.id);
+    if (d?.error && !hidden(c.id)) { const w = el("span", "warn", "Fehler"); w.title = errText(d.error); li.append(w); }
+    else if (S.access[c.id] && !writable(c.id)) li.append(el("span", "ro", "nur lesen"));
+    const sw = el("button", "sw");
+    sw.type = "button";
+    sw.setAttribute("aria-label", "Farbe für " + String(c.summary ?? "Kalender"));
+    sw.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
+    sw.onclick = (ev) => openPalette(c.id, ev.currentTarget);
+    li.append(sw);
+    ul.append(li);
+  }
+}
+
+let palEl = null;
+function closePalette() { palEl?.remove(); palEl = null; }
+function openPalette(calId, anchorBtn) {
+  closePalette();
+  palEl = el("div", "pal");
+  palEl.setAttribute("role", "dialog");
+  palEl.setAttribute("aria-label", "Kalenderfarbe");
+  for (const [hex, name] of PALETTE) {
+    const b = el("button");
+    b.type = "button"; b.style.background = hex; b.title = name; b.setAttribute("aria-label", name);
+    b.setAttribute("aria-pressed", String(calColor(calId) === hex));
+    b.onclick = () => { pref.colors[calId] = hex; savePref(); closePalette(); renderSide(); render(); };
+    palEl.append(b);
+  }
+  document.body.append(palEl);
+  const r = anchorBtn.getBoundingClientRect();
+  palEl.style.left = Math.min(r.left, innerWidth - 230) + "px";
+  palEl.style.top = Math.min(r.bottom + 4, innerHeight - 110) + "px";
+  palEl.querySelector("button")?.focus();
+}
+document.addEventListener("pointerdown", (ev) => { if (palEl && !palEl.contains(ev.target) && !ev.target.closest(".sw")) closePalette(); });
+
+function evTimeText(e, seg, key) {
+  if (e.allDay) return "ganztägig";
+  const a = z.hhmm(e.startMs), b = z.hhmm(e.endMs);
+  if (seg && seg.from === 0 && e.startKey !== key) return seg.to === 1440 ? "ganzer Tag" : "bis " + b;
+  if (seg && seg.to === 1440 && z.dayKey(e.endMs) !== key) return "ab " + a;
+  return a === b ? a : `${a} – ${b}`;
+}
+
+function paintEv(n, e) {
+  const c = evColor(e);
+  n.style.setProperty("--c", c);
+  n.style.setProperty("--fg", fgFor(c));
+  n.dataset.k = e.key;
+  if (!editable(e)) n.classList.add("ro");
+  if (declined(e)) n.classList.add("declined");
+  if (e.saving) n.classList.add("saving");
+  if (D?.e?.key === e.key) n.classList.add("sel");
+  if (e.endMs <= Date.now()) n.classList.add("past");
+  n.title = (e.title || "(Ohne Titel)") + ", " + calName(e.calId);
+}
+
+function renderWeek(v, days) {
+  const n = days.length;
+  const wk = el("div", "wk");
+  wk.style.setProperty("--n", n);
+  const head = el("div", "wk-head");
+  head.append(el("div", "kw", n === 1 ? "" : ""));
+  days.forEach((k) => {
+    const b = el("button", "dh" + (k === S.today ? " today" : ""));
+    b.type = "button"; b.dataset.k = k;
+    b.setAttribute("aria-label", fmtD(k, { weekday: "long", day: "numeric", month: "long" }) + ", Tagesansicht");
+    b.append(el("span", "wd", fmtD(k, { weekday: "short" }).replace(".", "")), el("span", "dn", String(+k.slice(8))));
+    head.append(b);
+  });
+  const all = el("div", "wk-all");
+  all.append(el("div", "lab", "ganztags"));
+  const alls = el("div", "alls");
+  alls.style.setProperty("--n", n);
+  for (let i = 0; i < n; i++) alls.append(el("div", "cell"));
+  all.append(alls);
+
+  const events = allEvents();
+  const first = days[0], last = days[n - 1];
+  const tops = events.filter((e) => e.top && z.diffDays(first, e.endKey) > 0 && z.diffDays(e.startKey, last) >= 0)
+    .map((e) => ({ e, id: e.key, from: Math.max(0, z.diffDays(first, e.startKey)), to: Math.min(n - 1, z.diffDays(first, e.endKey) - 1), order: e.startMs }));
+  const lanes = z.packLanes(tops);
+  let maxLane = -1;
+  for (const t of tops) {
+    const lane = lanes.get(t.id);
+    maxLane = Math.max(maxLane, lane);
+    const c = el("div", "chip", t.e.title || "(Ohne Titel)");
+    paintEv(c, t.e);
+    c.style.left = `calc(${(t.from / n) * 100}% + 2px)`;
+    c.style.width = `calc(${((t.to - t.from + 1) / n) * 100}% - 5px)`;
+    c.style.top = `${3 + lane * 24}px`;
+    c.dataset.from = t.from;
+    alls.append(c);
+  }
+  alls.style.minHeight = `${Math.max(28, (maxLane + 1) * 24 + 6)}px`;
+
+  const sc = el("div", "wk-scroll");
+  const body = el("div", "wk-body");
+  const hours = el("div", "hours");
+  for (let h = 1; h < 24; h++) { const s = el("span", null, z.minToHhmm(h * 60)); s.style.top = `${h * HOUR}px`; hours.append(s); }
+  const cols = el("div", "cols");
+  cols.style.setProperty("--n", n);
+  days.forEach((k, i) => {
+    const col = el("div", "col" + (k === S.today ? " today" : ""));
+    col.dataset.i = i;
+    const segs = [];
+    for (const e of events) {
+      if (e.top) continue;
+      const s = z.daySegment(e, k);
+      if (s) segs.push({ e, id: e.key, from: s.from, to: s.to, seg: s });
+    }
+    const lay = z.layoutColumns(segs);
+    for (const s of segs) {
+      const L = lay.get(s.id);
+      const box = el("div", "ev");
+      paintEv(box, s.e);
+      const h = Math.max((s.to - s.from) * PXMIN, 18) - 2;
+      box.style.top = `${s.from * PXMIN + 1}px`;
+      box.style.height = `${h}px`;
+      box.style.left = `calc(${(L.col / L.cols) * 100}% + 1px)`;
+      box.style.width = `calc(${(L.span / L.cols) * 100}% - ${L.col + L.span < L.cols ? 0 : 6}px)`;
+      if (s.to - s.from < 45) box.classList.add("short");
+      box.append(el("b", null, (s.e.title || "(Ohne Titel)") + (s.to - s.from < 45 ? ", " : "")), el("span", null, evTimeText(s.e, s.seg, k)));
+      const endsHere = s.to === 1440 ? z.wallToMs(z.addDays(k, 1), 0) >= s.e.endMs : true;
+      if (editable(s.e) && endsHere) box.append(el("div", "grip"));
+      box.dataset.i = i;
+      col.append(box);
+    }
+    if (k === S.today) { const now = el("div", "now"); now.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`; col.append(now); }
+    cols.append(col);
+  });
+  body.append(hours, cols);
+  sc.append(body);
+  wk.append(head, all, sc);
+  v.append(wk);
+  const nowIn = days.includes(S.today) ? Math.max(0, z.wallMinutes(Date.now()) / 60 - 2) : 7;
+  sc.scrollTop = S.scrollTop ?? Math.min(nowIn, 7) * HOUR - 8;
+  sc.onscroll = () => { S.scrollTop = sc.scrollTop; };
+}
+
+function renderMonth(v, from) {
+  const mo = el("div", "mo");
+  const head = el("div", "mo-head");
+  for (const w of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) head.append(el("div", null, w));
+  const grid = el("div", "mo-grid");
+  const month = S.anchor.slice(0, 7);
+  for (let i = 0; i < 42; i++) {
+    const k = z.addDays(from, i);
+    const c = el("div", "mc" + (k.slice(0, 7) !== month ? " out" : "") + (k === S.today ? " today" : ""));
+    c.dataset.i = i;
+    const d = el("button", "d", String(+k.slice(8)));
+    d.type = "button"; d.dataset.k = k;
+    d.setAttribute("aria-label", fmtD(k, { weekday: "long", day: "numeric", month: "long" }) + ", Tagesansicht");
+    c.append(d);
+    grid.append(c);
+  }
+  mo.append(head, grid);
+  v.append(mo);
+  const rowH = grid.clientHeight / 6;
+  const fit = Math.max(1, Math.floor((rowH - 34) / 22));
+  const events = allEvents();
+  for (let r = 0; r < 6; r++) {
+    const a = z.addDays(from, r * 7), b = z.addDays(a, 6);
+    const items = events.filter((e) => (e.top ? z.diffDays(a, e.endKey) > 0 && z.diffDays(e.startKey, b) >= 0
+      : z.diffDays(a, e.startKey) >= 0 && z.diffDays(e.startKey, b) >= 0))
+      .map((e) => ({ e, id: e.key, from: Math.max(0, z.diffDays(a, e.startKey)), to: e.top ? Math.min(6, z.diffDays(a, e.endKey) - 1) : z.diffDays(a, e.startKey), order: e.top ? -1e15 + e.startMs : e.startMs }));
+    const lanes = z.packLanes(items);
+    const maxLane = Math.max(-1, ...lanes.values());
+    const cap = maxLane + 1 <= fit ? fit : fit - 1;
+    const hiddenPer = new Array(7).fill(0);
+    for (const it of items) {
+      const lane = lanes.get(it.id);
+      if (lane >= cap) { for (let d = it.from; d <= it.to; d++) hiddenPer[d]++; continue; }
+      const c = el("div", "chip" + (it.e.top ? "" : " timed"));
+      paintEv(c, it.e);
+      c.textContent = it.e.top ? (it.e.title || "(Ohne Titel)") : `${z.hhmm(it.e.startMs)} ${it.e.title || "(Ohne Titel)"}`;
+      c.style.left = `calc(${(it.from / 7) * 100}% + 3px)`;
+      c.style.width = `calc(${((it.to - it.from + 1) / 7) * 100}% - 7px)`;
+      c.style.top = `${r * rowH + 32 + lane * 22}px`;
+      c.dataset.from = r * 7 + it.from;
+      grid.append(c);
+    }
+    hiddenPer.forEach((cnt, d) => {
+      if (!cnt) return;
+      const m = el("button", "more", `${cnt} weitere`);
+      m.type = "button"; m.dataset.k = z.addDays(a, d);
+      m.style.left = `calc(${(d / 7) * 100}% + 3px)`;
+      m.style.width = `calc(${100 / 7}% - 7px)`;
+      m.style.top = `${r * rowH + 32 + cap * 22}px`;
+      grid.append(m);
+    });
+  }
+}
+
+// ---------- Ziehen und Klicken im Raster ----------
+const view = $("view");
+const colAt = (x, box, n) => Math.min(n - 1, Math.max(0, Math.floor((x - box.left) / (box.width / n))));
+const minAt = (y, box) => Math.min(1440, Math.max(0, (y - box.top) / PXMIN));
+
+view.addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 || !S.mcp && S.conn !== "ok" && false) return;
+  if (ev.target.closest("button")) return;
+  const { from, days } = z.viewRange(S.view, S.anchor);
+  const box = ev.target.closest(".ev"), chip = ev.target.closest(".chip");
+  const cols = ev.target.closest(".cols"), alls = ev.target.closest(".alls"), grid = ev.target.closest(".mo-grid");
+  const d = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, moved: false, from, days };
+  if (box) {
+    const e = findEv(box.dataset.k);
+    if (!e) return;
+    d.e = e; d.el = box; d.area = box.closest(".cols");
+    d.kind = !editable(e) ? "click" : ev.target.classList.contains("grip") ? "resize" : "move";
+    d.i0 = +box.dataset.i;
+  } else if (chip) {
+    const e = findEv(chip.dataset.k);
+    if (!e) return;
+    d.e = e; d.el = chip; d.area = chip.closest(".alls, .mo-grid");
+    d.kind = editable(e) ? "shift" : "click";
+  } else if (cols) {
+    d.kind = "create"; d.area = cols;
+  } else if (alls || grid) {
+    d.kind = "createDay"; d.area = alls || grid;
+  } else return;
+  d.rect = d.area.getBoundingClientRect();
+  d.month = !!d.area.closest(".mo-grid") || d.area.classList.contains("mo-grid");
+  d.n = d.month ? 7 : days;
+  if (d.kind === "create") { d.ci = colAt(ev.clientX, d.rect, d.n); d.m0 = minAt(ev.clientY, d.rect); }
+  if (d.kind === "createDay" || d.kind === "shift") d.c0 = cellAt(ev.clientX, ev.clientY, d);
+  S.drag = d;
+  view.setPointerCapture(ev.pointerId);
+  ev.preventDefault();
+});
+
+function cellAt(x, y, d) {
+  const r = d.area.getBoundingClientRect();
+  const c = colAt(x, r, d.n);
+  if (!d.month) return c;
+  const row = Math.min(5, Math.max(0, Math.floor((y - r.top) / (r.height / 6))));
+  return row * 7 + c;
+}
+
+function autoScroll(y) {
+  const sc = view.querySelector(".wk-scroll");
+  if (!sc) return;
+  const r = sc.getBoundingClientRect();
+  if (y < r.top + 28) sc.scrollTop -= 14; else if (y > r.bottom - 28) sc.scrollTop += 14;
+}
+
+view.addEventListener("pointermove", (ev) => {
+  const d = S.drag;
+  if (!d || ev.pointerId !== d.id) return;
+  if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 5) return;
+  d.moved = true;
+  if (d.kind === "click") return;
+  const rect = d.area.getBoundingClientRect();
+  if (d.kind === "create") {
+    autoScroll(ev.clientY);
+    const r = z.dragRange(d.m0, minAt(ev.clientY, rect), STEP);
+    d.range = r;
+    if (!d.ghost) { d.ghost = el("div", "sel-new"); d.area.children[d.ci].append(d.ghost); }
+    d.ghost.style.top = `${r.from * PXMIN}px`;
+    d.ghost.style.height = `${Math.max((r.to - r.from) * PXMIN, 12)}px`;
+    d.ghost.textContent = `${z.minToHhmm(r.from)} – ${z.minToHhmm(r.to)}`;
+  } else if (d.kind === "move" || d.kind === "resize") {
+    autoScroll(ev.clientY);
+    const ci = colAt(ev.clientX, rect, d.n);
+    let next;
+    if (d.kind === "move") {
+      const dMin = z.snap((ev.clientY - d.y0 + (rect.top - d.rect.top) * -1) / PXMIN, STEP);
+      next = z.moveTimed(d.e, ci - d.i0, dMin);
+    } else {
+      const key = z.addDays(d.from, Math.max(ci, z.diffDays(d.from, d.e.startKey)));
+      next = z.resizeTimed(d.e, key, z.snap(minAt(ev.clientY, rect), STEP), STEP);
+    }
+    d.next = next;
+    drawMoveGhost(d, next, rect);
+  } else if (d.kind === "shift" || d.kind === "createDay") {
+    const c = cellAt(ev.clientX, ev.clientY, d);
+    d.c1 = c;
+    if (d.kind === "shift") {
+      const dd = c - d.c0;
+      d.next = dd === 0 ? null : d.e.allDay || d.e.top ? (d.e.allDay ? z.moveAllDay(d.e, dd) : z.moveTimed(d.e, dd, 0)) : z.moveTimed(d.e, dd, 0);
+      d.el.style.transform = `translate(${dd % (d.month ? 7 : 999) * (rect.width / d.n)}px, ${d.month ? Math.floor((c) / 7) * (rect.height / 6) - Math.floor(d.c0 / 7) * (rect.height / 6) : 0}px)`;
+      if (d.month) {
+        const dx = (c % 7 - d.c0 % 7) * (rect.width / 7), dy = (Math.floor(c / 7) - Math.floor(d.c0 / 7)) * (rect.height / 6);
+        d.el.style.transform = `translate(${dx}px, ${dy}px)`;
+      }
+      d.el.classList.add("ghost");
+    } else {
+      markDays(d, Math.min(d.c0, c), Math.max(d.c0, c));
+    }
+  }
+});
+
+function drawMoveGhost(d, next, rect) {
+  const startKey = z.dayKey(next.startMs);
+  const ci = z.diffDays(d.from, startKey);
+  const k = d.kind === "resize" ? z.dayKey(Math.max(next.startMs, next.endMs - 1)) : startKey;
+  const col = d.area.children[d.kind === "resize" ? z.diffDays(d.from, k) : ci];
+  if (!d.ghost) { d.ghost = d.el.cloneNode(true); d.ghost.classList.add("ghost"); d.ghost.querySelector(".grip")?.remove(); d.el.style.opacity = ".35"; }
+  if (!col) { d.ghost.remove(); return; }
+  const seg = z.daySegment({ startMs: next.startMs, endMs: next.endMs }, col === d.area.children[ci] ? startKey : k) || { from: 0, to: 0 };
+  d.ghost.style.left = "1px";
+  d.ghost.style.width = "calc(100% - 6px)";
+  d.ghost.style.top = `${seg.from * PXMIN + 1}px`;
+  d.ghost.style.height = `${Math.max((seg.to - seg.from) * PXMIN, 18) - 2}px`;
+  const t = d.ghost.querySelector("span");
+  if (t) t.textContent = `${z.hhmm(next.startMs)} – ${z.hhmm(next.endMs)}`;
+  if (d.ghost.parentNode !== col) col.append(d.ghost);
+}
+
+function markDays(d, a, b) {
+  d.area.querySelectorAll(".mark").forEach((m) => m.remove());
+  for (let c = a; c <= b; c++) {
+    const m = el("div", "sel-new");
+    if (d.month) {
+      const cell = d.area.children[c];
+      m.style.inset = "2px"; cell?.append(m);
+    } else {
+      m.style.top = "2px"; m.style.bottom = "2px";
+      m.style.left = `calc(${(c / d.n) * 100}% + 2px)`; m.style.right = "auto"; m.style.width = `calc(${100 / d.n}% - 4px)`;
+      d.area.append(m);
+    }
+    m.classList.add("mark");
+  }
+}
+
+function endDrag(ev, cancel) {
+  const d = S.drag;
+  if (!d || ev.pointerId !== d.id) return;
+  S.drag = null;
+  try { view.releasePointerCapture(ev.pointerId); } catch { /* schon frei */ }
+  if (cancel) { render(); return; }
+  const { from } = d;
+  if (!d.moved) {
+    if (d.e) { render(); openEvent(d.e); return; }
+    if (d.kind === "create") {
+      const m = z.snapDown(d.m0, 30);
+      const key = z.addDays(from, d.ci);
+      render();
+      openNew({ allDay: false, startMs: z.wallToMs(key, m), endMs: z.wallToMs(key, m + 60) });
+      return;
+    }
+    if (d.kind === "createDay") {
+      const key = z.addDays(from, d.c0);
+      render();
+      openNew({ allDay: true, startKey: key, endKey: z.addDays(key, 1) });
+      return;
+    }
+  }
+  if (d.kind === "create" && d.range) {
+    const key = z.addDays(from, d.ci);
+    render();
+    openNew({ allDay: false, startMs: z.wallToMs(key, d.range.from), endMs: z.wallToMs(key, d.range.to) });
+    return;
+  }
+  if (d.kind === "createDay" && d.c1 != null) {
+    const a = Math.min(d.c0, d.c1), b = Math.max(d.c0, d.c1);
+    render();
+    openNew({ allDay: true, startKey: z.addDays(from, a), endKey: z.addDays(from, b + 1) });
+    return;
+  }
+  if ((d.kind === "move" || d.kind === "resize" || d.kind === "shift") && d.next) {
+    const same = d.e.allDay ? d.next.startKey === d.e.startKey && d.next.endKey === d.e.endKey : d.next.startMs === d.e.startMs && d.next.endMs === d.e.endMs;
+    if (!same) { commitMove(d.e, d.next); return; }
+  }
+  render();
+}
+view.addEventListener("pointerup", (ev) => endDrag(ev, false));
+view.addEventListener("pointercancel", (ev) => endDrag(ev, true));
+view.addEventListener("lostpointercapture", (ev) => { if (S.drag && ev.pointerId === S.drag.id) endDrag(ev, true); });
+view.addEventListener("click", (ev) => {
+  const b = ev.target.closest(".dh, .d, .more");
+  if (b?.dataset.k) { S.anchor = b.dataset.k; setView("tag"); }
+});
+
+// ---------- Dialog ----------
+const dlg = $("dlg");
+let D = null; // {mode, e?, resolve?}
+
+function setTimeFields(allDay) {
+  $("w-stime").hidden = allDay; $("w-etime").hidden = allDay;
+}
+$("f-allday").onchange = () => setTimeFields($("f-allday").checked);
+$("f-sdate").onchange = () => {
+  if (!D?.lastS) return;
+  const delta = z.diffDays(D.lastS, $("f-sdate").value || D.lastS);
+  if ($("f-edate").value) $("f-edate").value = z.addDays($("f-edate").value, delta);
+  D.lastS = $("f-sdate").value || D.lastS;
+};
+
+function fillCalSelect(selected, lock) {
+  const s = $("f-cal");
+  s.textContent = "";
+  let list = S.cals.filter((c) => writable(c.id));
+  if (!list.length) list = S.cals.filter((c) => !c.id.includes("#"));
+  if (lock) list = S.cals.filter((c) => c.id === selected);
+  for (const c of list) { const o = el("option", null, String(c.summary ?? c.id)); o.value = c.id; s.append(o); }
+  s.value = list.some((c) => c.id === selected) ? selected : list[0]?.id ?? "";
+  s.disabled = !!lock;
+  s.style.setProperty("--c", calColor(s.value));
+}
+
+function showPanel(which) {
+  $("d-edit").hidden = which !== "edit";
+  $("d-view").hidden = which !== "view";
+  $("d-confirm").hidden = which !== "confirm";
+}
+
+function actions(list) {
+  const a = $("d-acts");
+  a.textContent = "";
+  for (const x of list) {
+    if (x === "sp") { a.append(el("span", "sp")); continue; }
+    const b = el("button", "btn" + (x.kind ? " " + x.kind : ""), x.label);
+    b.type = "button"; b.id = x.id;
+    b.onclick = x.run;
+    a.append(b);
+  }
+}
+
+function headDot(color) { dlg.querySelector("h2 .dot").style.setProperty("--c", color); }
+
+function infoFor(e) {
+  const p = $("d-info");
+  p.textContent = "";
+  const bits = [];
+  if (e?.raw?.recurringEventId) bits.push("Teil einer Serie: Änderungen gelten nur für diesen einen Termin.");
+  if (e && !editable(e)) bits.push(writable(e.calId) ? "Diesen Termin hat jemand anderes angelegt, hier nur lesen." : "Dieser Kalender ist nur zum Lesen freigegeben.");
+  if (bits.length) p.append(bits.join(" ") + " ");
+  const link = e?.raw?.htmlLink;
+  if (typeof link === "string" && link.startsWith("https://")) {
+    const a = el("a", null, "In Google Kalender öffnen");
+    a.href = link; a.target = "_blank"; a.rel = "noopener";
+    p.append(a);
+  }
+}
+
+const isOpen = () => !$("d-form").hidden;
+function openDialog() {
+  $("d-err").textContent = "";
+  $("d-empty").hidden = true;
+  $("d-form").hidden = false;
+  dlg.classList.remove("idle");
+  schedule();
+}
+
+function openNew(init) {
+  D = { mode: "new", lastS: null };
+  $("d-headtext").textContent = "Neuer Termin";
+  showPanel("edit");
+  $("f-title").value = ""; $("f-loc").value = ""; $("f-desc").value = "";
+  fillCalSelect(pref.lastCal, false);
+  headDot(calColor($("f-cal").value));
+  $("f-cal").onchange = () => headDot(calColor($("f-cal").value));
+  fillTimes(init);
+  $("w-notify").hidden = true;
+  $("d-info").textContent = "";
+  actions(["sp", { label: "Abbrechen", id: "a-cancel", run: closeDialog }, { label: "Speichern", id: "a-save", kind: "pri", run: save }]);
+  openDialog();
+  $("f-title").focus();
+}
+
+function fillTimes(t) {
+  $("f-allday").checked = !!t.allDay;
+  setTimeFields(!!t.allDay);
+  if (t.allDay) {
+    $("f-sdate").value = t.startKey; $("f-edate").value = z.addDays(t.endKey, -1);
+    const s = z.wallToMs(t.startKey, 9 * 60);
+    $("f-stime").value = "09:00"; $("f-etime").value = "10:00"; void s;
+  } else {
+    $("f-sdate").value = z.dayKey(t.startMs); $("f-stime").value = z.hhmm(t.startMs);
+    $("f-edate").value = z.dayKey(t.endMs); $("f-etime").value = z.hhmm(t.endMs);
+  }
+  D.lastS = $("f-sdate").value;
+}
+
+function openEvent(e) {
+  if (!editable(e)) return openView(e);
+  D = { mode: "edit", e, lastS: null };
+  $("d-headtext").textContent = "Termin bearbeiten";
+  showPanel("edit");
+  headDot(evColor(e));
+  $("f-title").value = e.title;
+  $("f-loc").value = String(e.raw?.location ?? "");
+  $("f-desc").value = String(e.raw?.description ?? "");
+  fillCalSelect(e.calId, true);
+  fillTimes(e.allDay ? { allDay: true, startKey: e.startKey, endKey: e.endKey } : { allDay: false, startMs: e.startMs, endMs: e.endMs });
+  $("w-notify").hidden = !guests(e);
+  $("f-notify").checked = true;
+  infoFor(e);
+  actions([{ label: "Löschen", id: "a-del", run: () => confirmDelete(e) }, "sp", { label: "Abbrechen", id: "a-cancel", run: closeDialog }, { label: "Speichern", id: "a-save", kind: "pri", run: save }]);
+  openDialog();
+}
+
+function openView(e) {
+  D = { mode: "view", e };
+  $("d-headtext").textContent = e.title || "(Ohne Titel)";
+  headDot(evColor(e));
+  showPanel("view");
+  const v = $("d-view");
+  v.textContent = "";
+  const when = e.allDay
+    ? (z.diffDays(e.startKey, e.endKey) > 1 ? `${fmtD(e.startKey, { weekday: "short", day: "numeric", month: "long" })} bis ${fmtD(z.addDays(e.endKey, -1), { weekday: "short", day: "numeric", month: "long", year: "numeric" })}` : fmtD(e.startKey, { weekday: "long", day: "numeric", month: "long", year: "numeric" }))
+    : `${fmtD(e.startKey, { weekday: "long", day: "numeric", month: "long" })}, ${z.hhmm(e.startMs)} – ${z.hhmm(e.endMs)}`;
+  v.append(el("p", "when", when), el("p", "info", calName(e.calId)));
+  if (e.raw?.location) v.append(el("p", null, String(e.raw.location)));
+  if (e.raw?.description) {
+    const tmp = new DOMParser().parseFromString(String(e.raw.description), "text/html");
+    for (const br of tmp.querySelectorAll("br")) br.replaceWith("\n");
+    v.append(el("p", "info", (tmp.body.textContent || "").slice(0, 2000)));
+  }
+  infoFor(e);
+  actions(["sp", { label: "Schließen", id: "a-cancel", kind: "pri", run: closeDialog }]);
+  openDialog();
+}
+
+function closeDialog() {
+  if (D?.resolve) { const r = D.resolve; D.resolve = null; r(null); }
+  D = null;
+  $("d-form").hidden = true;
+  $("d-empty").hidden = false;
+  dlg.classList.add("idle");
+  schedule();
+}
+$("d-close").onclick = closeDialog;
+$("d-form").addEventListener("submit", (ev) => { ev.preventDefault(); if (D?.mode === "new" || D?.mode === "edit") save(); });
+
+function readForm() {
+  const allDay = $("f-allday").checked;
+  const sd = $("f-sdate").value, ed = $("f-edate").value || sd;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sd) || !/^\d{4}-\d{2}-\d{2}$/.test(ed)) return { err: "Bitte ein gültiges Datum eingeben." };
+  if (allDay) {
+    if (z.diffDays(sd, ed) < 0) return { err: "Das Ende liegt vor dem Beginn." };
+    return { allDay, startKey: sd, endKey: z.addDays(ed, 1) };
+  }
+  const st = $("f-stime").value, et = $("f-etime").value;
+  if (!st || !et) return { err: "Bitte Uhrzeiten eingeben." };
+  const startMs = z.wallToMs(sd, minOf(st)), endMs = z.wallToMs(ed, minOf(et));
+  if (endMs < startMs) return { err: "Das Ende liegt vor dem Beginn." };
+  return { allDay, startMs, endMs };
+}
+
+async function save() {
+  if (!D || !S.mcp) { $("d-err").textContent = "Keine Verbindung zu Google Kalender."; return; }
+  const f = readForm();
+  if (f.err) { $("d-err").textContent = f.err; return; }
+  const title = $("f-title").value.trim();
+  const loc = $("f-loc").value.trim(), desc = $("f-desc").value;
+  const timeIn = f.allDay ? z.allDayInput(f.startKey, f.endKey) : z.timedInput(f.startMs, f.endMs);
+  const btn = $("a-save");
+  if (btn) { btn.disabled = true; btn.textContent = "Speichert"; }
+  if (D.mode === "new") {
+    const calId = $("f-cal").value;
+    const input = { calendarId: calId, summary: title || "(Ohne Titel)", ...timeIn };
+    if (loc) input.location = loc;
+    if (desc.trim()) input.description = desc;
+    pref.lastCal = calId; savePref();
+    closeDialog();
+    const fakeId = "neu-" + Date.now();
+    const d = S.data.get(calId) || { events: [] };
+    const raw = { id: fakeId, summary: input.summary, organizer: { self: true }, ...(f.allDay ? { start: { date: f.startKey }, end: { date: f.endKey } } : { start: { dateTime: new Date(f.startMs).toISOString() }, end: { dateTime: new Date(f.endMs).toISOString() } }) };
+    const n = z.normEvent(raw, calId); n.saving = true;
+    d.events.push(n); S.data.set(calId, d);
+    render();
+    await write("create_event", input, "Termin angelegt", () => replaceLocal(n, null));
+    return;
+  }
+  const e = D.e;
+  const input = { calendarId: e.calId, eventId: e.id };
+  if (title !== e.title) input.summary = title || "(Ohne Titel)";
+  if (loc !== String(e.raw?.location ?? "").trim()) input.location = loc;
+  if (desc !== String(e.raw?.description ?? "")) input.description = desc;
+  const timeChanged = f.allDay !== e.allDay || (f.allDay ? f.startKey !== e.startKey || f.endKey !== e.endKey : f.startMs !== e.startMs || f.endMs !== e.endMs);
+  if (timeChanged) { Object.assign(input, timeIn); if (!f.allDay && e.allDay) input.allDay = false; }
+  if (Object.keys(input).length === 2) { closeDialog(); return; }
+  if (guests(e)) input.notificationLevel = $("f-notify").checked ? "ALL" : "NONE";
+  closeDialog();
+  const raw = { ...e.raw, summary: input.summary ?? e.raw.summary, location: input.location ?? e.raw.location, description: input.description ?? e.raw.description };
+  if (timeChanged) Object.assign(raw, f.allDay ? { start: { date: f.startKey }, end: { date: f.endKey } } : { start: { dateTime: new Date(f.startMs).toISOString() }, end: { dateTime: new Date(f.endMs).toISOString() } });
+  const n = replaceLocal(e, raw);
+  render();
+  await write("update_event", input, "Termin gespeichert", () => replaceLocal(n || e, e.raw));
+}
+
+function confirmDelete(e) {
+  D = { mode: "confirm", e };
+  $("d-headtext").textContent = "Termin löschen?";
+  showPanel("confirm");
+  const c = $("d-confirm");
+  c.textContent = "";
+  c.append(el("p", null, `„${e.title || "(Ohne Titel)"}“ wird aus Google Kalender gelöscht. Das lässt sich hier nicht rückgängig machen.`));
+  if (e.raw?.recurringEventId) c.append(el("p", "info", "Nur dieser eine Termin der Serie wird gelöscht."));
+  let cb = null;
+  if (guests(e)) {
+    const l = el("label", "chk");
+    cb = el("input"); cb.type = "checkbox"; cb.checked = true; cb.id = "f-delnotify";
+    l.append(cb, " Gäste per Mail benachrichtigen");
+    c.append(l);
+  }
+  $("d-info").textContent = "";
+  actions(["sp", { label: "Abbrechen", id: "a-cancel", run: () => openEvent(e) }, { label: "Löschen", id: "a-delok", kind: "warn", run: async () => {
+    const input = { calendarId: e.calId, eventId: e.id };
+    if (cb) input.notificationLevel = cb.checked ? "ALL" : "NONE";
+    closeDialog();
+    const raw = e.raw;
+    replaceLocal(e, null);
+    render();
+    await write("delete_event", input, "Termin gelöscht", () => { const d = S.data.get(e.calId); d?.events.push(z.normEvent(raw, e.calId)); });
+  } }]);
+  openDialog();
+  $("a-cancel")?.focus();
+}
+
+/** Fragt bei Terminen mit Gästen, ob Google Mails schicken soll. true, false oder null (abbrechen). */
+function askNotify(e) {
+  return new Promise((resolve) => {
+    D = { mode: "confirm", e, resolve };
+    $("d-headtext").textContent = "Gäste benachrichtigen?";
+    headDot(evColor(e));
+    showPanel("confirm");
+    const c = $("d-confirm");
+    c.textContent = "";
+    c.append(el("p", null, `„${e.title || "(Ohne Titel)"}“ hat Gäste. Soll Google ihnen die Änderung per Mail schicken?`));
+    $("d-info").textContent = "";
+    const done = (v) => { const r = D?.resolve; if (D) D.resolve = null; closeDialog(); r?.(v); };
+    actions([{ label: "Abbrechen", id: "a-cancel", run: () => done(null) }, "sp", { label: "Ohne Mail", id: "a-nomail", run: () => done(false) }, { label: "Mit Mail an Gäste", id: "a-mail", kind: "pri", run: () => done(true) }]);
+    openDialog();
+  });
+}
+
+// ---------- Steuerung ----------
+function setView(v) {
+  if (S.view === "monat" && v !== "monat") S.scrollTop = null;
+  S.view = v; pref.view = v; savePref();
+  S.mini = null;
+  syncWatches(); render();
+}
+function step(dir) {
+  S.anchor = S.view === "monat" ? z.addMonths(S.anchor, dir) : z.addDays(S.anchor, dir * (S.view === "tag" ? 1 : 7));
+  S.mini = null;
+  syncWatches(); render();
+}
+for (const b of document.querySelectorAll(".seg button")) b.onclick = () => setView(b.dataset.v);
+$("b-today").onclick = () => { S.anchor = S.today; S.mini = null; S.scrollTop = null; syncWatches(); render(); };
+$("b-prev").onclick = () => step(-1);
+$("b-next").onclick = () => step(1);
+$("b-reload").onclick = () => { loadCals(true); refresh(); };
+$("b-menu").onclick = () => {
+  const a = $("app");
+  if (matchMedia("(max-width: 900px)").matches) a.classList.toggle("sideopen"); else a.classList.toggle("noside");
+};
+$("b-new").onclick = () => {
+  const now = Date.now(), m = z.snapDown(z.wallMinutes(now), 30) + 30;
+  const key = S.view === "tag" || z.diffDays(z.viewRange(S.view, S.anchor).from, S.today) < 0 ? S.anchor : S.today;
+  openNew({ allDay: false, startMs: z.wallToMs(key, m), endMs: z.wallToMs(key, m + 60) });
+};
+$("m-prev").onclick = () => { S.mini = z.addMonths(S.mini || S.anchor, -1); renderMini(); };
+$("m-next").onclick = () => { S.mini = z.addMonths(S.mini || S.anchor, 1); renderMini(); };
+$("m-grid").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b?.dataset.k) return;
+  S.anchor = b.dataset.k; S.mini = z.monthStart(b.dataset.k);
+  if (matchMedia("(max-width: 600px)").matches) $("app").classList.remove("sideopen");
+  syncWatches(); render();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") {
+    if (palEl) closePalette();
+    else if (S.drag) { const d = S.drag; S.drag = null; try { view.releasePointerCapture(d.id); } catch { /* frei */ } render(); }
+    else if (isOpen()) closeDialog();
+    else $("app").classList.remove("sideopen");
+    return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest("input, textarea, select, [contenteditable]")) return;
+  const k = ev.key.toLowerCase();
+  if ((k === "delete" || k === "backspace") && D?.mode === "edit" && D.e) confirmDelete(D.e);
+  else if (k === "t") $("b-today").click();
+  else if (k === "d") setView("tag");
+  else if (k === "w") setView("woche");
+  else if (k === "m") setView("monat");
+  else if (k === "arrowleft" || k === "j") step(-1);
+  else if (k === "arrowright" || k === "k") step(1);
+  else if (k === "c" || k === "n") $("b-new").click();
+  else return;
+  ev.preventDefault();
+});
+const ro = new ResizeObserver(() => { if (S.view === "monat") schedule(); });
+ro.observe($("view"));
+setInterval(() => {
+  const t = z.dayKey(Date.now());
+  if (t !== S.today) { S.today = t; schedule(); return; }
+  const n = view.querySelector(".now");
+  if (n) n.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`;
+}, 30000);
+
+// ---------- App-Fenster und Installation ----------
+function drawIcon() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  const rr = (x, y, w, h, r, f) => { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+  rr(8, 8, 240, 240, 52, "#0b57d0");
+  rr(8, 8, 240, 64, [52, 52, 0, 0], "#0842a0");
+  rr(66, 0, 22, 52, 11, "#dfe8fb"); rr(168, 0, 22, 52, 11, "#dfe8fb");
+  const cells = [[52, 100, 1], [112, 100, .75], [172, 100, .75], [52, 160, .75], [112, 160, 1], [172, 160, .5]];
+  for (const [x, y, a] of cells) { g.globalAlpha = a; rr(x, y, 44, 40, 8, "#ffffff"); }
+  g.globalAlpha = 1;
+  rr(112, 160, 44, 40, 8, "#ea4335");
+  return c.toDataURL("image/png");
+}
+
+async function setupDesktop() {
+  let desktop = null;
+  try { desktop = await claude.use("desktop"); } catch { desktop = null; }
+  const slot = $("installSlot");
+  if (desktop?.window) {
+    desktop.app?.dock?.setIcon(drawIcon()).catch(() => {});
+    return;
+  }
+  const show = (state) => {
+    slot.textContent = "";
+    const open = state === "installed" && desktop?.install?.open;
+    if (state !== "available" && !open) return;
+    const b = el("button", "btn" + (open ? "" : " pri"), open ? "App öffnen" : "Als App installieren");
+    b.type = "button";
+    b.onclick = () => desktop.install[open ? "open" : "request"]().then((r) => { if (r === "installed") show("installed"); }, () => {});
+    slot.append(b);
+  };
+  try { show(await desktop?.install?.state()); } catch { /* kein Knopf */ }
+}
+
+// ---------- Start ----------
+async function boot() {
+  render();
+  renderSide();
+  if (!window.claude?.use) {
+    S.conn = "none";
+    banner("Ohne Verbindung: Der Planer liest Google Kalender nur als claude.ai-Artefakt oder als App aus der Claude-Desktop-App.");
+    return;
+  }
+  setupDesktop();
+  let mcp = null;
+  try { mcp = await claude.use("mcp"); } catch { mcp = null; }
+  if (!mcp) {
+    S.conn = "none";
+    banner("Diese Ansicht kann keine Verbindungen nutzen. Den Planer in der Claude-Desktop-App oder auf claude.ai öffnen.");
+    renderSide();
+    return;
+  }
+  S.mcp = mcp;
+  await loadCals(false);
+}
+boot();
