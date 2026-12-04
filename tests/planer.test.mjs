@@ -165,3 +165,37 @@ test("Eingabezeile nimmt nur gültige Daten an", () => {
   assert.equal(p.parseQuick("Rechnung 31.11.", "2026-12-04").due ?? null, null);
   assert.equal(p.parseQuick("Rechnung 24.12.", "2026-12-04").due, "2026-12-24");
 });
+
+test("Zeitraum: Heute, Morgen, Tage aus dem Monatskalender", () => {
+  assert.deepEqual(p.resolveRange(null, T), { kind: "heute", from: T, to: T });
+  assert.deepEqual(p.resolveRange({ kind: "morgen" }, T), { kind: "morgen", from: "2026-12-05", to: "2026-12-05" });
+  assert.deepEqual(p.resolveRange({ kind: "tage", from: "2026-12-09", to: "2026-12-12" }, T), { kind: "tage", from: "2026-12-09", to: "2026-12-12" });
+  // nach Mitternacht: Anfang in der Vergangenheit rückt auf heute, ganz vergangen wird heute
+  assert.deepEqual(p.resolveRange({ kind: "tage", from: "2026-12-01", to: "2026-12-06" }, T), { kind: "tage", from: T, to: "2026-12-06" });
+  assert.deepEqual(p.resolveRange({ kind: "tage", from: "2026-11-20", to: "2026-12-03" }, T), { kind: "heute", from: T, to: T });
+  assert.deepEqual(p.rangeKeys("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  assert.deepEqual(p.rangeKeys("2026-12-09", "2026-12-09"), ["2026-12-09"]);
+  assert.equal(p.rangeKeys("2026-12-01", "2027-06-01").length, p.MAX_RANGE);
+  // Klicks: Tag, späterer Tag = Bereich, danach beginnt die Wahl neu; früherer Tag beginnt neu
+  let s = p.pickRange(null, "2026-12-09");
+  assert.deepEqual(s, { from: "2026-12-09", to: "2026-12-09" });
+  s = p.pickRange(s, "2026-12-12");
+  assert.deepEqual(s, { from: "2026-12-09", to: "2026-12-12" });
+  assert.deepEqual(p.pickRange(s, "2026-12-15"), { from: "2026-12-15", to: "2026-12-15" });
+  assert.deepEqual(p.pickRange({ from: "2026-12-09", to: "2026-12-09" }, "2026-12-07"), { from: "2026-12-07", to: "2026-12-07" });
+  assert.deepEqual(p.pickRange({ from: "2026-12-09", to: "2026-12-09" }, "2026-12-09"), { from: "2026-12-09", to: "2026-12-09" });
+  assert.equal(p.rangeKeys(...Object.values(p.pickRange({ from: "2026-12-01", to: "2026-12-01" }, "2027-03-01"))).length, p.MAX_RANGE);
+});
+
+test("Zeitraum: Morgen plant nur morgen, nach Ende der Planungszeit ist heute nichts frei", () => {
+  const tasks = [{ id: "a", durMin: 60, prio: 3 }];
+  const r = p.planDays({ dayKeys: p.rangeKeys("2026-12-05", "2026-12-05"), nowMs: at(21, 30), busy: [], tasks, workStart: 480, workEnd: 1320 });
+  assert.deepEqual(r.plan.map((x) => [x.dayKey, z.hhmm(x.startMs)]), [["2026-12-05", "08:00"]]);
+  assert.deepEqual(p.freeSlots({ dayKey: T, nowMs: at(22, 5), busy: [], workStart: 480, workEnd: 1320 }), []);
+  assert.equal(p.freeSlots({ dayKey: T, nowMs: at(18, 20), busy: [], workStart: 480, workEnd: 1320 }).length, 1);
+});
+
+test("Passt nicht mehr: wichtigste zuerst (Priorität, dann Fälligkeit)", () => {
+  const xs = [{ title: "c", prio: 2, due: null }, { title: "b", prio: 4, due: "2026-12-09" }, { title: "a", prio: 4, due: "2026-12-05" }, { title: "d", prio: 2, due: "2026-12-04" }, { title: "e", prio: 1 }];
+  assert.deepEqual([...xs].sort(p.byUrgency).map((x) => x.title), ["a", "b", "d", "c", "e"]);
+});

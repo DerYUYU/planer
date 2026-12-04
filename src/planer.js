@@ -231,3 +231,32 @@ export function newId() {
   globalThis.crypto.getRandomValues(a);
   return "t" + Array.from(a, (b) => (b % 36).toString(36)).join("");
 }
+
+// ---------- Zeitraum zum Einplanen ----------
+/** Höchstens so viele Tage auf einmal. */
+export const MAX_RANGE = 31;
+/** Tage von from bis to (beide eingeschlossen, höchstens MAX_RANGE). */
+export function rangeKeys(from, to) {
+  const n = Math.min(MAX_RANGE, Math.max(1, z.diffDays(from, to) + 1));
+  return Array.from({ length: n }, (_, i) => z.addDays(from, i));
+}
+/** Zeitraum {kind: heute|morgen|tage, from, to} als feste Tage; ein vergangener Bereich rückt auf heute. */
+export function resolveRange(range, today) {
+  if (range?.kind === "morgen") { const t = z.addDays(today, 1); return { kind: "morgen", from: t, to: t }; }
+  if (range?.kind === "tage" && range.from && range.to && z.diffDays(today, range.to) >= 0) {
+    const from = z.diffDays(today, range.from) < 0 ? today : range.from;
+    return { kind: "tage", from, to: rangeKeys(from, range.to).at(-1) };
+  }
+  return { kind: "heute", from: today, to: today };
+}
+/** Klick im Monatskalender: ein später Tag nach einem einzelnen ergibt den Bereich, sonst beginnt die Wahl neu. */
+export function pickRange(sel, key) {
+  if (sel && sel.from === sel.to && z.diffDays(sel.from, key) > 0) return { from: sel.from, to: rangeKeys(sel.from, key).at(-1) };
+  return { from: key, to: key };
+}
+/** Wichtigste zuerst: Priorität, dann Fälligkeit (ohne Datum zuletzt), dann Titel. */
+export function byUrgency(a, b) {
+  return (b.prio || 0) - (a.prio || 0)
+    || (a.due ? (b.due ? (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) : -1) : b.due ? 1 : 0)
+    || String(a.title ?? "").localeCompare(String(b.title ?? ""), "de");
+}

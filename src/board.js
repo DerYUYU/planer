@@ -875,7 +875,9 @@ export function initPlaner(ctx) {
       ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
       { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
-      { id: "p-planen", titel: "Tag planen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["einplanen", "automatisch"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
+      { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
+      { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },
+      { id: "p-planen-morgen", titel: "Morgen planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "morgen" }, true); } },
     ];
     if (inPlan && ctx.isArea("planer")) {
       if (r.view === "board" && T.group === "bucket") list.push({ id: "p-spalte", titel: "Neue Spalte", gruppe: "Planer", symbol: "plus", ausfuehren: () => { document.getElementById("col-add")?.click(); } });

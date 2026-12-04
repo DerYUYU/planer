@@ -263,6 +263,32 @@
 .tl li.done .nm{text-decoration:line-through}
 .day .info{font-size:13px}
 .day-acts{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+/* Zeitraum zum Einplanen */
+.pl-top #tag-other{cursor:pointer;color:inherit}
+.pl-top #tag-other svg{color:var(--mute)}
+.pl-top #tag-other.on svg{color:var(--acc)}
+.rng-pop{width:300px;padding:10px}
+.rng-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.rng-m{font-size:14px;font-weight:600}
+.rng-cal{row-gap:2px}
+.rng-cal button{width:100%;border-radius:0}
+.rng-cal button:disabled{color:var(--mute);opacity:.4;cursor:default;background:transparent}
+.rng-cal button.rng-today{box-shadow:inset 0 0 0 1.5px var(--acc);border-radius:50%}
+.rng-cal button.inrange{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.rng-cal button.sel{background:var(--acc);color:var(--accink);font-weight:600;border-radius:50%}
+.rng-said{min-height:36px;margin:8px 2px 4px;font-size:13px}
+.rng-acts{padding-top:6px}
+/* Karten, die nicht mehr passen */
+.rest{margin:8px 0 6px}
+.rest-tg{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px 0 6px;border:1px solid var(--line);border-radius:16px;background:transparent;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer}
+.rest-tg:hover{background:var(--hover)}
+.rest-tg svg{color:var(--mute)}
+.rest-l{list-style:none;margin:6px 0 2px;padding:0}
+.rest-i{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:34px;padding:4px 8px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px;color:var(--ink);cursor:pointer}
+.rest-i:hover,.rest-i:focus-visible{background:var(--hover)}
+.rest-i .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rest-i small{color:var(--mute);font-size:12px;white-space:nowrap}
+.rest-more{font-size:13px;margin:2px 8px}
 
 /* Kartendetails */
 .kdlg{width:min(980px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:hidden}

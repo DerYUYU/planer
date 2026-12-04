@@ -1,18 +1,34 @@
-// Mein Tag und Meine Aufgaben (Etappe 4) über alle Pläne, dazu „Tag planen“.
+// Mein Tag und Meine Aufgaben (Etappe 4) über alle Pläne, dazu „Automatisch einplanen“
+// für heute, morgen oder einen Zeitraum aus dem Monatskalender.
 // Geplant wird mit den Terminen, die für die Zieltage gezielt geladen werden,
 // nicht mit dem, was der Kalender gerade zeigt (Befund 5).
 export function initMine(P) {
-  const { T, z, p, k, h, ico, select, durText, ctx } = P;
+  const { T, z, p, k, h, ico, select, popover, durText, ctx } = P;
   const { S, fmtD, toast } = ctx;
-  const DAYS = [[1, "Heute"], [2, "Heute und morgen"], [3, "3 Tage"], [5, "5 Tage"], [8, "8 Tage"]];
-  // T.day: {key, events, loading, error}; T.dayPlan: {keys, plan, rest, at}
-  const planDays = () => (DAYS.some(([v]) => v === ctx.pref.planDays) ? ctx.pref.planDays : 1);
+  // T.day: {key, events, loading, error}; T.dayPlan: {keys, plan, rest, at, range, pool, freeMin}
+  // T.range: {kind: heute|morgen|tage, from, to}, nur für diese Sitzung
+  const range = () => p.resolveRange(T.range, S.today);
+  const short = (key) => fmtD(key, { day: "numeric", month: "short" });
+  /** Zeitraum lesbar: „Heute“, „Morgen“, „Mo., 7. Dez.“, „7.–12. Dez.“ */
+  const rangeText = (rg) => {
+    if (rg.from === rg.to) return rg.from === S.today ? "Heute" : rg.from === z.addDays(S.today, 1) ? "Morgen" : fmtD(rg.from, { weekday: "short", day: "numeric", month: "short" });
+    return rg.from.slice(0, 7) === rg.to.slice(0, 7) ? `${+rg.from.slice(8)}.–${short(rg.to)}` : `${short(rg.from)} – ${short(rg.to)}`;
+  };
+  const dayCount = (rg) => p.rangeKeys(rg.from, rg.to).length;
+  /** Zeitraum wählen. Steht schon ein Vorschlag da, wird er für den neuen Zeitraum neu berechnet. */
+  P.planFor = (r, now) => {
+    const again = now || !!T.dayPlan;
+    const replan = !!T.dayPlan?.replan;
+    T.range = r;
+    T.dayPlan = null; ctx.setPreview(null);
+    if (again) P.planDayNow(replan); else P.render();
+  };
 
   /** Termine von heute (und dem Planungszeitraum) gezielt laden. */
   let loadSeq = 0;
   P.loadDay = (force) => {
     if (!S.mcp || !ctx.isArea("planer") || T.route.kind !== "tag") return;
-    const n = Math.max(1, planDays());
+    const n = 1;
     if (!force && T.day.key === S.today && T.day.n === n && Date.now() - (T.day.at || 0) < 60000) return;
     const seq = ++loadSeq;
     T.day.loading = true;
@@ -22,14 +38,57 @@ export function initMine(P) {
       P.render();
     }, () => { if (seq === loadSeq) { T.day = { key: S.today, n, events: [], failed: true, loading: false, at: Date.now() }; P.render(); } });
   };
-  P.views.tagSig = () => String(planDays()) + (T.dayPlan ? "p" : "");
+  P.views.tagSig = () => JSON.stringify(range()) + (T.dayPlan ? "p" : "");
 
   P.views.tagTop = (top) => {
-    top.append(h("label", { class: "tb" }, "Planen für", select({ id: "tag-days", "aria-label": "Zeitraum zum Planen", onchange: (ev) => {
-      ctx.pref.planDays = +ev.target.value; ctx.savePref(); T.dayPlan = null; P.loadDay(true); P.render();
-    } }, DAYS, planDays())),
-    h("button", { type: "button", class: "btn pri", id: "tag-plan", title: "Tag planen (P)", onclick: () => P.planDayNow() }, ico("clock", 16), " Automatisch einplanen"));
+    const rg = range();
+    const other = h("button", { type: "button", class: "tb" + (rg.kind === "tage" ? " on" : ""), id: "tag-other", "aria-haspopup": "dialog", "aria-pressed": String(rg.kind === "tage"),
+      title: rg.kind === "tage" ? `Geplant wird ${rangeText(rg)} (${dayCount(rg)} ${dayCount(rg) === 1 ? "Tag" : "Tage"}). Klick wählt einen anderen Tag oder Zeitraum.` : "Einen anderen Tag oder Zeitraum wählen",
+      onclick: () => pickDays(other) }, ico("cal", 16), rg.kind === "tage" ? rangeText(rg) : "Anderer Tag …");
+    top.append(h("div", { class: "seg", role: "group", "aria-label": "Zeitraum zum Planen" },
+      h("button", { type: "button", id: "tag-heute", "aria-pressed": String(rg.kind === "heute"), onclick: () => P.planFor({ kind: "heute" }) }, "Heute"),
+      h("button", { type: "button", id: "tag-morgen", "aria-pressed": String(rg.kind === "morgen"), onclick: () => P.planFor({ kind: "morgen" }) }, "Morgen")),
+    other,
+    h("button", { type: "button", class: "btn pri", id: "tag-plan", title: `Automatisch einplanen: ${rangeText(rg)} (P)`, onclick: () => P.planDayNow() }, ico("clock", 16), " Automatisch einplanen"));
   };
+
+  /** Kleiner Monatskalender: erster Klick ein Tag, zweiter Klick auf einen späteren Tag der Bereich. */
+  function pickDays(anchor) {
+    const cur = range();
+    let sel = cur.kind === "tage" ? { from: cur.from, to: cur.to } : null;
+    let month = z.monthStart(sel?.from || S.today);
+    popover(anchor, (box, close) => {
+      box.classList.add("rng-pop");
+      const title = h("b", { class: "rng-m" });
+      const grid = h("div", { class: "mgrid rng-cal", role: "grid", "aria-label": "Tage zum Planen" });
+      const said = h("p", { class: "info rng-said", "aria-live": "polite" });
+      const okBtn = h("button", { type: "button", class: "btn pri", id: "rng-ok", onclick: () => { close(); P.planFor({ kind: "tage", ...sel }, true); } }, "Planen");
+      const draw = () => {
+        title.textContent = fmtD(month, { month: "long", year: "numeric" });
+        grid.textContent = "";
+        for (const w of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) grid.append(h("span", { text: w }));
+        const start = z.weekStart(month);
+        for (let i = 0; i < 42; i++) {
+          const key = z.addDays(start, i);
+          const past = z.diffDays(S.today, key) < 0;
+          const inSel = sel && z.diffDays(sel.from, key) >= 0 && z.diffDays(key, sel.to) >= 0;
+          const end = sel && (key === sel.from || key === sel.to);
+          grid.append(h("button", { type: "button", data: { k: key }, disabled: past,
+            class: [key.slice(0, 7) !== month.slice(0, 7) ? "out" : "", inSel ? "inrange" : "", end ? "sel" : "", key === S.today ? "rng-today" : ""].join(" "),
+            "aria-pressed": String(!!inSel), "aria-label": fmtD(key, { weekday: "long", day: "numeric", month: "long" }),
+            onclick: () => { sel = p.pickRange(sel, key); draw(); } }, String(+key.slice(8))));
+        }
+        said.textContent = sel ? `${rangeText(sel)}${sel.from !== sel.to ? `, ${dayCount(sel)} Tage` : ""}. ${sel.from === sel.to ? "Ein späterer Tag macht daraus einen Zeitraum." : ""}` : "Tag wählen. Ein zweiter, späterer Tag wählt den Zeitraum bis dahin.";
+        okBtn.disabled = !sel;
+        prev.disabled = month <= z.monthStart(S.today);
+      };
+      const step = (n) => h("button", { type: "button", class: "ib sm", id: n < 0 ? "rng-prev" : "rng-next", "aria-label": n < 0 ? "Voriger Monat" : "Nächster Monat",
+        onclick: () => { month = z.addMonths(month, n); draw(); } }, ico(n < 0 ? "left" : "right", 18));
+      const prev = step(-1);
+      box.append(h("header", { class: "rng-head" }, prev, title, step(1)), grid, said, h("div", { class: "acts rng-acts" }, h("span", { class: "sp" }), h("button", { type: "button", class: "btn", onclick: () => { close(); anchor.focus(); } }, "Abbrechen"), okBtn));
+      draw();
+    }, { align: "right" });
+  }
 
   // offene Karten, die (noch) keinen Block in der Zukunft haben
   const futureBlock = (c) => { const b = P.blockOf(c); return !!b && b.endMs > Date.now(); };
@@ -38,13 +97,15 @@ export function initMine(P) {
   /** Vorschlag berechnen: offene Karten in die freien Lücken der nächsten Tage. */
   P.planDayNow = async (replan) => {
     if (!S.mcp) { toast("Keine Verbindung zu Google Kalender."); return; }
-    const n = planDays();
-    const keys = Array.from({ length: n }, (_, i) => z.addDays(S.today, i));
+    const rg = range();
+    const keys = p.rangeKeys(rg.from, rg.to);
+    const n = keys.length;
     const st = settings();
-    T.dayPlan = { busy: true, keys };
+    T.dayPlan = { busy: true, keys, range: rg };
+    T.restOpen = false; T.restAll = false;
     P.render();
     let r;
-    try { r = await ctx.rangeEvents(S.today, n); } catch { r = { events: [], failed: true }; }
+    try { r = await ctx.rangeEvents(rg.from, n); } catch { r = { events: [], failed: true }; }
     if (r.failed) { T.dayPlan = null; toast("Die Termine ließen sich nicht vollständig laden. Ohne sie wird nicht geplant."); P.render(); return; }
     // eigene Blöcke, die neu geplant werden dürfen, zählen nicht als belegt
     const movable = new Set();
@@ -57,9 +118,11 @@ export function initMine(P) {
       return { ...c, blocked: replan ? !!b && !later : futureBlock(c) };
     });
     const busy = p.busyFrom(r.events.filter((e) => !movable.has(e.id)));
+    const freeMin = keys.reduce((sum, key) => sum + p.freeSlots({ dayKey: key, nowMs: Date.now(), busy, workStart: st.workStart, workEnd: st.workEnd })
+      .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0), 0);
     const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30 });
-    T.dayPlan = { keys, plan: res.plan, rest: res.rest, at: Date.now(), replan: !!replan };
-    T.day = { key: S.today, n, events: r.events, failed: false, loading: false, at: Date.now() };
+    T.dayPlan = { keys, plan: res.plan, rest: res.rest, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin };
+    if (rg.from === S.today) T.day = { key: S.today, n: 1, events: r.events.filter((e) => e.startMs < z.wallToMs(z.addDays(S.today, 1), 0)), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
   };
@@ -114,6 +177,7 @@ export function initMine(P) {
     };
     if (T.dayPlan?.plan) left.append(previewBox());
     else if (T.dayPlan?.busy) left.append(h("p", { class: "info", text: "Termine werden geladen und der Vorschlag berechnet." }));
+    else if (range().kind === "heute" && !free.length && T.day.key === S.today && !T.day.loading) left.append(noTimeToday(st));
     list("Überfällig", late, "late");
     list("Heute fällig", today);
     list("Von gestern offen", missed, "", "Der Block ist vorbei, die Karte noch offen. „Automatisch einplanen“ schlägt sie wieder vor.");
@@ -141,12 +205,45 @@ export function initMine(P) {
     body.append(box);
   };
 
+  /** Ehrlich sagen, dass heute nichts mehr frei ist, und auf morgen verweisen. */
+  function noTimeToday(st) {
+    return h("section", { class: "day-sec day-none", id: "tag-none" },
+      h("p", { class: "info", text: `Heute ist keine Planungszeit mehr frei. Sie geht bis ${z.minToHhmm(st.workEnd)} Uhr.` }),
+      h("div", { class: "day-acts" }, h("button", { type: "button", class: "btn", id: "tag-to-morgen", onclick: () => P.planFor({ kind: "morgen" }, true) }, "Morgen planen")));
+  }
+
+  /** „N Karten passen nicht mehr“, aufklappbar: wichtigste zuerst, erst 5, dann alle. */
+  function restBox(ids) {
+    const cards = ids.map((id) => P.card(id)).filter(Boolean).sort(p.byUrgency);
+    if (!cards.length) return null;
+    const open = !!T.restOpen, MAX = 5;
+    const shown = open ? (T.restAll ? cards : cards.slice(0, MAX)) : [];
+    const n = cards.length;
+    return h("div", { class: "rest" },
+      h("button", { type: "button", class: "rest-tg", id: "tag-rest-toggle", "aria-expanded": String(open), "aria-controls": "tag-rest",
+        onclick: () => { T.restOpen = !open; T.restAll = false; P.renderBody(); } }, ico(open ? "up" : "down", 16), n === 1 ? "1 Karte passt nicht mehr" : `${n} Karten passen nicht mehr`),
+      open ? h("ul", { class: "rest-l", id: "tag-rest" }, shown.map((c) => {
+        const pl = P.plan(c.plan);
+        return h("li", {}, h("button", { type: "button", class: "rest-i", data: { id: c.id }, title: "Karte öffnen", onclick: () => P.openCard(c.id) },
+          h("i", { class: "pdot", style: { "--c": pl?.color || "var(--acc)" } }), h("span", { class: "nm", text: c.title || "(Ohne Titel)" }), h("small", { text: pl?.name || "" })));
+      })) : null,
+      open && n > shown.length ? h("button", { type: "button", class: "linkbtn rest-more", id: "tag-rest-more", onclick: () => { T.restAll = true; P.renderBody(); } }, `weitere anzeigen (${n - shown.length})`) : null);
+  }
+
   function previewBox() {
     const d = T.dayPlan;
     const byDay = new Map();
     for (const x of d.plan) (byDay.get(x.dayKey) || byDay.set(x.dayKey, []).get(x.dayKey)).push(x);
-    const sec = h("section", { class: "day-sec" }, h("h3", {}, d.replan ? "Neu geplant" : "Vorschlag", h("small", { text: `${d.plan.length} ${d.plan.length === 1 ? "Block" : "Blöcke"}` })));
-    if (!d.plan.length) sec.append(h("p", { class: "info", text: "Nichts passt in die freie Zeit." }));
+    const sec = h("section", { class: "day-sec" }, h("h3", {}, d.replan ? "Neu geplant" : "Vorschlag", h("small", { text: `${rangeText(d.range)} · ${d.plan.length} ${d.plan.length === 1 ? "Block" : "Blöcke"}` })));
+    if (!d.plan.length) {
+      const st = settings();
+      const today = d.range.kind === "heute";
+      sec.append(h("p", { class: "info", id: "tag-empty", text:
+        d.freeMin <= 0 ? (today ? `Heute ist keine Planungszeit mehr frei. Sie geht bis ${z.minToHhmm(st.workEnd)} Uhr.` : "In diesem Zeitraum ist keine Planungszeit frei.")
+          : !d.pool ? "Keine offene Karte zum Einplanen. Pläne ohne „Automatisch einplanen“ und Spalten wie Erledigt, Gelesen, Später, Irgendwann oder Ideen zählen nicht mit."
+            : "Nichts passt in die freie Zeit." }));
+      if (today && d.freeMin <= 0) sec.append(h("div", { class: "day-acts" }, h("button", { type: "button", class: "btn", id: "tag-to-morgen", onclick: () => P.planFor({ kind: "morgen" }, true) }, "Morgen planen")));
+    }
     for (const [key, xs] of byDay) {
       sec.append(h("p", { class: "info", style: { margin: "8px 0 2px", fontWeight: "600" }, text: key === S.today ? "Heute" : fmtD(key, { weekday: "long", day: "numeric", month: "short" }) }),
         h("ul", { class: "tl" }, xs.map((x) => {
@@ -157,7 +254,7 @@ export function initMine(P) {
             h("span", { class: "nm" }, c?.title || "", x.part > 0 ? h("small", { text: `Teil ${x.part + 1}` }) : null, fr ? h("small", { text: String(fr.name ?? "") }) : null));
         })));
     }
-    if (d.rest.length) sec.append(h("p", { class: "info", text: `Passt nicht mehr: ${d.rest.map((id) => P.card(id)?.title).filter(Boolean).join(", ")}` }));
+    if (d.rest.length) sec.append(restBox(d.rest) || "");
     sec.append(h("p", { class: "info", text: "Vorschau gestrichelt im Kalender. Erst „Übernehmen“ schreibt in Google Kalender." }),
       h("div", { class: "day-acts" },
         h("button", { type: "button", class: "btn", id: "tag-drop", onclick: dropPlan }, "Verwerfen"),

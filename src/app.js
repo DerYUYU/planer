@@ -31,7 +31,7 @@ const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Nu
 // ---------- Vorlieben: im Browser für den schnellen Start, zusätzlich im Artefakt-Speicher ----------
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
-const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "sets", "navSmall", "planDays", "winFull", "planGroup"];
+const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "sets", "navSmall", "winFull", "planGroup"];
 function cleanPref() {
   pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
   pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
@@ -41,6 +41,7 @@ function cleanPref() {
   pref.accent = ["blau", "violett", "magenta"].includes(pref.accent) ? pref.accent : "violett";
   pref.sets = Array.isArray(pref.sets) ? pref.sets.filter((s) => s && typeof s.name === "string" && Array.isArray(s.hidden)) : [];
   pref.area = ["kalender", "planer", "mail"].includes(pref.area) ? pref.area : "kalender";
+  delete pref.planDays; // feste Tageszahl gibt es nicht mehr, Zeitraum wird in Mein Tag gewählt
 }
 cleanPref();
 const THEME = { dunkel: "dark", hell: "light", system: "system" };
