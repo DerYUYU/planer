@@ -266,7 +266,7 @@ try {
   await evalJs("document.getElementById('tag-morgen').click()"); await wait(200);
   await evalJs("document.getElementById('tag-plan').click()"); await wait(900);
   const tg = await evalJs("document.getElementById('tag-rest-toggle')?.textContent || ''");
-  ok("Passt nicht mehr: eine Zeile statt Textwand", /^\d+ Karten? passen? nicht mehr$/.test(tg) && !(await evalJs("[...document.querySelectorAll('.day p')].some((p) => p.textContent.startsWith('Passt nicht mehr'))")) && !(await evalJs("!!document.getElementById('tag-rest')")), tg);
+  ok("Passt nicht mehr: eine Zeile statt Textwand", /^(1 Karte passt|\d+ Karten passen) nicht mehr$/.test(tg) && !(await evalJs("[...document.querySelectorAll('.day p')].some((p) => p.textContent.startsWith('Passt nicht mehr'))")) && !(await evalJs("!!document.getElementById('tag-rest')")), tg);
   await evalJs("document.getElementById('tag-rest-toggle').click()"); await wait(200);
   const rl = await evalJs("[...document.querySelectorAll('#tag-rest .rest-i')].map((b) => [b.querySelector('.nm').textContent, b.querySelector('small').textContent, !!b.querySelector('.pdot')])");
   ok("Passt nicht mehr: aufgeklappt mit Farbpunkt, Titel und Plan", rl.length >= 1 && rl.length <= 5 && rl.every(([t, p, d]) => t && p === "Eingang" && d) && rl.some(([t]) => t === "Rechnung schreiben"), JSON.stringify(rl));
@@ -302,6 +302,50 @@ try {
   if (canApply) { await evalJs("document.getElementById('tag-apply').click()"); await wait(800); }
   const nC2 = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
   ok("Übernehmen schreibt Blöcke", nC2 > nC, `${nC} -> ${nC2}`);
+  ok("Mein Tag: keine „Kalenderwoche“ in der Zeitleiste", (await evalJs("document.querySelectorAll('.day .tl li').length >= 1 && ![...document.querySelectorAll('.day .tl li')].some((n) => n.textContent.includes('Kalenderwoche'))")) === true);
+
+  // Maßvoll einplanen (ohne Fälligkeit, damit der Kalender unten gleich bleibt): nur Karten mit Dauer, höchstens 3 Stunden je Tag, höchstens zwei Blöcke am Stück
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(400);
+  for (const t of ["Gewicht von 110 auf 80 kg !4", "Block A 60m !3", "Block B 60m !3", "Block C 45m !3", "Block D 45m !3", "Block E 30m !2", "Block F 30m !2"]) {
+    await evalJs(`(() => { const q = document.getElementById('mine-quick'); q.value = ${JSON.stringify(t)}; q.form.requestSubmit(); })()`); await wait(250);
+  }
+  ok("Karten mit und ohne Dauer angelegt", (await evalJs("Object.values(window.__db.docs).filter((d) => /^(Block [A-F]|Gewicht)/.test(d.title || '')).map((d) => d.durMin || 0).join()")) === "0,60,60,45,45,30,30");
+  await evalJs("document.getElementById('b-settings').click()"); await wait(300);
+  const mx = await evalJs("(() => { const s = document.getElementById('st-automax'); return s && { v: s.value, opts: [...s.options].map((o) => o.value).join(), label: s.closest('.fld, label')?.textContent || '' }; })()");
+  ok("Einstellung „Höchstens automatisch je Tag“: Standard 3 Stunden, 1 bis 8", !!mx && mx.v === "180" && mx.opts === "60,120,180,240,300,360,420,480" && mx.label.includes("Höchstens automatisch je Tag"), JSON.stringify(mx));
+  await evalJs("document.getElementById('st-close').click()"); await wait(200);
+  await evalJs("document.getElementById('ps-tag').click()"); await wait(500);
+  const morgenPlan = async () => {
+    await evalJs("document.getElementById('tag-morgen').click()"); await wait(200);
+    await evalJs("document.getElementById('tag-plan').click()"); await wait(1000);
+    return evalJs(`(() => { const dur = Object.fromEntries(Object.values(window.__db.docs).filter((d) => d.title).map((d) => [d.title, d.durMin || 0]));
+      const min = (t) => { const [a, b] = t.split(' – ').map((x) => { const [h, m] = x.split(':'); return +h * 60 + +m; }); return [a, b]; };
+      const xs = [...document.querySelectorAll('.day-sec .tl li.prev')].map((li) => ({ title: li.querySelector('.nm').firstChild.textContent, t: min(li.querySelector('.t').textContent) }));
+      let run = 1, maxRun = xs.length ? 1 : 0;
+      for (let i = 1; i < xs.length; i++) { run = xs[i].t[0] - xs[i - 1].t[1] < 30 ? run + 1 : 1; maxRun = Math.max(maxRun, run); }
+      return { n: xs.length, sum: xs.reduce((s, x) => s + x.t[1] - x.t[0], 0), maxRun, ohneDauer: xs.filter((x) => !dur[x.title]).map((x) => x.title), titel: xs.map((x) => x.title + ' ' + x.t.join('-')) }; })()`);
+  };
+  const m3 = await morgenPlan();
+  ok("Vorschlag: nur Karten mit Dauer", m3.n >= 1 && m3.ohneDauer.length === 0 && !m3.titel.some((t) => t.startsWith("Gewicht")), JSON.stringify(m3));
+  ok("Vorschlag: höchstens 3 Stunden am Tag", m3.sum > 0 && m3.sum <= 180, JSON.stringify(m3));
+  ok("Vorschlag: höchstens zwei Blöcke am Stück, dann 30 Minuten Luft", m3.maxRun <= 2 && m3.n >= 3, JSON.stringify(m3));
+  const nd = await evalJs("document.getElementById('tag-nodur-toggle')?.textContent || ''");
+  ok("Hinweis: Karten ohne Dauer als eine ruhige Zeile", /^(1 Karte|\d+ Karten) ohne Dauer nicht eingeplant$/.test(nd) && !(await evalJs("!!document.getElementById('tag-nodur')")), nd);
+  await evalJs("document.getElementById('tag-nodur-toggle').click()"); await wait(200);
+  const ndl = await evalJs("({ hint: document.querySelector('.rest-hint')?.textContent || '', items: [...document.querySelectorAll('#tag-nodur .rest-i .nm')].map((n) => n.textContent) })");
+  ok("Hinweis aufgeklappt: Erklärung und die Karte ohne Dauer", ndl.hint === "Dauer in der Karte setzen, damit sie eingeplant wird." && ndl.items.includes("Gewicht von 110 auf 80 kg"), JSON.stringify(ndl));
+  await shot("15b-ohne-dauer");
+  await evalJs("document.getElementById('tag-drop').click()"); await wait(200);
+  await evalJs("document.getElementById('b-settings').click()"); await wait(300);
+  await evalJs("(() => { const s = document.getElementById('st-automax'); s.value = '60'; s.dispatchEvent(new Event('change')); })()"); await wait(300);
+  await evalJs("document.getElementById('st-close').click()"); await wait(200);
+  const m1 = await morgenPlan();
+  ok("Höchstmenge 1 Stunde: der Vorschlag bleibt darunter", m1.n >= 1 && m1.sum <= 60, JSON.stringify(m1));
+  await evalJs("document.getElementById('tag-drop').click()"); await wait(200);
+  await evalJs("document.getElementById('b-settings').click()"); await wait(300);
+  await evalJs("(() => { const s = document.getElementById('st-automax'); s.value = '180'; s.dispatchEvent(new Event('change')); })()"); await wait(300);
+  await evalJs("document.getElementById('st-close').click()"); await wait(200);
+  await evalJs("document.getElementById('tag-heute').click()"); await wait(200);
   await evalJs("document.getElementById('ps-meine').click()"); await wait(400);
   ok("Meine Aufgaben listet alle offenen", (await evalJs("document.querySelectorAll('.mrow').length")) >= 3);
   await shot("16-meine-aufgaben");
