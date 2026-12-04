@@ -194,6 +194,9 @@ button{cursor:pointer}
 .detail.idle{display:none}
 .detail.drawer{top:8px;right:8px;bottom:8px;width:min(400px,calc(100vw - 16px))}
 .detail.float{max-height:calc(100vh - 16px)}
+/* Kopf und Knopfleiste bleiben stehen, nur der Inhalt dazwischen scrollt; die Gegenränder halten das Layout gleich */
+.detail .dhead{position:sticky;top:0;z-index:2;margin:-16px -18px -8px;padding:16px 18px 8px;background:var(--elev)}
+.detail .acts{position:sticky;bottom:0;z-index:2;margin:-10px -18px -20px;padding:14px 18px 20px;background:var(--elev)}
 .detail .dlg input#f-title{background:transparent}
 .detail .dlg input[type=text],.detail .dlg input[type=date],.detail .dlg input[type=time],.detail .dlg select,.detail .dlg textarea,.detail .custom input,.detail .custom select,.detail .custom textarea{background:var(--bg)}
 @media(prefers-reduced-motion:no-preference){.detail:not(.idle){animation:pop .14s ease-out}@keyframes pop{from{opacity:0;transform:translateY(4px)}}}

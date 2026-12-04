@@ -274,8 +274,8 @@ try {
   ok("Zurück zum Kalender", (await evalJs("document.getElementById('app').dataset.area")) === "kalender");
 
   // Nach dem Mail-Besuch: Mail-CSS darf die Knöpfe der übrigen Fenster nicht treffen (.acts war global ausgeblendet)
-  const sichtbar = (sel) => evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return "fehlt"; e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (!r.width || !r.height || cs.visibility !== "visible" || +cs.opacity === 0) return "unsichtbar " + JSON.stringify([Math.round(r.width), Math.round(r.height), cs.display]); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e === t || e.contains(t) ? "ok" : "verdeckt von " + (t?.id || t?.className || t?.tagName); })()`);
-  const knoepfe = async (name, sels) => { const r = {}; for (const s of sels) r[s] = await sichtbar(s); ok(name, Object.values(r).every((v) => v === "ok"), JSON.stringify(r)); };
+  const sichtbar = (sel, roll = true) => evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return "fehlt"; if (${roll}) e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (!r.width || !r.height || cs.visibility !== "visible" || +cs.opacity === 0) return "unsichtbar " + JSON.stringify([Math.round(r.width), Math.round(r.height), cs.display]); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e === t || e.contains(t) ? "ok" : "verdeckt von " + (t?.id || t?.className || t?.tagName); })()`);
+  const knoepfe = async (name, sels, roll = true) => { const r = {}; for (const s of sels) r[s] = await sichtbar(s, roll); ok(name, Object.values(r).every((v) => v === "ok"), JSON.stringify(r)); };
   const klick = async (sel) => { const r = await box(sel); if (r) await click(r.x + r.w / 2, r.y + r.h / 2); await wait(250); };
   ok("Mail-Stil ist geladen", (await evalJs("[...document.styleSheets].some((s) => (s.href || '').includes('mail.css'))")) === true);
   await evalJs("document.getElementById('a-planer').click()"); await wait(400);
@@ -316,6 +316,36 @@ try {
   await shot("20d-termin-nach-mail");
   await klick("#d-close");
   ok("Nach Mail: Terminfenster per Klick geschlossen", (await evalJs("getComputedStyle(document.getElementById('dlg')).display")) === "none");
+
+  // Terminfenster und Kartendetails passen bei 900 und 760 px Höhe ganz; Kopf und Knöpfe bleiben beim Scrollen stehen (ohne Mitscrollen der Knöpfe geprüft)
+  const imBild = (sel) => evalJs(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5 ? "ok" : JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), h: innerHeight }); })()`);
+  for (const H of [900, 760]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: H, deviceScaleFactor: 1, mobile: false }); await wait(300);
+    await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+    const ze2 = await evalJs("(() => { const n = [...document.querySelectorAll('.ev')].find((n) => n.textContent.includes('Zahnarzt')); n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); return { x: r.left, y: r.top }; })()");
+    await wait(200); await click(ze2.x + 10, ze2.y + 10); await wait(400);
+    const tActs = await evalJs("[...document.querySelectorAll('#d-acts .btn')].map((b) => '#' + b.id)");
+    const tPlatz = await imBild("#dlg");
+    ok(`Höhe ${H}: Terminfenster passt ganz ins Bild`, tPlatz === "ok" && tActs.length >= 1, tPlatz + " " + JSON.stringify(tActs));
+    await knoepfe(`Höhe ${H}: Terminfenster oben, Kopf und Knöpfe sichtbar`, ["#d-close", ...tActs], false);
+    await evalJs("document.getElementById('dlg').scrollTop = 1e6"); await wait(150);
+    await knoepfe(`Höhe ${H}: Terminfenster unten, Kopf und Knöpfe sichtbar`, ["#d-close", ...tActs], false);
+    await shot(`20e-termin-hoehe-${H}`);
+    await klick("#d-close");
+    await evalJs("document.getElementById('a-planer').click()"); await wait(400);
+    const kd2 = await box(".kcard");
+    await click(kd2.x + 90, kd2.y + 14); await wait(400);
+    const kPlatz = await imBild("dialog.kdlg[open]");
+    ok(`Höhe ${H}: Kartendetails passen ganz ins Bild`, kPlatz === "ok", kPlatz);
+    await knoepfe(`Höhe ${H}: Kartendetails oben, Kopf sichtbar`, ["#k-more", "#k-close"], false);
+    await evalJs("document.querySelector('dialog.kdlg[open] .k-cols').scrollTop = 1e6"); await wait(150);
+    await knoepfe(`Höhe ${H}: Kartendetails unten, Kopf sichtbar`, ["#k-more", "#k-close"], false);
+    await shot(`20f-karte-hoehe-${H}`);
+    await klick("#k-close");
+    ok(`Höhe ${H}: Kartendetails geschlossen`, (await evalJs("!document.querySelector('dialog.kdlg[open]')")) === true);
+  }
+  await send("Emulation.clearDeviceMetricsOverride"); await wait(300);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
 
   // Navigation einklappen
   await evalJs("document.getElementById('b-fold').click()"); await wait(200);
