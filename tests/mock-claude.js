@@ -34,10 +34,36 @@
     list_calendars: () => ({ calendars: cals }),
     list_events: (i) => ({ accessRole: i.calendarId.includes("#") ? "reader" : "owner", events: events.filter((e) => e.cal === i.calendarId && (e.start.dateTime || e.start.date) < i.endTime && (e.end.dateTime || e.end.date) > i.startTime) }),
     create_event: (i) => { const e = ev(i.calendarId, i.summary, i.allDay ? i.startTime.slice(0, 10) : i.startTime + "+01:00", i.allDay ? i.endTime.slice(0, 10) : i.endTime + "+01:00", { description: i.description, colorId: i.colorId, organizer: { self: true } }); events.push(e); return e; },
-    update_event: (i) => { const e = events.find((x) => x.id === i.eventId); if (i.startTime) { e.start = i.allDay ? { date: i.startTime.slice(0, 10) } : { dateTime: i.startTime + "+01:00" }; e.end = i.allDay ? { date: i.endTime.slice(0, 10) } : { dateTime: i.endTime + "+01:00" }; } if (i.summary) e.summary = i.summary; return e; },
+    get_event: (i) => { const e = events.find((x) => x.id === i.eventId && x.cal === i.calendarId); if (!e) throw { code: "tool_error", message: "Not Found" }; return { event: e }; },
+    respond_to_event: (i) => { const e = events.find((x) => x.id === i.eventId); const me = e?.attendees?.find((a) => a.self); if (me) me.responseStatus = i.responseStatus; return e; },
+    update_event: (i) => { const e = events.find((x) => x.id === i.eventId); if (i.description !== undefined) e.description = i.description; if (i.location !== undefined) e.location = i.location; if (i.startTime) { e.start = i.allDay ? { date: i.startTime.slice(0, 10) } : { dateTime: i.startTime + "+01:00" }; e.end = i.allDay ? { date: i.endTime.slice(0, 10) } : { dateTime: i.endTime + "+01:00" }; } if (i.summary) e.summary = i.summary; return e; },
     delete_event: (i) => { const k = events.findIndex((x) => x.id === i.eventId); events.splice(k, 1); return {}; },
   };
   const watchers = new Set();
+  // Speicher (db) als Attrappe im localStorage, mit zwei Aufgaben im alten Format für den Umzug
+  const DBK = "mockdb", clone = (o) => JSON.parse(JSON.stringify(o));
+  const PLB = "data/users/pruefer/planer";
+  const store = JSON.parse(localStorage.getItem(DBK) || "null") || { docs: {
+    [PLB]: { lists: [{ id: "eingang", name: "Eingang" }], frames: [] },
+    [PLB + "/tasks/talt1"]: { title: "Steuer prüfen", list: "eingang", due: day(0), durMin: 30, prio: 3, done: false, createdAt: Date.now() - 864e5, note: "Belege sammeln" },
+    [PLB + "/tasks/talt2"]: { title: "Rechnung schreiben", list: "eingang", durMin: 45, prio: 2, done: false, createdAt: Date.now() - 2 * 864e5 },
+  } };
+  const subs = new Set();
+  const persist = () => localStorage.setItem(DBK, JSON.stringify(store));
+  const fire = () => { for (const f of subs) setTimeout(f, 0); };
+  const listen = (f) => { subs.add(f); setTimeout(f, 20); return () => subs.delete(f); };
+  const md = { fromCache: false, hasPendingWrites: false };
+  const docRef = (path) => ({
+    onSnapshot: (cb) => listen(() => cb({ exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md })),
+    async set(v) { await new Promise((r) => setTimeout(r, 10)); store.docs[path] = clone(v); persist(); fire(); },
+    async delete() { delete store.docs[path]; persist(); fire(); },
+    collection: (name) => colRef(path + "/" + name),
+  });
+  const colRef = (path) => ({
+    doc: (id) => docRef(path + "/" + id),
+    onSnapshot: (cb) => listen(() => cb({ docs: Object.keys(store.docs).filter((k) => k.startsWith(path + "/") && !k.slice(path.length + 1).includes("/")).map((k) => ({ id: k.slice(path.length + 1), data: () => clone(store.docs[k]) })), metadata: md })),
+  });
+  window.__db = store;
   // Ausgedachte Mails (keine echten Daten)
   const ICH = "ich@beispiel.example";
   const MAILS = [
@@ -64,6 +90,7 @@
     async callTool(server, tool, input) {
       log.push({ server, tool, input }); await new Promise((r) => setTimeout(r, 50));
       if (server === "Gmail") { const f = gmail[tool]; if (!f) throw { code: "not_in_manifest", message: tool }; return answer(f(input || {})); }
+      if (!tools[tool]) throw { code: "not_in_manifest", message: tool };
       return answer(tools[tool](input || {}));
     },
     watchTool(server, tool, input, handler) {
@@ -74,5 +101,7 @@
     },
     async invalidate() { for (const w of watchers) w.handler({ type: "data", result: answer(w.src[w.tool](w.input)) }); },
   };
-  window.claude = { use: async (name) => (name === "mcp" ? mcp : name === "desktop" ? { install: { state: async () => "available", request: async () => "installed" } } : null) };
+  const desk = { install: { state: async () => "available", request: async () => "installed" } };
+  const caps = { mcp, desktop: desk, db: { doc: docRef }, user: { id: async () => "pruefer" } };
+  window.claude = { use: async (name) => caps[name] ?? null };
 })();

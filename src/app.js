@@ -1,7 +1,8 @@
-// Planer, Etappe 1: Kalender über die claude.ai-Verbindung „Google Calendar“.
-// Werte aus der Verbindung kommen nur per textContent in die Seite.
+// Planer: Kalender über die claude.ai-Verbindung „Google Calendar“, dazu die Bereiche
+// Planer (src/board.js) und Mail (src/mail/). Werte aus Verbindungen nur per textContent.
 import * as z from "./zeit.js";
-import { initTasks } from "./aufgaben.js";
+import * as p from "./planer.js";
+import { initPlaner } from "./board.js";
 
 const SERVER = "Google Calendar";
 const HOUR = 64, PXMIN = HOUR / 60, STEP = 15; // Stundenhöhe in px, Raster beim Ziehen 15 Minuten
@@ -12,7 +13,10 @@ const PALETTE = [
   ["#3f51b5", "Heidelbeere"], ["#d50000", "Tomate"], ["#616161", "Graphit"], ["#795548", "Kakao"],
 ];
 const EVCOL = { 1: "#7986cb", 2: "#33b679", 3: "#8e24aa", 4: "#e67c73", 5: "#f6bf26", 6: "#f4511e", 7: "#039be5", 8: "#616161", 9: "#3f51b5", 10: "#0b8043", 11: "#d50000" };
-const DENY = new Set(["needs_reauth", "server_not_connected", "blocked_by_policy", "approval_required", "not_in_manifest", "not_granted", "capability_disabled", "capability_removed", "selection_required", "consent_required"]);
+const DENY = new Set(["needs_reauth", "server_not_connected", "blocked_by_policy", "approval_required", "not_in_manifest", "not_granted", "capability_disabled", "capability_removed", "selection_required", "consent_required", "user_changed"]);
+const EVENT_TYPES = ["DEFAULT", "OUT_OF_OFFICE", "FOCUS_TIME", "WORKING_LOCATION", "BIRTHDAY", "FROM_GMAIL"];
+const REPEAT = { daily: "RRULE:FREQ=DAILY", weekdays: "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "RRULE:FREQ=WEEKLY", monthly: "RRULE:FREQ=MONTHLY", yearly: "RRULE:FREQ=YEARLY" };
+const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -23,16 +27,21 @@ const fgFor = (hex) => {
 const fmtD = (key, opts) => { const [y, m, d] = key.split("-").map(Number); return new Intl.DateTimeFormat("de-DE", { ...opts, timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d))); };
 const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
-// ---------- gespeicherte Vorlieben (nur in diesem Browser) ----------
+// ---------- Vorlieben: im Browser für den schnellen Start, zusätzlich im Artefakt-Speicher ----------
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
-pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
-pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
-pref.hidden = Array.isArray(pref.hidden) ? pref.hidden : [];
-pref.colors = pref.colors && typeof pref.colors === "object" ? pref.colors : {};
-pref.theme = ["dunkel", "hell", "system"].includes(pref.theme) ? pref.theme : "dunkel";
-pref.accent = ["blau", "violett", "magenta"].includes(pref.accent) ? pref.accent : "violett";
-const M = { on: false, api: null, loading: null }; // Mail-Bereich (Etappe 3)
+const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "sets", "navSmall", "planDays", "winFull", "planGroup"];
+function cleanPref() {
+  pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
+  pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
+  pref.hidden = Array.isArray(pref.hidden) ? pref.hidden.filter((x) => typeof x === "string") : [];
+  pref.colors = pref.colors && typeof pref.colors === "object" ? pref.colors : {};
+  pref.theme = ["dunkel", "hell", "system"].includes(pref.theme) ? pref.theme : "dunkel";
+  pref.accent = ["blau", "violett", "magenta"].includes(pref.accent) ? pref.accent : "violett";
+  pref.sets = Array.isArray(pref.sets) ? pref.sets.filter((s) => s && typeof s.name === "string" && Array.isArray(s.hidden)) : [];
+  pref.area = ["kalender", "planer", "mail"].includes(pref.area) ? pref.area : "kalender";
+}
+cleanPref();
 const THEME = { dunkel: "dark", hell: "light", system: "system" };
 function applyTheme() {
   const r = document.documentElement;
@@ -41,15 +50,35 @@ function applyTheme() {
   const t = pref.theme === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : THEME[pref.theme];
   M?.api?.setTheme?.(t);
 }
+const M = { api: null, loading: null }; // Mail-Bereich
 applyTheme();
-const savePref = () => { try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ } };
+let uiTimer = 0;
+function savePref(local) {
+  try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ }
+  if (local) return;
+  pref.uiAt = Date.now();
+  try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* egal */ }
+  clearTimeout(uiTimer);
+  uiTimer = setTimeout(() => planer?.saveUi(Object.fromEntries([...UI_KEYS.filter((k) => pref[k] !== undefined).map((k) => [k, pref[k]]), ["at", pref.uiAt]])), 1500);
+}
+/** Einstellungen von einem anderen Gerät übernehmen, wenn sie neuer sind. */
+function applyUi(ui) {
+  if (!(ui.at > (pref.uiAt || 0))) return;
+  for (const k of UI_KEYS) if (ui[k] !== undefined) pref[k] = ui[k];
+  pref.uiAt = ui.at;
+  cleanPref();
+  savePref(true);
+  applyTheme(); applyNav();
+  S.view = pref.view;
+  syncWatches(); renderSide(); schedule();
+}
 
 // ---------- Zustand ----------
 const S = {
-  view: pref.view, anchor: z.dayKey(Date.now()), mini: null,
+  view: pref.view, anchor: z.dayKey(Date.now()), mini: null, area: pref.area, lastArea: pref.area === "mail" ? "kalender" : pref.area,
   mcp: null, conn: "pending", connErr: null,
   cals: [], access: {}, data: new Map(), watches: new Map(),
-  drag: null, dirty: false, scrollTop: null, today: z.dayKey(Date.now()),
+  drag: null, dirty: false, scrollTop: null, today: z.dayKey(Date.now()), preview: null,
 };
 const hidden = (id) => pref.hidden.includes(id);
 const calColor = (id) => pref.colors[id] || PALETTE[Math.max(0, S.cals.findIndex((c) => c.id === id)) % PALETTE.length][0];
@@ -57,15 +86,19 @@ const evColor = (e) => EVCOL[e.raw?.colorId] || calColor(e.calId);
 const writable = (calId) => ["owner", "writer"].includes(S.access[calId]);
 const editable = (e) => writable(e.calId) && !["FROM_GMAIL", "BIRTHDAY", "WORKING_LOCATION"].includes(e.raw?.eventType)
   && (e.raw?.organizer?.self !== false || e.raw?.guestsCanModify === true);
-const guests = (e) => (e.raw?.attendees || []).some((a) => a && !a.self && !a.resource);
-const declined = (e) => (e.raw?.attendees || []).some((a) => a?.self && a.responseStatus === "declined");
+const guestList = (e) => (e.raw?.attendees || []).filter((a) => a && !a.self && !a.resource && typeof a.email === "string");
+const guests = (e) => guestList(e).length > 0;
+const selfAtt = (e) => (e.raw?.attendees || []).find((a) => a?.self);
+const declined = (e) => selfAtt(e)?.responseStatus === "declined";
 const calName = (id) => String(S.cals.find((c) => c.id === id)?.summary ?? "Kalender");
-const allEvents = () => {
+/** Geladene Termine der sichtbaren Kalender. shown: so, wie sie gezeichnet werden (ohne abgesagte, wenn ausgeschaltet). */
+const allEvents = (shown) => {
   const out = [];
-  for (const c of S.cals) if (!hidden(c.id)) for (const e of S.data.get(c.id)?.events || []) out.push(e);
+  for (const c of S.cals) if (!hidden(c.id)) for (const e of S.data.get(c.id)?.events || []) if (!shown || pref.showDeclined !== false || !declined(e)) out.push(e);
   return out;
 };
 const findEv = (key) => { const [calId] = key.split("|"); return (S.data.get(calId)?.events || []).find((e) => e.key === key); };
+const isArea = (a) => S.area === a;
 
 // ---------- Texte zu Fehlern ----------
 function errText(e) {
@@ -78,6 +111,7 @@ function errText(e) {
     case "approval_required": return "Die Seite braucht deine Zustimmung zur Kalender-Verbindung.";
     case "blocked_by_policy": return "Deine Organisation erlaubt diese Verbindung nicht.";
     case "server_unavailable": return "Google Kalender antwortet gerade nicht. Gleich noch einmal versuchen.";
+    case "user_changed": return "Das Konto wurde gewechselt. Bitte die Seite neu laden.";
     case "not_granted": case "capability_disabled": case "capability_removed": return "Diese Ansicht kann keine Verbindungen nutzen. Den Planer in der Claude-App oder auf claude.ai öffnen.";
     case "tool_error": return "Google hat abgelehnt: " + String(e?.message || "ohne Begründung").slice(0, 200);
     default: return "Fehler bei Google Kalender (" + String(c || "unbekannt") + ").";
@@ -94,43 +128,56 @@ function banner(text, bad, action) {
   if (action) { const btn = el("button", "btn", action.label); btn.type = "button"; btn.onclick = action.run; b.append(btn); }
 }
 
+// Meldung unten: als Popover, damit sie auch über offenen Fenstern liegt
 let toastTimer = 0;
 function toast(text, undo) {
   const t = $("toast"), u = $("t-undo");
   $("t-text").textContent = text;
   u.hidden = !undo;
-  u.onclick = () => { t.hidden = true; undo?.(); };
-  t.hidden = false;
+  u.onclick = () => { hideToast(); undo?.(); };
+  try { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); } catch { t.hidden = false; }
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, undo ? 8000 : 5000);
+  toastTimer = setTimeout(hideToast, undo ? 10000 : 5000);
 }
+function hideToast() { const t = $("toast"); try { t.hidePopover(); } catch { t.hidden = true; } }
 
 // ---------- Verbindung und Daten ----------
+let stopped = false;
 async function loadCals(fresh) {
-  if (!S.mcp) return;
+  if (!S.mcp || stopped) return;
   try {
     const r = await S.mcp.callTool(SERVER, "list_calendars", { pageSize: 250 },
       { cache: fresh ? { staleTime: 0, gcTime: 864e5, refresh: true } : { staleTime: 3e5, gcTime: 864e5 } });
     const list = (r.payload?.calendars || []).filter((c) => c && typeof c.id === "string");
     const rank = (c) => (c.id.includes("#") ? 2 : c.id.includes("@group.") ? 1 : 0);
     S.cals = list.sort((a, b) => rank(a) - rank(b));
+    for (const c of S.cals) if (typeof c.accessRole === "string" && !S.access[c.id]) S.access[c.id] = c.accessRole;
     S.conn = "ok"; S.connErr = null;
     banner(S.cals.length ? "" : "Keine Kalender gefunden.");
   } catch (e) {
+    if (e?.code === "user_changed") return stop();
     S.conn = "err"; S.connErr = e;
-    const ask = e?.code === "approval_required" || e?.code === "upstream_error";
-    banner(errText(e), true, ask || e?.retryable ? { label: "Erneut versuchen", run: () => loadCals(true) } : null);
+    const again = e?.code === "approval_required" || e?.code === "upstream_error";
+    banner(errText(e), true, again || e?.retryable ? { label: "Erneut versuchen", run: () => loadCals(true) } : null);
   }
   renderSide(); syncWatches(); render();
+}
+/** Konto gewechselt: nichts mehr zeigen und keine Aufrufe mehr. */
+function stop() {
+  stopped = true;
+  for (const w of S.watches.values()) w.unsub();
+  S.watches.clear(); S.data.clear(); S.cals = [];
+  banner(errText("user_changed"), true, { label: "Neu laden", run: () => location.reload() });
+  renderSide(); render();
 }
 
 function rangeInput(calId) {
   const { from, days } = z.viewRange(S.view, S.anchor);
-  return { calendarId: calId, startTime: z.isoDay(from), endTime: z.isoDay(z.addDays(from, days)), timeZone: z.TZ, pageSize: 250 };
+  return { calendarId: calId, startTime: z.isoDay(from), endTime: z.isoDay(z.addDays(from, days)), timeZone: z.TZ, pageSize: 250, eventType: EVENT_TYPES };
 }
 
 function syncWatches() {
-  if (!S.mcp) return;
+  if (!S.mcp || stopped) return;
   const { from, days } = z.viewRange(S.view, S.anchor);
   const sig = `${from}/${days}`;
   for (const [id, w] of S.watches) {
@@ -146,30 +193,36 @@ function syncWatches() {
   }
 }
 
+const normAll = (items, calId) => {
+  const out = [];
+  for (const x of items) {
+    if (!x || typeof x.id !== "string" || x.status === "cancelled" || !(x.start?.dateTime || x.start?.date)) continue;
+    const e = z.normEvent(x, calId);
+    if (Number.isFinite(e.startMs) && Number.isFinite(e.endMs)) out.push(e);
+  }
+  return out;
+};
+
 async function onEvents(calId, sig, input, ev) {
   if (S.watches.get(calId)?.sig !== sig) return;
   if (ev.type === "data") {
-    const p = ev.result?.payload || {};
-    let items = Array.isArray(p.events) ? p.events : [];
-    if (typeof p.accessRole === "string") S.access[calId] = p.accessRole;
-    let token = p.nextPageToken, guard = 0;
+    const pl = ev.result?.payload || {};
+    let items = Array.isArray(pl.events) ? pl.events : [];
+    if (typeof pl.accessRole === "string") S.access[calId] = pl.accessRole;
+    let token = pl.nextPageToken, guard = 0, partial = false;
     while (token && guard++ < 8) {
       try {
         const r = await S.mcp.callTool(SERVER, "list_events", { ...input, pageToken: token });
         items = items.concat(r.payload?.events || []);
         token = r.payload?.nextPageToken;
-      } catch { break; }
+      } catch { partial = true; break; }
     }
+    if (token) partial = true; // mehr als acht Seiten: als unvollständig merken (Befund 22)
     if (S.watches.get(calId)?.sig !== sig) return;
-    const events = [];
-    for (const x of items) {
-      if (!x || typeof x.id !== "string" || x.status === "cancelled" || !(x.start?.dateTime || x.start?.date)) continue;
-      const e = z.normEvent(x, calId);
-      if (Number.isFinite(e.startMs) && Number.isFinite(e.endMs)) events.push(e);
-    }
-    S.data.set(calId, { events, error: null, sig, storedAt: ev.result?.cache?.storedAt || Date.now() });
+    S.data.set(calId, { events: normAll(items, calId), error: null, partial, sig, storedAt: ev.result?.cache?.storedAt || Date.now() });
   } else {
     const code = ev.error?.code || "upstream_error";
+    if (code === "user_changed") return stop();
     const cur = S.data.get(calId) || { events: [] };
     S.data.set(calId, { events: DENY.has(code) ? [] : cur.events, error: code, sig: cur.sig, storedAt: cur.storedAt });
   }
@@ -180,11 +233,47 @@ async function onEvents(calId, sig, input, ev) {
       : { label: "Neu laden", run: () => refresh() });
   } else if (S.conn === "ok") banner("");
   renderSide();
-  tasks?.onEvents();
+  planer?.onEvents();
   schedule();
 }
 
 const refresh = () => S.mcp?.invalidate(SERVER, "list_events").catch(() => {});
+
+/** Termine eines Zeitraums gezielt laden, unabhängig von der Ansicht (fürs Planen, Befund 5). */
+async function rangeEvents(from, days) {
+  if (!S.mcp) return { events: [], failed: true };
+  let failed = false;
+  const lists = await Promise.all(S.cals.filter((c) => !hidden(c.id)).map(async (c) => {
+    const input = { calendarId: c.id, startTime: z.isoDay(from), endTime: z.isoDay(z.addDays(from, days)), timeZone: z.TZ, pageSize: 250 };
+    try {
+      let r = await S.mcp.callTool(SERVER, "list_events", input, { cache: { staleTime: 3e4, gcTime: 6e5 } });
+      let items = r.payload?.events || [];
+      for (let i = 0; r.payload?.nextPageToken && i < 4; i++) {
+        r = await S.mcp.callTool(SERVER, "list_events", { ...input, pageToken: r.payload.nextPageToken });
+        items = items.concat(r.payload?.events || []);
+      }
+      return normAll(items, c.id);
+    } catch (e) { if (!DENY.has(e?.code)) failed = true; return []; }
+  }));
+  const events = lists.flat();
+  // eben angelegte, noch nicht bestätigte Termine zählen mit
+  const a = z.wallToMs(from, 0), b = z.wallToMs(z.addDays(from, days), 0);
+  for (const e of allEvents()) if (e.saving && e.endMs > a && e.startMs < b && !events.some((x) => x.id === e.id)) events.push(e);
+  return { events, failed };
+}
+/** Einen Termin gezielt nachsehen: gefunden, sicher weg oder unklar. */
+async function lookupEvent(calId, eventId) {
+  try {
+    const r = await S.mcp.callTool(SERVER, "get_event", { calendarId: calId, eventId }, { cache: { staleTime: 0, gcTime: 6e4 } });
+    const raw = r.payload?.event || r.payload;
+    if (!raw || raw.status === "cancelled") return { state: "gone" };
+    const e = normAll([raw], calId)[0];
+    return e ? { state: "found", e } : { state: "unknown" };
+  } catch (err) {
+    if (err?.code === "tool_error" && /not.?found|404|deleted|gelöscht/i.test(String(err?.message || ""))) return { state: "gone" };
+    return { state: "unknown" };
+  }
+}
 
 // ---------- Schreiben ----------
 function replaceLocal(old, raw) {
@@ -203,13 +292,15 @@ const rawAllDay = (e, a, b) => ({ ...e.raw, start: { date: a }, end: { date: b }
 async function write(tool, input, okText, onFail, undo) {
   try {
     const res = await S.mcp.callTool(SERVER, tool, input);
-    toast(okText, undo);
+    if (okText) toast(okText, undo);
     return res;
   } catch (err) {
     const c = err?.code;
+    if (c === "user_changed") { stop(); return null; }
     if (c === "server_unavailable" || c === "upstream_error" || c === "cancelled") {
       toast("Unklar, ob Google die Änderung gespeichert hat. Die Ansicht wird neu geladen.");
     } else { onFail?.(); toast(errText(err)); }
+    return null;
   } finally { refresh(); render(); }
 }
 
@@ -222,18 +313,20 @@ async function commitMove(e, next) {
   const input = { calendarId: e.calId, eventId: e.id, ...timeIn };
   if (notify !== undefined) input.notificationLevel = notify ? "ALL" : "NONE";
   const n = replaceLocal(e, e.allDay ? rawAllDay(e, next.startKey, next.endKey) : rawTimed(e, next.startMs, next.endMs));
+  planer?.onEventMoved(e, next);
   render();
   const undo = () => {
     const cur = findEv(e.key) || n;
     if (cur) commitMoveDirect(cur, prev, notify);
   };
-  await write("update_event", input, "Termin geändert", () => replaceLocal(n || e, e.raw), undo);
+  await write("update_event", input, "Termin geändert", () => { replaceLocal(n || e, e.raw); planer?.onEventMoved(e, prev); }, undo);
 }
 async function commitMoveDirect(e, to, notify) {
   const timeIn = e.allDay ? z.allDayInput(to.startKey, to.endKey) : z.timedInput(to.startMs, to.endMs);
   const input = { calendarId: e.calId, eventId: e.id, ...timeIn };
   if (notify !== undefined) input.notificationLevel = notify ? "ALL" : "NONE";
   replaceLocal(e, e.allDay ? rawAllDay(e, to.startKey, to.endKey) : rawTimed(e, to.startMs, to.endMs));
+  planer?.onEventMoved(e, to);
   render();
   await write("update_event", input, "Rückgängig gemacht", () => replaceLocal(e, e.raw));
 }
@@ -245,9 +338,15 @@ function schedule() {
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); });
 }
 
+/** Tage der Ansicht; in der Woche ohne Wochenende, wenn so eingestellt. */
+function shownDays(from, days) {
+  const all = Array.from({ length: days }, (_, i) => z.addDays(from, i));
+  return S.view === "woche" && pref.weekends === false ? all.filter((k) => z.weekday(k) < 5) : all;
+}
+
 function render() {
   if (S.drag) { S.dirty = true; return; }
-  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view || (b.dataset.v === "x" && /^t\d$/.test(S.view))));
+  for (const b of document.querySelectorAll("#calview .seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view || (b.dataset.v === "x" && /^t\d$/.test(S.view))));
   $("v-x").textContent = `${pref.ndays.slice(1)} Tage`;
   const { from, days } = z.viewRange(S.view, S.anchor);
   const t = $("title");
@@ -262,13 +361,14 @@ function render() {
     if (S.view === "woche") t.append(el("small", null, "KW " + z.isoWeek(from)));
   }
   renderMini();
+  if (!isArea("kalender")) return; // ausgeblendet nicht zeichnen, beim Wechsel wird nachgeholt
   const v = $("view");
   const keep = v.querySelector(".wk-scroll");
-  if (keep && keep.clientHeight) S.scrollTop = keep.scrollTop; // ausgeblendet (Mail offen) liefert 0, nicht merken
+  if (keep && keep.clientHeight) S.scrollTop = keep.scrollTop;
   v.textContent = "";
   if (S.view === "monat") renderMonth(v, from);
   else if (S.view === "agenda") renderAgenda(v, from, days);
-  else renderWeek(v, Array.from({ length: days }, (_, i) => z.addDays(from, i)));
+  else renderWeek(v, shownDays(from, days));
 }
 
 function renderMini() {
@@ -295,7 +395,7 @@ function renderMini() {
 function renderSide() {
   const ul = $("cal-list");
   ul.textContent = "";
-  if (!S.cals.length) { ul.append(el("li", "ro", S.conn === "pending" ? "Wird geladen." : "Keine Kalender.")); return; }
+  if (!S.cals.length) { ul.append(el("li", "ro", S.conn === "pending" ? "Wird geladen." : "Keine Kalender.")); renderSets(); return; }
   for (const c of S.cals) {
     const li = el("li");
     li.style.setProperty("--c", calColor(c.id));
@@ -309,8 +409,12 @@ function renderSide() {
     lab.append(cb, el("span", "box"), el("span", "nm", String(c.summary ?? c.id)));
     li.append(lab);
     const d = S.data.get(c.id);
-    if (d?.error && !hidden(c.id)) { const w = el("span", "warn", "Fehler"); w.title = errText(d.error); li.append(w); }
-    else if (S.access[c.id] && !writable(c.id)) li.append(el("span", "ro", "nur lesen"));
+    if (d?.error && !hidden(c.id)) {
+      const w = el("button", "warn linkbtn", "Fehler, neu laden");
+      w.type = "button"; w.title = errText(d.error);
+      w.onclick = () => refresh();
+      li.append(w);
+    } else if (S.access[c.id] && !writable(c.id)) li.append(el("span", "ro", "nur lesen"));
     const sw = el("button", "sw");
     sw.type = "button";
     sw.setAttribute("aria-label", "Farbe für " + String(c.summary ?? "Kalender"));
@@ -319,6 +423,35 @@ function renderSide() {
     li.append(sw);
     ul.append(li);
   }
+  const fresh = Math.min(...S.cals.filter((c) => !hidden(c.id)).map((c) => S.data.get(c.id)?.storedAt || Infinity));
+  $("cal-fresh").textContent = Number.isFinite(fresh) ? `Stand ${new Intl.DateTimeFormat("de-DE", { timeStyle: "short", timeZone: z.TZ }).format(new Date(fresh))} Uhr` : "";
+  renderSets();
+}
+
+/** Kalender-Sets: gespeicherte Auswahl sichtbarer Kalender. */
+function renderSets() {
+  const box = $("cal-sets");
+  box.textContent = "";
+  const sel = el("select");
+  sel.id = "set-pick"; sel.setAttribute("aria-label", "Kalender-Set wählen");
+  const cur = pref.sets.find((s) => s.hidden.length === pref.hidden.length && s.hidden.every((x) => pref.hidden.includes(x)));
+  const o0 = el("option", null, pref.sets.length ? "Set wählen" : "Noch kein Set"); o0.value = ""; sel.append(o0);
+  pref.sets.forEach((s, i) => { const o = el("option", null, s.name); o.value = String(i); sel.append(o); });
+  sel.value = cur ? String(pref.sets.indexOf(cur)) : "";
+  sel.disabled = !pref.sets.length;
+  sel.onchange = () => { const s = pref.sets[+sel.value]; if (!s) return; pref.hidden = [...s.hidden]; savePref(); syncWatches(); renderSide(); render(); };
+  const add = el("button", "linkbtn", "Als Set merken");
+  add.type = "button"; add.id = "set-add";
+  add.onclick = () => {
+    const form = el("form", "set-form");
+    const inp = el("input"); inp.type = "text"; inp.maxLength = 30; inp.placeholder = "Name, zum Beispiel Arbeit"; inp.setAttribute("aria-label", "Name des Sets"); inp.id = "set-name";
+    form.append(inp);
+    form.onsubmit = (ev) => { ev.preventDefault(); const n = inp.value.trim(); if (n) { pref.sets = [...pref.sets.filter((s) => s.name !== n), { name: n, hidden: [...pref.hidden] }]; savePref(); toast(`Set „${n}“ gemerkt`); } renderSets(); };
+    inp.onblur = () => setTimeout(renderSets, 150);
+    inp.onkeydown = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); renderSets(); } };
+    add.replaceWith(form); inp.focus();
+  };
+  box.append(sel, add);
 }
 
 let palEl = null;
@@ -360,17 +493,27 @@ function paintEv(n, e) {
   if (declined(e)) n.classList.add("declined");
   if (e.saving) n.classList.add("saving");
   if (D?.e?.key === e.key) n.classList.add("sel");
-  if (tasks?.isBlock(e)) { n.classList.add("blk"); if (tasks.isDone(e)) n.classList.add("done"); }
+  if (planer?.isBlock(e)) { n.classList.add("blk"); if (planer.isDone(e)) n.classList.add("done"); }
   if (e.endMs <= Date.now()) n.classList.add("past");
   n.title = (e.title || "(Ohne Titel)") + ", " + calName(e.calId);
 }
+/** Fälligkeitsmarke einer Karte im Kalender. */
+function dueChip(c, cls) {
+  const n = el("button", "chip due" + (c.late ? " late" : "") + (cls ? " " + cls : ""), c.title);
+  n.type = "button";
+  n.dataset.card = c.id;
+  n.style.setProperty("--c", c.color);
+  n.title = `Fällig: ${c.title}${c.plan ? " (" + c.plan + ")" : ""}`;
+  return n;
+}
+const dueCards = (from, days) => (pref.showDue === false ? [] : planer?.dueCards(from, days) || []);
 
 function renderWeek(v, days) {
   const n = days.length;
   const wk = el("div", "wk");
   wk.style.setProperty("--n", n);
   const head = el("div", "wk-head");
-  head.append(el("div", "kw", n === 1 ? "" : ""));
+  head.append(el("div", "kw", ""));
   days.forEach((k) => {
     const b = el("button", "dh" + (k === S.today ? " today" : ""));
     b.type = "button"; b.dataset.k = k;
@@ -385,17 +528,30 @@ function renderWeek(v, days) {
   for (let i = 0; i < n; i++) alls.append(el("div", "cell"));
   all.append(alls);
 
-  const events = allEvents();
+  const events = allEvents(true);
+  const idx = new Map(days.map((k, i) => [k, i]));
   const first = days[0], last = days[n - 1];
-  const tops = events.filter((e) => e.top && z.diffDays(first, e.endKey) > 0 && z.diffDays(e.startKey, last) >= 0)
-    .map((e) => ({ e, id: e.key, from: Math.max(0, z.diffDays(first, e.startKey)), to: Math.min(n - 1, z.diffDays(first, e.endKey) - 1), order: e.startMs }));
+  // Spanne in Spaltennummern (ohne Wochenende können Tage fehlen)
+  const colRange = (a, b) => {
+    let from = -1, to = -1;
+    days.forEach((k, i) => { if (z.diffDays(a, k) >= 0 && z.diffDays(k, b) >= 0) { if (from < 0) from = i; to = i; } });
+    return from < 0 ? null : { from, to };
+  };
+  const tops = [];
+  for (const e of events) {
+    if (!e.top || z.diffDays(first, e.endKey) <= 0 || z.diffDays(e.startKey, last) < 0) continue;
+    const r = colRange(e.startKey, z.addDays(e.endKey, -1));
+    if (r) tops.push({ e, id: e.key, ...r, order: e.startMs });
+  }
+  for (const c of dueCards(first, z.diffDays(first, last) + 1)) if (idx.has(c.due)) tops.push({ c, id: "due:" + c.id, from: idx.get(c.due), to: idx.get(c.due), order: 1e15 });
   const lanes = z.packLanes(tops);
   let maxLane = -1;
   for (const t of tops) {
     const lane = lanes.get(t.id);
     maxLane = Math.max(maxLane, lane);
-    const c = el("div", "chip", t.e.title || "(Ohne Titel)");
-    paintEv(c, t.e);
+    let c;
+    if (t.c) c = dueChip(t.c);
+    else { c = el("div", "chip", t.e.title || "(Ohne Titel)"); paintEv(c, t.e); }
     c.style.left = `calc(${(t.from / n) * 100}% + 2px)`;
     c.style.width = `calc(${((t.to - t.from + 1) / n) * 100}% - 5px)`;
     c.style.top = `${3 + lane * 24}px`;
@@ -412,7 +568,7 @@ function renderWeek(v, days) {
   cols.style.setProperty("--n", n);
   days.forEach((k, i) => {
     const col = el("div", "col" + (k === S.today ? " today" : ""));
-    col.dataset.i = i;
+    col.dataset.i = i; col.dataset.k = k;
     const segs = [];
     for (const e of events) {
       if (e.top) continue;
@@ -425,18 +581,22 @@ function renderWeek(v, days) {
       const box = el("div", "ev");
       paintEv(box, s.e);
       const h = Math.max((s.to - s.from) * PXMIN, 18) - 2;
+      // breiter als die eigene Spalte, wie in Google Kalender: spätere Spalten liegen darüber
+      const span = L.col + L.span < L.cols ? Math.min(L.cols - L.col, L.span * 1.7) : L.span;
       box.style.top = `${s.from * PXMIN + 1}px`;
       box.style.height = `${h}px`;
       box.style.left = `calc(${(L.col / L.cols) * 100}% + 1px)`;
-      box.style.width = `calc(${(L.span / L.cols) * 100}% - ${L.col + L.span < L.cols ? 0 : 6}px)`;
+      box.style.width = `calc(${(span / L.cols) * 100}% - ${L.col + span < L.cols ? 0 : 6}px)`;
+      if (L.cols > 1) box.style.zIndex = String(1 + L.col);
       if (s.to - s.from < 45) box.classList.add("short");
       box.append(el("b", null, (s.e.title || "(Ohne Titel)") + (s.to - s.from < 45 ? ", " : "")), el("span", null, evTimeText(s.e, s.seg, k)));
       const endsHere = s.to === 1440 ? z.wallToMs(z.addDays(k, 1), 0) >= s.e.endMs : true;
+      if (editable(s.e) && s.e.startKey === k && s.seg.from > 0) box.append(el("div", "grip gtop"));
       if (editable(s.e) && endsHere) box.append(el("div", "grip"));
       box.dataset.i = i;
       col.append(box);
     }
-    for (const w of tasks?.frameWindows(k) || []) {
+    for (const w of planer?.frameWindows(k) || []) {
       const a = z.wallMinutes(w.startMs), b = z.dayKey(w.endMs - 1) === k ? z.wallMinutes(w.endMs - 1) + 1 : 1440;
       const fr = el("div", "frame");
       fr.style.top = `${a * PXMIN}px`; fr.style.height = `${(b - a) * PXMIN}px`;
@@ -485,12 +645,14 @@ function renderMonth(v, from) {
   v.append(mo);
   const rowH = grid.clientHeight / 6;
   const fit = Math.max(1, Math.floor((rowH - 34) / 22));
-  const events = allEvents();
+  const events = allEvents(true);
+  const due = dueCards(from, 42);
   for (let r = 0; r < 6; r++) {
     const a = z.addDays(from, r * 7), b = z.addDays(a, 6);
     const items = events.filter((e) => (e.top ? z.diffDays(a, e.endKey) > 0 && z.diffDays(e.startKey, b) >= 0
       : z.diffDays(a, e.startKey) >= 0 && z.diffDays(e.startKey, b) >= 0))
       .map((e) => ({ e, id: e.key, from: Math.max(0, z.diffDays(a, e.startKey)), to: e.top ? Math.min(6, z.diffDays(a, e.endKey) - 1) : z.diffDays(a, e.startKey), order: e.top ? -1e15 + e.startMs : e.startMs }));
+    for (const c of due) { const d = z.diffDays(a, c.due); if (d >= 0 && d < 7) items.push({ c, id: "due:" + c.id, from: d, to: d, order: -5e14 }); }
     const lanes = z.packLanes(items);
     const maxLane = Math.max(-1, ...lanes.values());
     const cap = maxLane + 1 <= fit ? fit : fit - 1;
@@ -498,9 +660,13 @@ function renderMonth(v, from) {
     for (const it of items) {
       const lane = lanes.get(it.id);
       if (lane >= cap) { for (let d = it.from; d <= it.to; d++) hiddenPer[d]++; continue; }
-      const c = el("div", "chip" + (it.e.top ? "" : " timed"));
-      paintEv(c, it.e);
-      c.textContent = it.e.top ? (it.e.title || "(Ohne Titel)") : `${z.hhmm(it.e.startMs)} ${it.e.title || "(Ohne Titel)"}`;
+      let c;
+      if (it.c) c = dueChip(it.c);
+      else {
+        c = el("div", "chip" + (it.e.top ? "" : " timed"));
+        paintEv(c, it.e);
+        c.textContent = it.e.top ? (it.e.title || "(Ohne Titel)") : `${z.hhmm(it.e.startMs)} ${it.e.title || "(Ohne Titel)"}`;
+      }
       c.style.left = `calc(${(it.from / 7) * 100}% + 3px)`;
       c.style.width = `calc(${((it.to - it.from + 1) / 7) * 100}% - 7px)`;
       c.style.top = `${r * rowH + 32 + lane * 22}px`;
@@ -523,19 +689,21 @@ function renderMonth(v, from) {
 const view = $("view");
 const colAt = (x, box, n) => Math.min(n - 1, Math.max(0, Math.floor((x - box.left) / (box.width / n))));
 const minAt = (y, box) => Math.min(1440, Math.max(0, (y - box.top) / PXMIN));
+const keyOfCol = (d, i) => d.keys?.[i] ?? z.addDays(d.from, i);
 
 view.addEventListener("pointerdown", (ev) => {
-  if (ev.button !== 0 || !S.mcp && S.conn !== "ok" && false) return;
+  if (ev.button !== 0) return;
   if (ev.target.closest("button")) return;
   const { from, days } = z.viewRange(S.view, S.anchor);
   const box = ev.target.closest(".ev"), chip = ev.target.closest(".chip");
   const cols = ev.target.closest(".cols"), alls = ev.target.closest(".alls"), grid = ev.target.closest(".mo-grid");
   const d = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, moved: false, from, days };
   if (box) {
+    if (box.classList.contains("prev")) return;
     const e = findEv(box.dataset.k);
     if (!e) return;
     d.e = e; d.el = box; d.area = box.closest(".cols");
-    d.kind = !editable(e) ? "click" : ev.target.classList.contains("grip") ? "resize" : "move";
+    d.kind = !editable(e) ? "click" : ev.target.classList.contains("gtop") ? "resizeTop" : ev.target.classList.contains("grip") ? "resize" : "move";
     d.i0 = +box.dataset.i;
   } else if (chip) {
     const e = findEv(chip.dataset.k);
@@ -549,7 +717,9 @@ view.addEventListener("pointerdown", (ev) => {
   } else return;
   d.rect = d.area.getBoundingClientRect();
   d.month = !!d.area.closest(".mo-grid") || d.area.classList.contains("mo-grid");
-  d.n = d.month ? 7 : days;
+  d.keys = d.month ? null : [...view.querySelectorAll(".col")].map((c) => c.dataset.k);
+  if (d.keys && !d.keys.length) d.keys = null;
+  d.n = d.month ? 7 : d.keys?.length || days;
   if (d.kind === "create") { d.ci = colAt(ev.clientX, d.rect, d.n); d.m0 = minAt(ev.clientY, d.rect); }
   if (d.kind === "createDay" || d.kind === "shift") d.c0 = cellAt(ev.clientX, ev.clientY, d);
   S.drag = d;
@@ -587,30 +757,33 @@ view.addEventListener("pointermove", (ev) => {
     d.ghost.style.top = `${r.from * PXMIN}px`;
     d.ghost.style.height = `${Math.max((r.to - r.from) * PXMIN, 12)}px`;
     d.ghost.textContent = `${z.minToHhmm(r.from)} – ${z.minToHhmm(r.to)}`;
-  } else if (d.kind === "move" || d.kind === "resize") {
+  } else if (d.kind === "move" || d.kind === "resize" || d.kind === "resizeTop") {
     autoScroll(ev.clientY);
     const ci = colAt(ev.clientX, rect, d.n);
     let next;
     if (d.kind === "move") {
       const dMin = z.snap((ev.clientY - d.y0 + (rect.top - d.rect.top) * -1) / PXMIN, STEP);
-      next = z.moveTimed(d.e, ci - d.i0, dMin);
+      next = z.moveTimed(d.e, z.diffDays(keyOfCol(d, d.i0), keyOfCol(d, ci)), dMin);
+    } else if (d.kind === "resize") {
+      const key = keyOfCol(d, ci);
+      next = z.resizeTimed(d.e, z.diffDays(d.e.startKey, key) >= 0 ? key : d.e.startKey, z.snap(minAt(ev.clientY, rect), STEP), STEP);
     } else {
-      const key = z.addDays(d.from, Math.max(ci, z.diffDays(d.from, d.e.startKey)));
-      next = z.resizeTimed(d.e, key, z.snap(minAt(ev.clientY, rect), STEP), STEP);
+      // oberen Rand ziehen: Beginn ändern, Ende bleibt
+      const start = z.wallToMs(d.e.startKey, z.snap(minAt(ev.clientY, rect), STEP));
+      next = { startMs: Math.min(start, d.e.endMs - STEP * 6e4), endMs: d.e.endMs };
     }
     d.next = next;
-    drawMoveGhost(d, next, rect);
+    drawMoveGhost(d, next);
   } else if (d.kind === "shift" || d.kind === "createDay") {
     const c = cellAt(ev.clientX, ev.clientY, d);
     d.c1 = c;
     if (d.kind === "shift") {
-      const dd = c - d.c0;
-      d.next = dd === 0 ? null : d.e.allDay || d.e.top ? (d.e.allDay ? z.moveAllDay(d.e, dd) : z.moveTimed(d.e, dd, 0)) : z.moveTimed(d.e, dd, 0);
-      d.el.style.transform = `translate(${dd % (d.month ? 7 : 999) * (rect.width / d.n)}px, ${d.month ? Math.floor((c) / 7) * (rect.height / 6) - Math.floor(d.c0 / 7) * (rect.height / 6) : 0}px)`;
+      const dd = d.month ? c - d.c0 : z.diffDays(keyOfCol(d, d.c0), keyOfCol(d, c));
+      d.next = dd === 0 ? null : d.e.allDay ? z.moveAllDay(d.e, dd) : z.moveTimed(d.e, dd, 0);
       if (d.month) {
         const dx = (c % 7 - d.c0 % 7) * (rect.width / 7), dy = (Math.floor(c / 7) - Math.floor(d.c0 / 7)) * (rect.height / 6);
         d.el.style.transform = `translate(${dx}px, ${dy}px)`;
-      }
+      } else d.el.style.transform = `translate(${(c - d.c0) * (rect.width / d.n)}px, 0)`;
       d.el.classList.add("ghost");
     } else {
       markDays(d, Math.min(d.c0, c), Math.max(d.c0, c));
@@ -618,14 +791,13 @@ view.addEventListener("pointermove", (ev) => {
   }
 });
 
-function drawMoveGhost(d, next, rect) {
+function drawMoveGhost(d, next) {
   const startKey = z.dayKey(next.startMs);
-  const ci = z.diffDays(d.from, startKey);
   const k = d.kind === "resize" ? z.dayKey(Math.max(next.startMs, next.endMs - 1)) : startKey;
-  const col = d.area.children[d.kind === "resize" ? z.diffDays(d.from, k) : ci];
-  if (!d.ghost) { d.ghost = d.el.cloneNode(true); d.ghost.classList.add("ghost"); d.ghost.querySelector(".grip")?.remove(); d.el.style.opacity = ".35"; }
+  const col = [...d.area.children].find((c) => c.dataset.k === k);
+  if (!d.ghost) { d.ghost = d.el.cloneNode(true); d.ghost.classList.add("ghost"); d.ghost.querySelectorAll(".grip").forEach((g) => g.remove()); d.el.style.opacity = ".35"; }
   if (!col) { d.ghost.remove(); return; }
-  const seg = z.daySegment({ startMs: next.startMs, endMs: next.endMs }, col === d.area.children[ci] ? startKey : k) || { from: 0, to: 0 };
+  const seg = z.daySegment({ startMs: next.startMs, endMs: next.endMs }, k) || { from: 0, to: 0 };
   d.ghost.style.left = "1px";
   d.ghost.style.width = "calc(100% - 6px)";
   d.ghost.style.top = `${seg.from * PXMIN + 1}px`;
@@ -658,25 +830,31 @@ function endDrag(ev, cancel) {
   S.drag = null;
   try { view.releasePointerCapture(ev.pointerId); } catch { /* schon frei */ }
   if (cancel) { render(); return; }
-  const { from } = d;
+  const dayKey = (i) => (d.month ? z.addDays(d.from, i) : keyOfCol(d, i));
   if (!d.moved) {
-    if (d.e) { render(); openEvent(d.e); return; }
+    if (d.e) {
+      render();
+      // Klick auf einen Zeitblock öffnet die Karte
+      const cardId = planer?.cardOfEvent(d.e);
+      if (cardId) { anchorAt = null; planer.openCard(cardId); } else openEvent(d.e);
+      return;
+    }
     if (d.kind === "create") {
       const m = z.snapDown(d.m0, 30);
-      const key = z.addDays(from, d.ci);
+      const key = dayKey(d.ci);
       render();
       openNew({ allDay: false, startMs: z.wallToMs(key, m), endMs: z.wallToMs(key, m + 60) });
       return;
     }
     if (d.kind === "createDay") {
-      const key = z.addDays(from, d.c0);
+      const key = dayKey(d.c0);
       render();
       openNew({ allDay: true, startKey: key, endKey: z.addDays(key, 1) });
       return;
     }
   }
   if (d.kind === "create" && d.range) {
-    const key = z.addDays(from, d.ci);
+    const key = dayKey(d.ci);
     render();
     openNew({ allDay: false, startMs: z.wallToMs(key, d.range.from), endMs: z.wallToMs(key, d.range.to) });
     return;
@@ -684,10 +862,10 @@ function endDrag(ev, cancel) {
   if (d.kind === "createDay" && d.c1 != null) {
     const a = Math.min(d.c0, d.c1), b = Math.max(d.c0, d.c1);
     render();
-    openNew({ allDay: true, startKey: z.addDays(from, a), endKey: z.addDays(from, b + 1) });
+    openNew({ allDay: true, startKey: dayKey(a), endKey: z.addDays(dayKey(b), 1) });
     return;
   }
-  if ((d.kind === "move" || d.kind === "resize" || d.kind === "shift") && d.next) {
+  if (["move", "resize", "resizeTop", "shift"].includes(d.kind) && d.next) {
     const same = d.e.allDay ? d.next.startKey === d.e.startKey && d.next.endKey === d.e.endKey : d.next.startMs === d.e.startMs && d.next.endMs === d.e.endMs;
     if (!same) { commitMove(d.e, d.next); return; }
   }
@@ -697,11 +875,13 @@ view.addEventListener("pointerup", (ev) => endDrag(ev, false));
 view.addEventListener("pointercancel", (ev) => endDrag(ev, true));
 view.addEventListener("lostpointercapture", (ev) => { if (S.drag && ev.pointerId === S.drag.id) endDrag(ev, true); });
 view.addEventListener("click", (ev) => {
+  const due = ev.target.closest(".due");
+  if (due?.dataset.card) { planer?.openCard(due.dataset.card); return; }
   const b = ev.target.closest(".dh, .d, .more");
   if (b?.dataset.k) { S.anchor = b.dataset.k; setView("tag"); }
 });
 
-// ---------- Dialog ----------
+// ---------- Termin-Fenster ----------
 const dlg = $("dlg");
 // Wo das Fenster erscheinen soll: neben dem zuletzt angeklickten Termin, sonst als Schublade rechts.
 let anchorAt = null;
@@ -714,7 +894,7 @@ function placePanel(keep) {
   dlg.classList.toggle("float", float);
   dlg.classList.toggle("drawer", !float);
   if (!float) { dlg.style.left = dlg.style.top = dlg.style.width = ""; return; }
-  const W = Math.min(400, innerWidth - 16);
+  const W = Math.min(420, innerWidth - 16);
   let left = a.right + 10;
   if (left + W > innerWidth - 8) left = a.left - 10 - W;
   if (left < 8) left = Math.max(8, innerWidth - W - 8);
@@ -734,10 +914,10 @@ addEventListener("resize", () => { if (isOpen()) { anchorAt = null; dlg.classLis
 // Klick daneben schließt Ansichten ohne Eingaben; Formulare schließen nur über Esc, X oder Abbrechen.
 document.addEventListener("pointerdown", (ev) => {
   if (!isOpen() || dlg.contains(ev.target) || ev.target.closest("#toast, dialog, .pal")) return;
-  if (D?.resolve || D?.mode === "new" || D?.mode === "edit" || D?.mode === "frame") return;
+  if (D?.resolve || D?.mode === "new" || D?.mode === "edit") return;
   closeDialog();
 }, true);
-let D = null; // {mode, e?, resolve?}
+let D = null; // {mode, e?, resolve?, marker?, removed?}
 
 function setTimeFields(allDay) {
   $("w-stime").hidden = allDay; $("w-etime").hidden = allDay;
@@ -749,6 +929,11 @@ $("f-sdate").onchange = () => {
   if ($("f-edate").value) $("f-edate").value = z.addDays($("f-edate").value, delta);
   D.lastS = $("f-sdate").value || D.lastS;
 };
+// Enter in Titel oder Ort speichert (Befund 7)
+for (const id of ["f-title", "f-loc", "f-guests"]) $(id).addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.isComposing && (D?.mode === "new" || D?.mode === "edit")) { ev.preventDefault(); save(); }
+});
+$("f-guests").addEventListener("input", () => { if (D?.mode === "new") $("w-notify").hidden = !$("f-guests").value.trim(); });
 
 function fillCalSelect(selected, lock) {
   const s = $("f-cal");
@@ -756,6 +941,7 @@ function fillCalSelect(selected, lock) {
   let list = S.cals.filter((c) => writable(c.id));
   if (!list.length) list = S.cals.filter((c) => !c.id.includes("#"));
   if (lock) list = S.cals.filter((c) => c.id === selected);
+  else if (selected && !list.some((c) => c.id === selected)) list = [...S.cals.filter((c) => c.id === selected), ...list];
   for (const c of list) { const o = el("option", null, String(c.summary ?? c.id)); o.value = c.id; s.append(o); }
   s.value = list.some((c) => c.id === selected) ? selected : list[0]?.id ?? "";
   s.disabled = !!lock;
@@ -766,7 +952,6 @@ function showPanel(which) {
   $("d-edit").hidden = which !== "edit";
   $("d-view").hidden = which !== "view";
   $("d-confirm").hidden = which !== "confirm";
-  $("d-custom").hidden = which !== "custom";
 }
 
 function actions(list) {
@@ -786,18 +971,48 @@ function headDot(color) { dlg.querySelector("h2 .dot").style.setProperty("--c", 
 function infoFor(e) {
   const p = $("d-info");
   p.textContent = "";
-  document.querySelectorAll(".blkinfo").forEach((x) => x.remove());
   const bits = [];
-  if (e?.raw?.recurringEventId) bits.push("Teil einer Serie: Änderungen gelten nur für diesen einen Termin.");
   if (e && !editable(e)) bits.push(writable(e.calId) ? "Diesen Termin hat jemand anderes angelegt, hier nur lesen." : "Dieser Kalender ist nur zum Lesen freigegeben.");
+  if (e?.raw?.recurringEventId && !editable(e)) bits.push("Teil einer Serie.");
+  if (e && planer?.orphanInfo(e)) bits.push(planer.orphanInfo(e));
   if (bits.length) p.append(bits.join(" ") + " ");
-  const bi = e && tasks?.blockInfo(e);
-  if (bi) p.before(bi), bi.classList.add("blkinfo");
+  const cardId = e && planer?.cardOfEvent(e);
+  if (cardId) {
+    const b = el("button", "linkbtn", "Karte öffnen"); b.type = "button"; b.id = "d-opencard";
+    b.onclick = () => { closeDialog(); planer.openCard(cardId); };
+    p.append("Zeitblock einer Karte. ", b, " ");
+  }
+  const meet = e?.raw?.hangoutLink;
+  if (typeof meet === "string" && meet.startsWith("https://")) { const a = el("a", null, "Google Meet beitreten"); a.href = meet; a.target = "_blank"; a.rel = "noopener"; p.append(a, " · "); }
   const link = e?.raw?.htmlLink;
   if (typeof link === "string" && link.startsWith("https://")) {
     const a = el("a", null, "In Google Kalender öffnen");
     a.href = link; a.target = "_blank"; a.rel = "noopener";
     p.append(a);
+  }
+}
+
+/** Zu- und Absagen für Einladungen anderer. */
+function rsvpRow(e) {
+  const box = $("d-rsvp");
+  box.textContent = "";
+  const me = selfAtt(e);
+  box.hidden = !me || e.raw?.organizer?.self !== false;
+  if (box.hidden) return;
+  box.append(el("span", null, "Teilnehmen?"));
+  for (const [v, n] of [["accepted", "Ja"], ["tentative", "Vielleicht"], ["declined", "Nein"]]) {
+    const b = el("button", "pill", n);
+    b.type = "button"; b.id = "rsvp-" + v;
+    b.setAttribute("aria-selected", String(me.responseStatus === v));
+    b.onclick = async () => {
+      const raw = { ...e.raw, attendees: e.raw.attendees.map((a) => (a.self ? { ...a, responseStatus: v } : a)) };
+      const n2 = replaceLocal(e, raw);
+      if (n2 && D) D.e = n2;
+      for (const x of box.querySelectorAll(".pill")) x.setAttribute("aria-selected", String(x.id === "rsvp-" + v));
+      render();
+      await write("respond_to_event", { calendarId: e.calId, eventId: e.id, responseStatus: v }, v === "accepted" ? "Zugesagt" : v === "declined" ? "Abgesagt" : "Mit Vielleicht geantwortet", () => replaceLocal(n2 || e, e.raw));
+    };
+    box.append(b);
   }
 }
 
@@ -811,16 +1026,57 @@ function openDialog() {
   schedule();
 }
 
+const REMIND = [["std", "Wie im Kalender eingestellt"], ["0", "Keine Erinnerung"], ["10", "10 Minuten vorher"], ["30", "30 Minuten vorher"], ["60", "1 Stunde vorher"], ["1440", "1 Tag vorher"]];
+function fillRemind(e) {
+  const s = $("f-remind");
+  if (!s.options.length) for (const [v, n] of REMIND) { const o = el("option", null, n); o.value = v; s.append(o); }
+  const r = e?.raw?.reminders;
+  let v = "std";
+  if (r && r.useDefault === false) {
+    const o = (r.overrides || []).find((x) => x.method === "popup") || r.overrides?.[0];
+    v = !o ? "0" : REMIND.some(([x]) => x === String(o.minutes)) ? String(o.minutes) : "std";
+  }
+  s.value = v;
+  return v;
+}
+function remindInput(v) {
+  if (v === "std") return { useDefaultReminders: true };
+  if (v === "0") return { useDefaultReminders: false };
+  return { overrideReminders: [{ method: "popup", minutes: +v }] };
+}
+function fillGuests(e) {
+  const ul = $("g-list");
+  ul.textContent = "";
+  const list = e ? guestList(e) : [];
+  const STAT = { accepted: "zugesagt", declined: "abgesagt", tentative: "vielleicht", needsAction: "offen" };
+  for (const a of list) {
+    const li = el("li");
+    li.append(el("span", "nm", String(a.displayName || a.email)), el("small", null, STAT[a.responseStatus] || ""));
+    if (e && editable(e) && e.raw?.organizer?.self !== false) {
+      const x = el("button", "linkbtn", "entfernen"); x.type = "button";
+      x.onclick = () => { D.removed = [...(D.removed || []), a.email]; li.remove(); };
+      li.append(x);
+    }
+    ul.append(li);
+  }
+  ul.hidden = !list.length;
+}
+
 function openNew(init) {
+  if (!isArea("kalender") && !isArea("mail")) setArea("kalender");
   D = { mode: "new", lastS: null };
   $("d-headtext").textContent = "Neuer Termin";
   showPanel("edit");
-  $("f-title").value = ""; $("f-loc").value = ""; $("f-desc").value = "";
+  $("f-title").value = ""; $("f-loc").value = ""; $("f-desc").value = ""; $("f-guests").value = "";
   fillCalSelect(pref.lastCal, false);
   headDot(calColor($("f-cal").value));
   $("f-cal").onchange = () => headDot(calColor($("f-cal").value));
   fillTimes(init);
-  $("w-notify").hidden = true;
+  $("f-repeat").value = ""; $("w-repeat").hidden = false; $("w-scope").hidden = true;
+  fillGuests(null); fillRemind(null);
+  $("f-meet").checked = false; $("w-meet").hidden = false;
+  $("w-notify").hidden = true; $("f-notify").checked = true; $("w-notify").lastChild.textContent = " Einladungen per Mail senden";
+  $("d-rsvp").hidden = true;
   $("d-info").textContent = "";
   actions(["sp", { label: "Abbrechen", id: "a-cancel", run: closeDialog }, { label: "Speichern", id: "a-save", kind: "pri", run: save }]);
   openDialog();
@@ -832,8 +1088,7 @@ function fillTimes(t) {
   setTimeFields(!!t.allDay);
   if (t.allDay) {
     $("f-sdate").value = t.startKey; $("f-edate").value = z.addDays(t.endKey, -1);
-    const s = z.wallToMs(t.startKey, 9 * 60);
-    $("f-stime").value = "09:00"; $("f-etime").value = "10:00"; void s;
+    $("f-stime").value = "09:00"; $("f-etime").value = "10:00";
   } else {
     $("f-sdate").value = z.dayKey(t.startMs); $("f-stime").value = z.hhmm(t.startMs);
     $("f-edate").value = z.dayKey(t.endMs); $("f-etime").value = z.hhmm(t.endMs);
@@ -843,17 +1098,34 @@ function fillTimes(t) {
 
 function openEvent(e) {
   if (!editable(e)) return openView(e);
-  D = { mode: "edit", e, lastS: null };
+  D = { mode: "edit", e, lastS: null, removed: [] };
   $("d-headtext").textContent = "Termin bearbeiten";
   showPanel("edit");
   headDot(evColor(e));
   $("f-title").value = e.title;
   $("f-loc").value = String(e.raw?.location ?? "");
-  $("f-desc").value = String(e.raw?.description ?? "");
-  fillCalSelect(e.calId, true);
+  // Kennung eines Zeitblocks nicht zum Löschen anbieten, beim Speichern wieder anhängen (Befund 27)
+  const desc = String(e.raw?.description ?? "");
+  const mk = p.MARK_RE.exec(desc);
+  D.marker = mk ? mk[0] : null;
+  $("f-desc").value = mk ? desc.replace(mk[0], "").replace(/\s+$/, "") : desc;
+  D.desc0 = $("f-desc").value;
+  // Kalender wechseln nur ohne Gäste und ohne Serie (geht als Kopie und Löschen)
+  const canMove = !guests(e) && !e.raw?.recurringEventId && !e.raw?.recurrence;
+  fillCalSelect(e.calId, !canMove);
+  $("f-cal").onchange = () => headDot(calColor($("f-cal").value));
   fillTimes(e.allDay ? { allDay: true, startKey: e.startKey, endKey: e.endKey } : { allDay: false, startMs: e.startMs, endMs: e.endMs });
+  $("w-repeat").hidden = true;
+  $("w-scope").hidden = !e.raw?.recurringEventId;
+  $("f-scope-one").checked = true;
+  $("f-guests").value = "";
+  fillGuests(e);
+  D.remind0 = fillRemind(e);
+  $("w-meet").hidden = !!e.raw?.hangoutLink; $("f-meet").checked = false;
   $("w-notify").hidden = !guests(e);
+  $("w-notify").lastChild.textContent = " Gäste per Mail benachrichtigen";
   $("f-notify").checked = true;
+  rsvpRow(e);
   infoFor(e);
   actions([{ label: "Löschen", id: "a-del", run: () => confirmDelete(e) }, "sp", { label: "Abbrechen", id: "a-cancel", run: closeDialog }, { label: "Speichern", id: "a-save", kind: "pri", run: save }]);
   openDialog();
@@ -874,8 +1146,11 @@ function openView(e) {
   if (e.raw?.description) {
     const tmp = new DOMParser().parseFromString(String(e.raw.description), "text/html");
     for (const br of tmp.querySelectorAll("br")) br.replaceWith("\n");
-    v.append(el("p", "info", (tmp.body.textContent || "").slice(0, 2000)));
+    v.append(el("p", "info", (tmp.body.textContent || "").replace(p.MARK_RE, "").trim().slice(0, 2000)));
   }
+  const gl = guestList(e);
+  if (gl.length) v.append(el("p", "info", `${gl.length} ${gl.length === 1 ? "Gast" : "Gäste"}: ${gl.slice(0, 8).map((a) => String(a.displayName || a.email)).join(", ")}${gl.length > 8 ? " und weitere" : ""}`));
+  rsvpRow(e);
   infoFor(e);
   actions(["sp", { label: "Schließen", id: "a-cancel", kind: "pri", run: closeDialog }]);
   openDialog();
@@ -905,57 +1180,99 @@ function readForm() {
   if (endMs < startMs) return { err: "Das Ende liegt vor dem Beginn." };
   return { allDay, startMs, endMs };
 }
+function readGuests() {
+  const list = $("f-guests").value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  const bad = list.find((x) => !EMAIL.test(x));
+  return bad ? { err: `„${bad}“ ist keine gültige Mail-Adresse.` } : { list: [...new Set(list)] };
+}
 
 async function save() {
   if (!D || !S.mcp) { $("d-err").textContent = "Keine Verbindung zu Google Kalender."; return; }
   const f = readForm();
   if (f.err) { $("d-err").textContent = f.err; return; }
+  const g = readGuests();
+  if (g.err) { $("d-err").textContent = g.err; return; }
   const title = $("f-title").value.trim();
-  const loc = $("f-loc").value.trim(), desc = $("f-desc").value;
+  const loc = $("f-loc").value.trim();
+  let desc = $("f-desc").value;
   const timeIn = f.allDay ? z.allDayInput(f.startKey, f.endKey) : z.timedInput(f.startMs, f.endMs);
-  const btn = $("a-save");
-  if (btn) { btn.disabled = true; btn.textContent = "Speichert"; }
+  const remind = $("f-remind").value;
   if (D.mode === "new") {
     const calId = $("f-cal").value;
     const input = { calendarId: calId, summary: title || "(Ohne Titel)", ...timeIn };
     if (loc) input.location = loc;
     if (desc.trim()) input.description = desc;
-    pref.lastCal = calId; savePref();
+    const rep = $("f-repeat").value;
+    if (REPEAT[rep]) input.recurrenceData = [REPEAT[rep]];
+    if (g.list.length) { input.attendees = g.list.map((email) => ({ email })); input.notificationLevel = $("f-notify").checked ? "ALL" : "NONE"; }
+    if ($("f-meet").checked) input.addGoogleMeetUrl = true;
+    if (remind !== "std") Object.assign(input, remindInput(remind));
+    pref.lastCal = calId; savePref(true);
     closeDialog();
-    const fakeId = "neu-" + Date.now();
-    const d = S.data.get(calId) || { events: [] };
-    const raw = { id: fakeId, summary: input.summary, organizer: { self: true }, ...(f.allDay ? { start: { date: f.startKey }, end: { date: f.endKey } } : { start: { dateTime: new Date(f.startMs).toISOString() }, end: { dateTime: new Date(f.endMs).toISOString() } }) };
-    const n = z.normEvent(raw, calId); n.saving = true;
-    d.events.push(n); S.data.set(calId, d);
+    const raw = { id: "neu-" + Date.now(), summary: input.summary, organizer: { self: true }, ...(f.allDay ? { start: { date: f.startKey }, end: { date: f.endKey } } : { start: { dateTime: new Date(f.startMs).toISOString() }, end: { dateTime: new Date(f.endMs).toISOString() } }) };
+    const n = addLocalEvent(calId, raw);
     render();
-    await write("create_event", input, "Termin angelegt", () => replaceLocal(n, null));
+    await write("create_event", input, rep ? "Serie angelegt" : "Termin angelegt", () => replaceLocal(n, null));
     return;
   }
   const e = D.e;
-  const input = { calendarId: e.calId, eventId: e.id };
+  if (D.marker && !desc.includes(D.marker)) desc = desc.replace(/\s+$/, "") + "\n\n" + D.marker;
+  const descChanged = $("f-desc").value !== D.desc0;
+  const all = !$("w-scope").hidden && $("f-scope-all").checked;
+  const timeChanged = f.allDay !== e.allDay || (f.allDay ? f.startKey !== e.startKey || f.endKey !== e.endKey : f.startMs !== e.startMs || f.endMs !== e.endMs);
+  const calTo = $("f-cal").value;
+  if (all && timeChanged) { $("d-err").textContent = "Die Zeit lässt sich hier nur für diesen einen Termin ändern. Für die ganze Serie bitte in Google Kalender."; return; }
+  // in einen anderen Kalender: als Kopie anlegen und den alten löschen
+  if (calTo && calTo !== e.calId) {
+    const input = { calendarId: calTo, summary: title || "(Ohne Titel)", ...timeIn };
+    if (loc) input.location = loc;
+    if (desc.trim()) input.description = desc;
+    if (e.raw?.colorId) input.colorId = e.raw.colorId;
+    if (remind !== "std") Object.assign(input, remindInput(remind));
+    closeDialog();
+    replaceLocal(e, null);
+    addLocalEvent(calTo, { ...e.raw, id: "neu-" + Date.now(), summary: input.summary });
+    render();
+    const ok = await write("create_event", input, null, () => { const d = S.data.get(e.calId); d?.events.push(e); });
+    if (ok) await write("delete_event", { calendarId: e.calId, eventId: e.id }, `Nach „${calName(calTo)}“ verschoben`);
+    return;
+  }
+  const input = { calendarId: e.calId, eventId: all ? e.raw.recurringEventId : e.id };
   if (title !== e.title) input.summary = title || "(Ohne Titel)";
   if (loc !== String(e.raw?.location ?? "").trim()) input.location = loc;
-  if (desc !== String(e.raw?.description ?? "")) input.description = desc;
-  const timeChanged = f.allDay !== e.allDay || (f.allDay ? f.startKey !== e.startKey || f.endKey !== e.endKey : f.startMs !== e.startMs || f.endMs !== e.endMs);
+  if (descChanged) input.description = desc;
   if (timeChanged) { Object.assign(input, timeIn); if (!f.allDay && e.allDay) input.allDay = false; }
+  if (remind !== D.remind0) Object.assign(input, remindInput(remind));
+  if (g.list.length) input.addedAttendees = g.list.map((email) => ({ email }));
+  if (D.removed?.length) input.removedAttendeeEmails = D.removed;
+  if ($("f-meet").checked) input.addGoogleMeetUrl = true;
   if (Object.keys(input).length === 2) { closeDialog(); return; }
-  if (guests(e)) input.notificationLevel = $("f-notify").checked ? "ALL" : "NONE";
+  if (guests(e) || g.list.length) input.notificationLevel = $("f-notify").checked ? "ALL" : "NONE";
   closeDialog();
   const raw = { ...e.raw, summary: input.summary ?? e.raw.summary, location: input.location ?? e.raw.location, description: input.description ?? e.raw.description };
   if (timeChanged) Object.assign(raw, f.allDay ? { start: { date: f.startKey }, end: { date: f.endKey } } : { start: { dateTime: new Date(f.startMs).toISOString() }, end: { dateTime: new Date(f.endMs).toISOString() } });
-  const n = replaceLocal(e, raw);
+  const n = all ? null : replaceLocal(e, raw);
+  if (timeChanged && !f.allDay) planer?.onEventMoved(e, { startMs: f.startMs, endMs: f.endMs });
   render();
-  await write("update_event", input, "Termin gespeichert", () => replaceLocal(n || e, e.raw));
+  await write("update_event", input, all ? "Serie gespeichert" : "Termin gespeichert", () => { if (n) replaceLocal(n, e.raw); });
 }
 
+/** Löschen: einfache Termine sofort mit Rückgängig, Serien und Termine mit Gästen nach Rückfrage. */
 function confirmDelete(e) {
+  const series = !!e.raw?.recurringEventId;
+  if (!series && !guests(e)) { deleteNow(e, { calendarId: e.calId, eventId: e.id }, true); return; }
   D = { mode: "confirm", e };
   $("d-headtext").textContent = "Termin löschen?";
   showPanel("confirm");
   const c = $("d-confirm");
   c.textContent = "";
-  c.append(el("p", null, `„${e.title || "(Ohne Titel)"}“ wird aus Google Kalender gelöscht. Das lässt sich hier nicht rückgängig machen.`));
-  if (e.raw?.recurringEventId) c.append(el("p", "info", "Nur dieser eine Termin der Serie wird gelöscht."));
+  c.append(el("p", null, `„${e.title || "(Ohne Titel)"}“ wird aus Google Kalender gelöscht.`));
+  let one = null;
+  if (series) {
+    const mk = (id, text, on) => { const l = el("label", "chk"); const r = el("input"); r.type = "radio"; r.name = "delscope"; r.id = id; r.checked = on; l.append(r, " " + text); c.append(l); return r; };
+    one = mk("f-delone", "Nur diesen Termin", true);
+    mk("f-delall", "Alle Termine der Serie", false);
+  }
   let cb = null;
   if (guests(e)) {
     const l = el("label", "chk");
@@ -964,18 +1281,28 @@ function confirmDelete(e) {
     c.append(l);
   }
   $("d-info").textContent = "";
-  actions(["sp", { label: "Abbrechen", id: "a-cancel", run: () => openEvent(e) }, { label: "Löschen", id: "a-delok", kind: "warn", run: async () => {
-    const input = { calendarId: e.calId, eventId: e.id };
+  $("d-rsvp").hidden = true;
+  actions(["sp", { label: "Abbrechen", id: "a-cancel", run: () => openEvent(e) }, { label: "Löschen", id: "a-delok", kind: "warn", run: () => {
+    const input = { calendarId: e.calId, eventId: series && !one.checked ? e.raw.recurringEventId : e.id };
     if (cb) input.notificationLevel = cb.checked ? "ALL" : "NONE";
-    closeDialog();
-    const raw = e.raw;
-    replaceLocal(e, null);
-    render();
-    tasks?.onEventDeleted(e);
-    await write("delete_event", input, "Termin gelöscht", () => { const d = S.data.get(e.calId); d?.events.push(z.normEvent(raw, e.calId)); });
+    deleteNow(e, input, false);
   } }]);
   openDialog();
   $("a-cancel")?.focus();
+}
+async function deleteNow(e, input, undoable) {
+  closeDialog();
+  const raw = e.raw;
+  replaceLocal(e, null);
+  render();
+  planer?.onEventDeleted(e);
+  const undo = undoable ? () => {
+    const again = { calendarId: e.calId, summary: raw.summary || "(Ohne Titel)", ...(e.allDay ? z.allDayInput(e.startKey, e.endKey) : z.timedInput(e.startMs, e.endMs)) };
+    for (const k of ["location", "description", "colorId"]) if (raw[k]) again[k] = raw[k];
+    addLocalEvent(e.calId, { ...raw, id: "neu-" + Date.now() });
+    write("create_event", again, "Wiederhergestellt");
+  } : null;
+  await write("delete_event", input, input.eventId === e.id ? "Termin gelöscht" : "Serie gelöscht", () => { const d = S.data.get(e.calId); d?.events.push(z.normEvent(raw, e.calId)); }, undo);
 }
 
 /** Fragt bei Terminen mit Gästen, ob Google Mails schicken soll. true, false oder null (abbrechen). */
@@ -989,6 +1316,7 @@ function askNotify(e) {
     c.textContent = "";
     c.append(el("p", null, `„${e.title || "(Ohne Titel)"}“ hat Gäste. Soll Google ihnen die Änderung per Mail schicken?`));
     $("d-info").textContent = "";
+    $("d-rsvp").hidden = true;
     const done = (v) => { const r = D?.resolve; if (D) D.resolve = null; closeDialog(); r?.(v); };
     actions([{ label: "Abbrechen", id: "a-cancel", run: () => done(null) }, "sp", { label: "Ohne Mail", id: "a-nomail", run: () => done(false) }, { label: "Mit Mail an Gäste", id: "a-mail", kind: "pri", run: () => done(true) }]);
     openDialog();
@@ -998,21 +1326,30 @@ function askNotify(e) {
 // ---------- Agenda ----------
 function renderAgenda(v, from, days) {
   const box = el("div", "ag");
-  const events = allEvents();
+  const events = allEvents(true);
+  const due = dueCards(from, days);
   let any = false;
   for (let i = 0; i < days; i++) {
     const k = z.addDays(from, i);
     const a = z.wallToMs(k, 0), b = z.wallToMs(z.addDays(k, 1), 0);
     const list = events.filter((e) => (e.allDay ? z.diffDays(e.startKey, k) >= 0 && z.diffDays(k, e.endKey) > 0 : e.startMs < b && e.endMs > a))
       .sort((x, y) => (y.allDay - x.allDay) || x.startMs - y.startMs || String(x.title).localeCompare(String(y.title)));
-    if (!list.length && k !== S.today) continue;
+    const dd = due.filter((c) => c.due === k);
+    if (!list.length && !dd.length && k !== S.today) continue;
     any = true;
     const day = el("section", "ag-day" + (k === S.today ? " today" : ""));
     const h = el("h3");
     h.append(el("span", "dn", String(+k.slice(8))), el("span", null, `${fmtD(k, { weekday: "long" })}, ${fmtD(k, { month: "long" })}`));
     if (k === S.today) h.append(el("span", "tag", "Heute"));
     day.append(h);
-    if (!list.length) day.append(el("p", "ag-none", "Keine Termine"));
+    if (!list.length && !dd.length) day.append(el("p", "ag-none", "Keine Termine"));
+    for (const c of dd) {
+      const r = el("button", "ag-row due" + (c.late ? " late" : ""));
+      r.type = "button"; r.dataset.card = c.id;
+      r.style.setProperty("--c", c.color);
+      r.append(el("span", "ag-time", "fällig"), el("span", "dot"), el("span", "ag-title", c.title), el("span", "ag-cal", c.plan));
+      day.append(r);
+    }
     for (const e of list) {
       const r = el("button", "ag-row");
       r.type = "button";
@@ -1027,9 +1364,12 @@ function renderAgenda(v, from, days) {
   v.append(box);
 }
 view.addEventListener("click", (ev) => {
-  const r = ev.target.closest(".ag-row");
+  const r = ev.target.closest(".ag-row:not(.due)");
   const e = r && findEv(r.dataset.k);
-  if (e) { anchorTo(r.querySelector(".ag-title").getBoundingClientRect()); openEvent(e); }
+  if (!e) return;
+  const cardId = planer?.cardOfEvent(e);
+  if (cardId) planer.openCard(cardId);
+  else { anchorTo(r.querySelector(".ag-title").getBoundingClientRect()); openEvent(e); }
 });
 
 // ---------- Steuerung ----------
@@ -1048,18 +1388,22 @@ function step(dir) {
   S.mini = null;
   syncWatches(); render();
 }
-for (const b of document.querySelectorAll(".seg button")) b.onclick = () => setView(b.dataset.v);
+for (const b of document.querySelectorAll("#calview .seg button")) b.onclick = () => setView(b.dataset.v);
 $("b-today").onclick = () => { S.anchor = S.today; S.mini = null; S.scrollTop = null; syncWatches(); render(); };
 $("b-prev").onclick = () => step(-1);
 $("b-next").onclick = () => step(1);
 $("b-reload").onclick = () => { loadCals(true); refresh(); };
 $("b-menu").onclick = () => {
-  const a = $("app");
-  if (matchMedia("(max-width: 900px)").matches) a.classList.toggle("sideopen"); else a.classList.toggle("noside");
+  const a = $("calview");
+  if (matchMedia("(max-width: 900px)").matches) a.classList.toggle("sideopen"); else { a.classList.toggle("noside"); pref.calSide = a.classList.contains("noside") ? 0 : 1; savePref(true); }
 };
+if (pref.calSide === 0) $("calview").classList.add("noside");
 $("b-new").onclick = () => {
-  const now = Date.now(), m = z.snapDown(z.wallMinutes(now), 30) + 30;
-  const key = S.view === "tag" || z.diffDays(z.viewRange(S.view, S.anchor).from, S.today) < 0 ? S.anchor : S.today;
+  const now = Date.now(), m = Math.min(22 * 60, z.snapDown(z.wallMinutes(now), 30) + 30);
+  // heute, wenn sichtbar, sonst der erste sichtbare Tag (Befund 35)
+  const { from, days } = z.viewRange(S.view, S.anchor);
+  const seen = z.diffDays(from, S.today) >= 0 && z.diffDays(from, S.today) < days;
+  const key = S.view === "tag" ? S.anchor : seen ? S.today : S.view === "monat" ? S.anchor : from;
   openNew({ allDay: false, startMs: z.wallToMs(key, m), endMs: z.wallToMs(key, m + 60) });
 };
 $("m-prev").onclick = () => { S.mini = z.addMonths(S.mini || S.anchor, -1); renderMini(); };
@@ -1068,24 +1412,52 @@ $("m-grid").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
   if (!b?.dataset.k) return;
   S.anchor = b.dataset.k; S.mini = z.monthStart(b.dataset.k);
-  if (matchMedia("(max-width: 600px)").matches) $("app").classList.remove("sideopen");
+  if (matchMedia("(max-width: 900px)").matches) $("calview").classList.remove("sideopen");
   syncWatches(); render();
 });
+
+// ---------- Bereiche: Kalender, Planer, Mail ----------
+function setArea(a) {
+  if (!["kalender", "planer", "mail"].includes(a) || (a === S.area && $("app").dataset.area === a)) return;
+  if (S.area !== "mail") S.lastArea = S.area;
+  S.area = a; pref.area = a; savePref(true);
+  $("app").dataset.area = a;
+  for (const b of document.querySelectorAll(".nv[data-area]")) b.setAttribute("aria-current", b.dataset.area === a ? "page" : "false");
+  // ein offenes Termin-Fenster gehört zum Kalender: beim Wechsel schließen (Befund 12)
+  if (a !== "kalender" && isOpen() && D?.mode !== "new") closeDialog();
+  closePalette();
+  if (a === "mail" && !M.api && !M.loading) M.loading = mountMailView();
+  if (a === "kalender") {
+    render();
+    const sc = document.querySelector(".wk-scroll");
+    if (sc && S.scrollTop != null) sc.scrollTop = S.scrollTop;
+  }
+  if (a === "planer") planer?.show();
+}
+for (const b of document.querySelectorAll(".nv[data-area]")) b.onclick = () => setArea(b.dataset.area);
+function applyNav() { $("app").classList.toggle("navsmall", !!pref.navSmall); $("b-fold").setAttribute("aria-label", pref.navSmall ? "Navigation ausklappen" : "Navigation einklappen"); $("b-fold").title = pref.navSmall ? "Ausklappen" : "Einklappen"; }
+$("b-fold").onclick = () => { pref.navSmall = !pref.navSmall; savePref(); applyNav(); };
+$("b-settings").onclick = () => planer?.openSettings();
+applyNav();
+
 document.addEventListener("keydown", (ev) => {
+  if (document.querySelector("dialog[open]")) return; // offene Fenster regeln ihre Tasten selbst
   if (ev.key === "Escape") {
     if (palEl) closePalette();
     else if (S.drag) { const d = S.drag; S.drag = null; try { view.releasePointerCapture(d.id); } catch { /* frei */ } render(); }
     else if (isOpen()) closeDialog();
-    else if (M.on) return; // das Mail-Modul hat eigene Esc-Schritte
-    else $("app").classList.remove("sideopen");
-    if (M.on) ev.stopImmediatePropagation();
+    else if (isArea("mail")) return; // das Mail-Modul hat eigene Esc-Schritte
+    else { $("calview").classList.remove("sideopen"); $("planview").classList.remove("sideopen"); }
+    if (isArea("mail")) ev.stopImmediatePropagation();
     return;
   }
   if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest("input, textarea, select, [contenteditable]")) return;
   const k = ev.key.toLowerCase();
-  if (k === "g") { ev.preventDefault(); showMail(!M.on); return; }
-  if (ev.key === "?" && !M.on) { ev.preventDefault(); $("keys").showModal(); return; }
-  if (M.on) return; // im Mail-Bereich gelten die Tasten des Mail-Moduls
+  if (k === "g") { ev.preventDefault(); setArea(isArea("mail") ? S.lastArea : "mail"); return; }
+  if (ev.key === "?" && !isArea("mail")) { ev.preventDefault(); planer?.openSettings("keys"); return; }
+  if (isArea("mail")) return; // im Mail-Bereich gelten die Tasten des Mail-Moduls
+  if (k === "b") { ev.preventDefault(); setArea(isArea("planer") ? "kalender" : "planer"); return; }
+  if (isArea("planer")) { if (planer?.key(ev)) ev.preventDefault(); return; }
   if ((k === "delete" || k === "backspace") && D?.mode === "edit" && D.e) confirmDelete(D.e);
   else if (k === "t") $("b-today").click();
   else if (k === "d") setView("tag");
@@ -1097,22 +1469,23 @@ document.addEventListener("keydown", (ev) => {
   else if (k === "arrowleft" || k === "j") step(-1);
   else if (k === "arrowright" || k === "k") step(1);
   else if (k === "c" || k === "n") $("b-new").click();
-  else if (k === "q") { $("app").classList.add("sideopen"); $("app").classList.remove("noside"); tasks?.focusQuick(); }
-  else if (k === "p") tasks?.openPlan();
+  else if (k === "q") { setArea("planer"); planer?.focusQuick(); }
+  else if (k === "p") { setArea("planer"); planer?.planDay(); }
   else return;
   ev.preventDefault();
 });
-const ro = new ResizeObserver(() => { if (S.view === "monat") schedule(); });
+const ro = new ResizeObserver(() => { if (S.view === "monat" && isArea("kalender")) schedule(); });
 ro.observe($("view"));
 setInterval(() => {
   const t = z.dayKey(Date.now());
-  if (t !== S.today) { S.today = t; schedule(); return; }
+  if (t !== S.today) { S.today = t; schedule(); planer?.show?.(); return; }
   const n = view.querySelector(".now");
   if (n) n.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`;
 }, 30000);
 
 // ---------- App-Fenster und Installation ----------
-/** App-Symbol: das gewählte Logo (logo.svg) als PNG für die Desktop-App. */
+let desktop = null;
+/** App-Symbol: das Logo (logo.svg) als PNG für die Desktop-App. */
 async function drawIcon() {
   const img = new Image();
   img.src = new URL("../logo.svg", import.meta.url).href;
@@ -1122,81 +1495,75 @@ async function drawIcon() {
   c.getContext("2d").drawImage(img, 0, 0, 512, 512);
   return c.toDataURL("image/png");
 }
-
+/**
+ * Fenster der installierten App auf die ganze Arbeitsfläche legen (Taskleiste bleibt frei).
+ * Die desktop-API kennt kein „maximieren“, aber setBounds mit der Arbeitsfläche aus window.screen.
+ */
+async function fitWindow() {
+  if (!desktop?.window?.setBounds || pref.winFull === false) return;
+  const sc = window.screen || {};
+  const b = { x: Number.isFinite(sc.availLeft) ? sc.availLeft : 0, y: Number.isFinite(sc.availTop) ? sc.availTop : 0, width: sc.availWidth, height: sc.availHeight };
+  if (!(b.width > 0 && b.height > 0)) return;
+  try {
+    const cur = await desktop.window.getBounds();
+    if (Math.abs(cur.width - b.width) < 8 && Math.abs(cur.height - b.height) < 8 && Math.abs(cur.x - b.x) < 8 && Math.abs(cur.y - b.y) < 8) return;
+    await desktop.window.setBounds(b);
+  } catch { /* versteckt oder nicht erlaubt: beim nächsten Sichtbarwerden noch einmal */ }
+}
 async function setupDesktop() {
-  let desktop = null;
   try { desktop = await claude.use("desktop"); } catch { desktop = null; }
-  const slot = $("installSlot");
-  if (desktop?.window) {
-    drawIcon().then((png) => desktop.app?.dock?.setIcon(png)).catch(() => {});
-    return;
+  if (desktop?.app) {
+    drawIcon().then((png) => desktop.app.dock?.setIcon(png)).catch(() => {});
+    fitWindow();
+    // beim Installieren ist das Fenster erst versteckt: sobald es sichtbar ist, noch einmal
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") fitWindow(); });
   }
-  const show = (state) => {
-    slot.textContent = "";
-    const open = state === "installed" && desktop?.install?.open;
-    if (state !== "available" && !open) return;
-    const b = el("button", "btn" + (open ? "" : " pri"), open ? "App öffnen" : "Als App installieren");
-    b.type = "button";
-    b.onclick = () => desktop.install[open ? "open" : "request"]().then((r) => { if (r === "installed") show("installed"); }, () => {});
-    slot.append(b);
-  };
-  try { show(await desktop?.install?.state()); } catch { /* kein Knopf */ }
+}
+/** Knopf zum Installieren oder Öffnen der App, für die Einstellungen. */
+async function installButton(box) {
+  if (desktop?.app) { box.append(el("p", "info", "Der Planer läuft als App.")); return; }
+  let state = null;
+  try { state = await desktop?.install?.state(); } catch { state = null; }
+  const open = state === "installed" && desktop?.install?.open;
+  if (state !== "available" && !open) { box.append(el("p", "info", "Als App installieren geht aus der Claude-Desktop-App heraus.")); return; }
+  const b = el("button", "btn self-start" + (open ? "" : " pri"), open ? "App öffnen" : "Als App installieren");
+  b.type = "button"; b.id = "st-install";
+  b.onclick = () => desktop.install[open ? "open" : "request"]().then(() => {}, () => {});
+  box.append(b);
 }
 
-// ---------- Start ----------
-// ---------- Planer (Etappe 2) ----------
-const panel = {
-  open(d, title, color) {
-    D = d;
-    $("d-headtext").textContent = title;
-    headDot(color);
-    showPanel("custom");
-    $("d-info").textContent = "";
-    document.querySelectorAll(".blkinfo").forEach((x) => x.remove());
-    openDialog();
-  },
-  close: () => closeDialog(),
-  actions: (list) => actions(list),
-  body: () => $("d-custom"),
-};
+// ---------- Planer ----------
+function addLocalEvent(calId, raw) {
+  const d = S.data.get(calId) || { events: [] };
+  const n = z.normEvent(raw, calId); n.saving = true;
+  d.events.push(n); S.data.set(calId, d); schedule();
+  return n;
+}
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, schedule, render, panel, writable, editable, PXMIN, applyTheme, anchorTo,
-  allEvents: () => allEvents(),
+  S, el, fmtD, toast, $, pref, savePref, schedule, render, writable, editable, PXMIN, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
+  dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
+  isHidden: (calId) => hidden(calId),
+  covers: (calId, ms) => { const d = S.data.get(calId); if (!d?.sig) return false; const [from, days] = d.sig.split("/"); return ms >= z.wallToMs(from, 0) && ms < z.wallToMs(z.addDays(from, +days), 0); },
   write: (tool, input, okText, onFail, undo) => write(tool, input, okText, onFail, undo),
-  addLocalEvent(calId, raw) {
-    const d = S.data.get(calId) || { events: [] };
-    const n = z.normEvent(raw, calId); n.saving = true;
-    d.events.push(n); S.data.set(calId, d); schedule();
-    return n;
-  },
+  addLocalEvent,
   removeLocalEvent(e) { replaceLocal(e, null); schedule(); },
-  goTo(key) {
+  moveLocalEvent(e, s, t) { replaceLocal(e, rawTimed(e, s, t)); schedule(); },
+  setPreview(list) { S.preview = list; schedule(); },
+  /** Kalender zeigen, zum Tag springen und, wenn bekannt, den Termin öffnen. */
+  showEvent(key, evKey) {
+    setArea("kalender");
     const { from, days } = z.viewRange(S.view, S.anchor);
-    if (S.view === "monat" || z.diffDays(from, key) < 0 || z.diffDays(from, key) >= days) { S.anchor = key; if (S.view === "monat") S.view = "woche"; }
+    if (S.view === "monat" || S.view === "agenda" || z.diffDays(from, key) < 0 || z.diffDays(from, key) >= days) { S.anchor = key; if (S.view === "monat" || S.view === "agenda") S.view = "woche"; }
     S.scrollTop = null; S.mini = null;
     syncWatches(); render();
+    const e = evKey && findEv(evKey);
+    if (e) openEvent(e);
   },
 };
-let tasks = null;
-$("b-settings").onclick = () => tasks?.openSettings();
-$("b-keys").onclick = () => $("keys").showModal();
-$("keys-close").onclick = () => $("keys").close();
-$("keys").addEventListener("click", (ev) => { if (ev.target === $("keys")) $("keys").close(); });
+let planer = null;
 
-// ---------- Mail (Etappe 3, Modul unter src/mail/) ----------
-function showMail(on) {
-  M.on = on;
-  $("app").classList.toggle("mailon", on);
-  $("r-cal").setAttribute("aria-current", on ? "false" : "page");
-  $("r-mail").setAttribute("aria-current", on ? "page" : "false");
-  if (on && !M.api && !M.loading) M.loading = mountMailView();
-  if (!on) {
-    // Ausgeblendet nimmt die Rasterfläche keine Scrollposition an: nach dem Einblenden zurücksetzen
-    const sc = document.querySelector(".wk-scroll");
-    if (sc && S.scrollTop != null) sc.scrollTop = S.scrollTop;
-    schedule();
-  }
-}
+// ---------- Mail (Modul unter src/mail/) ----------
 async function mountMailView() {
   const box = $("mailview");
   box.textContent = "";
@@ -1209,10 +1576,10 @@ async function mountMailView() {
       gmail: mod.gmailHulle(S.mcp),
       sample,
       theme: pref.theme === "system" ? undefined : THEME[pref.theme],
+      // „Als Karte anlegen“ fragt nach Plan und Spalte
       onCreateTask: (t) => {
-        if (!tasks) throw new Error("Die Aufgaben sind noch nicht bereit");
-        const url = typeof t?.source?.url === "string" && t.source.url.startsWith("https://") ? t.source.url : null;
-        tasks.createTask({ title: t?.title, note: t?.notes, source: { kind: "mail", link: url, threadId: String(t?.source?.threadId ?? "") } });
+        if (!planer) throw new Error("Der Planer ist noch nicht bereit");
+        return planer.createFromMail(t);
       },
       onCreateEvent: (e) => {
         const dur = Math.max(15, Math.min(24 * 60, +e?.durationMin || 60));
@@ -1237,13 +1604,12 @@ async function mountMailView() {
     box.append(el("p", null, "Der Mail-Bereich ließ sich nicht laden."));
   } finally { M.loading = null; }
 }
-$("r-cal").onclick = () => showMail(false);
-$("r-mail").onclick = () => showMail(true);
-$("r-tasks").onclick = () => { showMail(false); $("app").classList.add("sideopen"); $("app").classList.remove("noside"); tasks?.focusQuick(); };
 
 async function boot() {
-  try { tasks = initTasks(ctx); } catch (e) { console.error(e); }
-  render();
+  try { planer = initPlaner(ctx); } catch (e) { console.error(e); }
+  const start = S.area;
+  S.area = null;
+  setArea(start === "mail" && window.claude?.use ? "kalender" : start); // Mail erst mit Verbindung
   renderSide();
   if (!window.claude?.use) {
     S.conn = "none";
@@ -1260,6 +1626,7 @@ async function boot() {
     return;
   }
   S.mcp = mcp;
+  if (start === "mail") setArea("mail");
   await loadCals(false);
 }
 boot();

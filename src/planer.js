@@ -48,11 +48,14 @@ export function parseQuick(text, todayKey) {
     due = z.addDays(todayKey, k === "heute" ? 0 : k === "morgen" ? 1 : 2);
     t = t.slice(0, m.index) + " " + t.slice(m.index + m[0].length);
   }
-  if (!due) t = t.replace(/\s(\d{1,2})\.(\d{1,2})\.?(\d{2,4})?(?=\s)/, (_, d, m, y) => {
+  // Datum nur mit Punkt dahinter („3.12.“) oder mit Jahr, und nur wenn es den Tag gibt („Raum 2.14“ bleibt Text)
+  if (!due) t = t.replace(/\s(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4})?)(?=\s)/, (all, d, m, y) => {
     let year = y ? +y : +todayKey.slice(0, 4);
     if (year < 100) year += 2000;
+    const real = (yy) => { const dt = new Date(Date.UTC(yy, +m - 1, +d)); return dt.getUTCMonth() === +m - 1 && dt.getUTCDate() === +d; };
+    if (!real(year)) return all;
     let k = z.keyOf(year, +m, +d);
-    if (!y && z.diffDays(todayKey, k) < -31) k = z.keyOf(year + 1, +m, +d);
+    if (!y && z.diffDays(todayKey, k) < -31) { if (!real(year + 1)) return all; k = z.keyOf(year + 1, +m, +d); }
     due = k;
     return " ";
   });
@@ -103,9 +106,11 @@ export function freeSlots({ dayKey, nowMs, busy, workStart = 480, workEnd = 1080
   let from = z.wallToMs(dayKey, workStart);
   const to = z.wallToMs(dayKey, workEnd);
   if (nowMs > from) {
-    const m = Math.ceil(((nowMs - dayStart) / 6e4) / step) * step;
-    from = Math.max(from, z.wallToMs(dayKey, m));
+    // „jetzt“ als Wanduhr, damit die Umstellungstage stimmen
+    const m = nowMs >= z.wallToMs(z.addDays(dayKey, 1), 0) ? 1440 : Math.ceil(z.wallMinutes(nowMs) / step) * step;
+    from = Math.max(from, z.wallToMs(dayKey, Math.min(m, 1440)));
   }
+  void dayStart;
   if (from >= to) return [];
   const bs = busy.filter((b) => b.endMs > from && b.startMs < to).map((b) => [Math.max(b.startMs, from), Math.min(b.endMs, to)]).sort((a, b) => a[0] - b[0]);
   const out = [];
@@ -155,25 +160,62 @@ export function tagSlots(slots, wins) {
  * die erste passende Lücke. Große Aufgaben werden nicht geteilt.
  * Ergebnis: {plan: [{taskId, startMs, endMs}], rest: [taskId]}.
  */
-export function planDay({ dayKey, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [] }) {
-  const wins = frameWindows(frames, dayKey);
-  const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), wins);
-  const todo = tasks.filter((t) => !t.done && !t.blocked)
-    .map((t) => ({ t, k: rank(t, dayKey) }))
-    .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 3) // später Fälliges nur ab „wichtig“
-    .sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
-  const plan = [], rest = [];
-  for (const t of todo) {
-    const dur = Math.ceil(((t.durMin || defaultMin) * (1 + buffer)) / step) * step * 6e4;
-    const fits = new Set(frames.filter((f) => taskFits(t, f)).map((f) => f.id));
-    const tier = (x) => (x.fid && fits.has(x.fid) ? 0 : x.fid ? 2 : 1);
-    const s = slots.filter((x) => x.endMs - x.startMs >= dur).sort((a, b) => tier(a) - tier(b) || a.startMs - b.startMs)[0];
-    if (!s) { rest.push(t.id); continue; }
-    plan.push({ taskId: t.id, startMs: s.startMs, endMs: s.startMs + dur, frameId: s.fid && fits.has(s.fid) ? s.fid : null });
-    s.startMs += dur;
+export function planDay({ dayKey, ...rest }) {
+  return planDays({ dayKeys: [dayKey], ...rest });
+}
+
+/** Planlänge einer Aufgabe in Millisekunden: Schätzung mal Aufschlag, auf das Raster aufgerundet. Der Block wird so lang angelegt. */
+export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(((t.durMin || defaultMin) * (1 + buffer)) / step) * step * 6e4;
+
+/**
+ * Mehrere Tage einplanen. Je Tag gehen die offenen Aufgaben nach Rang in die
+ * freien Lücken, passende Aufgaben bevorzugt in ihre Frames. pause: Minuten
+ * Abstand nach jedem Block. split: große Aufgaben dürfen in Teile von mindestens
+ * minChunk Minuten zerfallen, auch über mehrere Tage. Später Fälliges kommt nur
+ * dran, wenn es im Zeitraum fällig ist oder mindestens „wichtig“ ist.
+ * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId]}.
+ */
+export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30 }) {
+  const last = dayKeys[dayKeys.length - 1];
+  const left = new Map();
+  const seen = new Set();
+  const plan = [];
+  const pool = tasks.filter((t) => !t.done && !t.blocked);
+  const gap = pause * 6e4, minMs = Math.max(step, minChunk) * 6e4;
+  for (const dayKey of dayKeys) {
+    const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), frameWindows(frames, dayKey));
+    const todo = pool.filter((t) => left.get(t.id) !== 0)
+      .map((t) => ({ t, k: rank(t, dayKey) }))
+      .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 3 || z.diffDays(x.t.due, last) >= 0)
+      .sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
+    for (const t of todo) {
+      seen.add(t.id);
+      let need = left.get(t.id) ?? planDur(t, defaultMin, buffer, step);
+      const fits = new Set(frames.filter((f) => taskFits(t, f)).map((f) => f.id));
+      const tier = (x) => (x.fid && fits.has(x.fid) ? 0 : x.fid ? 2 : 1);
+      const order = () => slots.filter((x) => x.endMs - x.startMs >= step * 6e4).sort((a, b) => tier(a) - tier(b) || a.startMs - b.startMs);
+      const put = (s, len) => {
+        const part = plan.filter((x) => x.taskId === t.id).length;
+        plan.push({ taskId: t.id, startMs: s.startMs, endMs: s.startMs + len, frameId: s.fid && fits.has(s.fid) ? s.fid : null, part, dayKey });
+        s.startMs += len + gap;
+        need -= len;
+      };
+      const whole = order().find((x) => x.endMs - x.startMs >= need);
+      if (whole) put(whole, need);
+      else if (split && need >= 2 * minMs) {
+        for (const s of order()) {
+          if (need <= 0) break;
+          const room = Math.floor((s.endMs - s.startMs) / (step * 6e4)) * step * 6e4;
+          let len = Math.min(room, need);
+          if (need - len > 0 && need - len < minMs) len = need - minMs; // kein winziger Rest
+          if (len >= minMs) put(s, len);
+        }
+      }
+      left.set(t.id, need);
+    }
   }
   plan.sort((a, b) => a.startMs - b.startMs);
-  return { plan, rest };
+  return { plan, rest: [...seen].filter((id) => left.get(id) > 0) };
 }
 
 /** Belegte Zeiten aus Terminen: zeitgebunden, nicht abgelehnt, nicht als „frei“ markiert. */

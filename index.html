@@ -10,14 +10,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* VOICE    Werkzeug für jeden Tag: ruhig, hell, dicht, nichts Überflüssiges
-   IDEA     ein Schreibtischplaner nach dem Aufbau von Morgen: Leisten links, Kalender in der Mitte, Details rechts
-   PICTURE  das Wochenraster selbst mit farbigen Terminen und roter Jetzt-Linie
-   COLOUR   weißer Grund, Leisten in hellem Grau, Tinte fast schwarz, Blau für Heute und Auswahl, Rot für Jetzt
-   TYPE     Inter in vier Größen (20, 15, 13, 12)
-   LAYOUT   Symbolleiste 56px, Seitenleiste 248px (oben Platz für Aufgaben, darunter Mini-Monat und Kalender),
-            Kalender, rechts Detailbereich 360px (später auch Mail). Unter 1100px legt sich der Detailbereich
-            über den Kalender, unter 900px klappt die Seitenleiste ein, unter 600px fällt die Symbolleiste weg */
+/* Planer: dunkles Design mit Violett als Standard, Inter in vier Größen (20, 15, 13, 12).
+   Links die Navigation mit Symbol und Text, rechts der gewählte Bereich über den ganzen Bildschirm. */
 :root{color-scheme:dark;--bg:light-dark(#ffffff,#0c0c0f);--pane:light-dark(#f7f8fa,#111115);--elev:light-dark(#ffffff,#17171c);--ink:light-dark(#1f1f1f,#ececf1);--mute:light-dark(#5f6368,#9b9ca8);--line:light-dark(#e6e7ea,#23242a);--soft:light-dark(#eef2f8,#18191e);--hover:light-dark(#eceef2,#1d1e24);--acc:light-dark(#2f5fd0,#7aa2ff);--accink:light-dark(#ffffff,#0c0c0f);--now:#e5483a;--bad:light-dark(#b3261e,#f28b82);--shadow:0 12px 40px light-dark(rgb(0 0 0/.18),rgb(0 0 0/.6));--hour:64px;--hline:light-dark(#d6d8dd,#30323a);--gut:56px}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}:root[data-theme=system]{color-scheme:light dark}
 :root:not([data-accent]),:root[data-accent=violett]{--acc:light-dark(#6d28d9,#a78bfa)}:root[data-accent=magenta]{--acc:light-dark(#c0177c,#ff5fc0)}
@@ -28,16 +22,6 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,system-u
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.app{display:grid;height:100%;grid-template-columns:56px 280px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"rail side top" "rail side main"}
-.app.noside{grid-template-columns:56px 0 minmax(0,1fr)}
-.app.noside .side{display:none}
-.rail{grid-area:rail;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--pane);border-right:1px solid var(--line)}
-.rail .logo{margin-bottom:10px}
-.rail button{width:40px;height:40px;border:0;border-radius:10px;background:transparent;color:var(--mute);display:grid;place-items:center}
-.rail button:hover:not(:disabled){background:var(--hover);color:var(--ink)}
-.rail button[aria-current=page]{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc)}
-.rail button:disabled{opacity:.4;cursor:default}
-.rail .sp{flex:1}
 .top{grid-area:top;display:flex;flex-wrap:wrap;align-items:center;gap:8px 6px;padding:10px 12px;border-bottom:1px solid var(--line)}
 .ib{display:inline-grid;place-items:center;width:40px;height:40px;border:0;border-radius:50%;background:transparent;color:var(--mute)}
 .ib:hover{background:var(--hover);color:var(--ink)}
@@ -52,16 +36,7 @@ button{cursor:pointer}
 .seg button{min-height:38px;padding:0 10px;border:0;background:transparent;font-weight:500}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc)}
-.side{grid-area:side;overflow:auto;padding:12px 12px 24px 14px;display:flex;flex-direction:column;gap:18px;background:var(--pane);border-right:1px solid var(--line)}
-.side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px}
-.side-head b{font-size:17px;font-weight:600;padding-left:6px}
-.side>*{flex-shrink:0}
-.tasks-slot{flex:none;display:flex;flex-direction:column;gap:8px}
-.t-head{display:flex;align-items:center;gap:8px;padding-left:6px}
-.t-head b{font-size:14px;font-weight:600}
-.t-count{font-size:12px;color:var(--mute);flex:1}
 .ib.sm{width:32px;height:32px;border-radius:8px}
-.t-lists{display:flex;flex-wrap:wrap;gap:4px}
 .pill{min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--line);background:var(--bg);font-size:13px}
 .pill[aria-selected=true]{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-color:color-mix(in srgb,var(--acc) 40%,var(--line));color:var(--acc);font-weight:600}
 .pill.add{color:var(--mute);border-style:dashed}
@@ -74,35 +49,7 @@ button{cursor:pointer}
 .wd input:checked+span{background:color-mix(in srgb,var(--acc) 14%,var(--bg));border-color:var(--acc);color:var(--acc);font-weight:600}
 .wd input:focus-visible+span{outline:2px solid var(--acc);outline-offset:2px}
 .plist li small{color:var(--mute);font-size:12px;white-space:nowrap}
-.pill-form input{min-height:28px;border-radius:14px;border:1px solid var(--acc);padding:0 10px;font-size:13px;width:140px;background:var(--bg)}
-.t-add input{width:100%;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:14px}
-.t-add input:focus{border-color:var(--acc);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
-.t-tools{display:flex;gap:6px;align-items:center}
-.t-tools input[type=search]{flex:1;min-height:32px;border:1px solid var(--line);border-radius:8px;padding:0 8px;font-size:13px;background:var(--bg)}
-.t-tools select{min-height:32px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:var(--bg);max-width:92px}
-.t-done{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mute);white-space:nowrap}
-.t-note{margin:0;font-size:12px;color:var(--bad)}
-.t-list{list-style:none;margin:0;padding:0;overflow:auto;max-height:42vh}
-.task{display:flex;gap:10px;align-items:flex-start;padding:8px 6px;border-radius:8px;cursor:grab;touch-action:none;user-select:none}
-.task:hover{background:var(--hover)}
-.task.dragging{opacity:.4}
-.tchk{flex:none;width:20px;height:20px;margin-top:1px;border-radius:50%;border:2px solid var(--mute);background:transparent;padding:0;display:grid;place-items:center}
-.tchk:hover{border-color:var(--acc)}
-.task.done .tchk{background:var(--acc);border-color:var(--acc)}
-.task.done .tchk::after{content:"";width:5px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
-.tbody{display:grid;gap:2px;min-width:0}
-.ttl{font-size:14px;overflow-wrap:anywhere}
-.task.done .ttl{text-decoration:line-through;color:var(--mute)}
-.tmeta{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:12px;color:var(--mute)}
-.tmeta .late{color:var(--bad);font-weight:600}
-.tmeta .today{color:var(--acc);font-weight:600}
-.tmeta .plan{color:#1e7d4f;font-weight:600}
-.prio{font-weight:700;color:var(--mute)}
-.prio.p3{color:var(--bad)}
-.prio.p2{color:#c26401}
-.t-empty{font-size:13px;color:var(--mute);padding:8px 6px;list-style:none}
 .tghost{position:fixed;z-index:50;pointer-events:none;padding:6px 10px;border-radius:8px;background:#33b679;color:#fff;font-size:13px;font-weight:600;box-shadow:var(--shadow);max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.droptarget{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 .ev.blk{background:color-mix(in srgb,var(--c) 22%,var(--bg));color:var(--ink);border-left:4px solid var(--c)}
 .ev.blk.done b{text-decoration:line-through}
 .ev.blk.done{opacity:.7}
@@ -229,11 +176,6 @@ button{cursor:pointer}
 .ag-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .ag-cal{font-size:12px;color:var(--mute);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-none{margin:0;padding:4px 10px;color:var(--mute);font-size:13px}
-.mailview{grid-area:top-start/top-start/main-end/main-end;display:none;min-width:0;min-height:0;overflow:hidden;flex-direction:column}
-.mailview>*{flex:1;min-height:0}
-.mailview>p{flex:none;margin:24px;color:var(--mute)}
-.app.mailon .mailview{display:flex}
-.app.mailon .top,.app.mailon .main{display:none}
 .frame{position:absolute;left:0;right:0;border:1.5px dashed color-mix(in srgb,var(--f) 70%,transparent);background:color-mix(in srgb,var(--f) 7%,transparent);border-radius:6px;pointer-events:none;z-index:0}
 .frame span{position:absolute;right:6px;bottom:3px;font-size:11px;font-weight:600;color:color-mix(in srgb,var(--f) 85%,var(--ink));opacity:.85}
 @media(max-width:600px){.ag{padding:8px 8px 40px}.ag-row{grid-template-columns:84px 10px minmax(0,1fr)}.ag-cal{display:none}}
@@ -288,91 +230,166 @@ button{cursor:pointer}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:light-dark(#303134,#e8eaed);color:light-dark(#fff,#202124);padding:10px 12px 10px 18px;border-radius:10px;display:flex;gap:14px;align-items:center;font-size:14px;box-shadow:var(--shadow);z-index:40;max-width:calc(100vw - 24px)}
 .toast[hidden]{display:none}
 .toast button{border:0;background:transparent;color:light-dark(#8ab4f8,#0b57d0);font-weight:600;min-height:36px;padding:0 8px;border-radius:6px}
-@media(max-width:900px){.app,.app.noside{grid-template-columns:56px minmax(0,1fr);grid-template-areas:"rail top" "rail main"}.side{display:none}.app.sideopen .side{display:flex;position:fixed;left:56px;top:0;bottom:0;width:260px;z-index:15;box-shadow:var(--shadow)}}
-@media(max-width:600px){.detail.drawer,.detail.float{top:auto!important;left:0!important;right:0;bottom:0;width:auto!important;max-height:88vh;border-radius:14px 14px 0 0}.app,.app.noside{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "main"}.rail{display:none}.app.sideopen .side{left:0}.title{font-size:18px;order:5;flex-basis:100%}:root{--gut:44px}.dh .dn{font-size:18px;width:36px;height:36px}.row{grid-template-columns:minmax(0,1fr)}.wk-all .lab{font-size:0}}
 @media(prefers-reduced-motion:no-preference){.ev,.chip{transition:box-shadow .15s}}
+
+/* Etappe 4: Navigation links mit Symbol und Text, drei Bereiche über den ganzen Bildschirm */
+.app{display:grid;height:100%;grid-template-columns:var(--navw,212px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.app.navsmall{--navw:68px}
+.nav{display:flex;flex-direction:column;gap:2px;padding:12px 10px;background:var(--pane);border-right:1px solid var(--line);min-height:0;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.brand img{flex:none}
+.nv{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--mute);font-size:15px;font-weight:500;text-align:left;white-space:nowrap}
+.nv svg{flex:none}
+.nv:hover{background:var(--hover);color:var(--ink)}
+.nv[aria-current=page]{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc);font-weight:600}
+.nav .sp{flex:1}
+.app.navsmall .nv span,.app.navsmall .brand span{display:none}
+.app.navsmall .nv{justify-content:center;padding:0}
+.app.navsmall .brand{justify-content:center;padding:4px 0 16px}
+.app.navsmall #b-fold svg{transform:scaleX(-1)}
+.area{display:none;min-width:0;min-height:0}
+.app[data-area=kalender] #calview,.app[data-area=planer] #planview,.app[data-area=mail] #mailview{display:flex}
+.side{flex:none;width:272px;overflow:auto;padding:14px 12px 24px 14px;display:flex;flex-direction:column;gap:18px;background:var(--pane);border-right:1px solid var(--line)}
+.side>*{flex-shrink:0}
+#calview.noside .side{display:none}
+.calmain{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.calmain>.main{flex:1}
+.mailview{flex-direction:column;overflow:hidden}
+.mailview>*{flex:1;min-height:0}
+.mailview>p{flex:none;margin:24px;color:var(--mute)}
+#cal-sets{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0 0 6px}
+#cal-sets select{min-height:32px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px;max-width:150px}
+.set-form input{min-height:32px;border:1px solid var(--acc);border-radius:8px;padding:0 8px;font-size:13px;background:var(--bg);width:170px}
+.fresh{font-size:12px;color:var(--mute);padding:6px 0 0 6px;margin:0}
+.fresh:empty{display:none}
+.cals .warn.linkbtn{font-size:12px;color:var(--bad);white-space:nowrap}
+.chip.due{background:color-mix(in srgb,var(--c) 16%,var(--bg));color:var(--ink);border:1px dashed color-mix(in srgb,var(--c) 75%,transparent);padding-left:20px;text-align:left;font:500 12px/20px Inter,system-ui,sans-serif}
+.chip.due::before{content:"";position:absolute;left:6px;top:5px;width:9px;height:9px;border-radius:50%;border:2px solid var(--c);box-sizing:border-box}
+.chip.due.late{color:var(--bad);border-color:var(--bad)}
+.chip.due.late::before{border-color:var(--bad)}
+.chip.due:hover{background:color-mix(in srgb,var(--c) 28%,var(--bg))}
+.ag-row.due .dot{background:transparent;border:2px solid var(--c)}
+.ag-row.due.late .ag-title{color:var(--bad)}
+.ev .grip.gtop{top:0;bottom:auto;height:6px}
+.toast{inset:auto auto 20px 50%;margin:0;border:0;overflow:visible}
+.toast:not(:popover-open){display:none}
+#d-rsvp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px}
+#d-rsvp span{margin-right:4px;color:var(--mute)}
+.glist{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:2px;font-size:14px}
+.glist li{display:flex;gap:8px;align-items:center;min-height:30px}
+.glist .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.glist small{color:var(--mute)}
+.scope{display:flex;gap:4px 14px;flex-wrap:wrap}
+.scope .chk{font-size:14px}
+.kdlg.settings{width:min(720px,calc(100vw - 32px))}
+.st-cols{grid-template-columns:minmax(0,1fr)!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.lab-list{display:grid;gap:2px;max-height:380px;overflow:auto}
+input.late{color:var(--bad);font-weight:600}
+.k-sec-body{display:flex;flex-direction:column;gap:8px}
+.dlg .k-sec-body{gap:4px}
+@media(max-width:900px){
+  .app,.app.navsmall{--navw:68px}
+  .app .nv span,.app .brand span,#b-fold{display:none}
+  .app .nv{justify-content:center;padding:0}
+  .app .brand{justify-content:center;padding:4px 0 16px}
+  .side{display:none}
+  #calview.sideopen .side{display:flex!important;position:fixed;left:68px;top:0;bottom:0;z-index:15;box-shadow:var(--shadow)}
+}
+@media(max-width:600px){
+  .app,.app.navsmall{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+  .nav{order:2;flex-direction:row;padding:4px 6px calc(4px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--line);overflow:visible;justify-content:space-around}
+  .brand,.nav .sp,#b-fold{display:none!important}
+  .app .nv{flex-direction:column;gap:2px;min-height:54px;font-size:11px;padding:4px 0;flex:1;justify-content:center}
+  .app .nv span{display:block}
+  .area{order:1}
+  #calview.sideopen .side{left:0;bottom:63px}
+  .pl.sideopen .pl-side{left:0;bottom:63px}
+  .detail.drawer,.detail.float{top:auto!important;left:0!important;right:0;bottom:0;width:auto!important;max-height:88vh;border-radius:14px 14px 0 0}
+  .title{font-size:18px;order:5;flex-basis:100%}
+  :root{--gut:44px}
+  .dh .dn{font-size:18px;width:36px;height:36px}
+  .row{grid-template-columns:minmax(0,1fr)}
+  .wk-all .lab{font-size:0}
+  .newbtn kbd{display:none}
+}
 </style>
+<link rel="stylesheet" href="src/planer.css">
 </head>
 <body>
-<div class="app" id="app">
-  <nav class="rail" aria-label="Bereiche">
-    <img class="logo" src="logo.svg" width="32" height="32" alt="Planer">
-    <button id="b-menu" aria-label="Seitenleiste ein- oder ausblenden" title="Seitenleiste"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v12h4V6zm6 0v12h8V6z"/></svg></button>
-    <button id="r-cal" aria-current="page" aria-label="Kalender" title="Kalender (G)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zm-2 7v10h14V9zm2 2h4v4H7z"/></svg></button>
-    <button id="r-tasks" aria-label="Neue Aufgabe" title="Neue Aufgabe (Q)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M9.5 16.2 5.8 12.5l1.4-1.4 2.3 2.3 6.3-6.3 1.4 1.4zM4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h14V5z"/></svg></button>
-    <button id="r-mail" aria-current="false" aria-label="Mail" title="Mail (G)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 3.2V17h14V8.2l-7 4.7zM6.4 7l5.6 3.7L17.6 7z"/></svg></button>
+<div class="app" id="app" data-area="kalender">
+  <nav class="nav" id="nav" aria-label="Bereiche">
+    <div class="brand"><img src="logo.svg" width="30" height="30" alt=""><span>Planer</span></div>
+    <button type="button" class="nv" id="a-kalender" data-area="kalender" aria-current="page" title="Kalender"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zm-2 7v10h14V9zm2 2h4v4H7z"/></svg><span>Kalender</span></button>
+    <button type="button" class="nv" id="a-planer" data-area="planer" aria-current="false" title="Planer (B)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 4v10h2V7zm4 0v5h2V7zm4 0v8h2V7z"/></svg><span>Planer</span></button>
+    <button type="button" class="nv" id="a-mail" data-area="mail" aria-current="false" title="Mail (G)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 3.2V17h14V8.2l-7 4.7zM6.4 7l5.6 3.7L17.6 7z"/></svg><span>Mail</span></button>
     <span class="sp"></span>
-    <button id="b-keys" aria-label="Tastenkürzel" title="Tastenkürzel (?)"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm1 2v8h16V8zm1 1h2v2H5zm3 0h2v2H8zm3 0h2v2h-2zm3 0h2v2h-2zm3 0h2v2h-2zM5 12h2v2H5zm3 0h8v2H8zm9 0h2v2h-2z"/></svg></button>
-    <button id="b-settings" aria-label="Einstellungen" title="Einstellungen"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
+    <button type="button" class="nv" id="b-settings" title="Einstellungen"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg><span>Einstellungen</span></button>
+    <button type="button" class="nv" id="b-fold" aria-label="Navigation einklappen" title="Einklappen"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4h2v16H4zm14.4 3.4L17 6l-6 6 6 6 1.4-1.4L13.8 12z"/></svg><span>Einklappen</span></button>
   </nav>
-  <header class="top">
-    <button class="btn" id="b-today" title="Heute (T)">Heute</button>
-    <button class="ib" id="b-prev" aria-label="Zurück"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button>
-    <button class="ib" id="b-next" aria-label="Weiter"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4 4.6 4.6z"/></svg></button>
-    <div class="title" id="title" aria-live="polite"></div>
-    <button class="ib" id="b-reload" aria-label="Neu laden"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></button>
-    <div class="seg" role="group" aria-label="Ansicht">
-      <button id="v-tag" data-v="tag" aria-pressed="false" title="Tag (D)">Tag</button>
-      <button id="v-x" data-v="x" aria-pressed="false" title="Mehrere Tage (X oder 2 bis 9)">3 Tage</button>
-      <button id="v-woche" data-v="woche" aria-pressed="true" title="Woche (W)">Woche</button>
-      <button id="v-monat" data-v="monat" aria-pressed="false" title="Monat (M)">Monat</button>
-      <button id="v-agenda" data-v="agenda" aria-pressed="false" title="Agenda (A)">Agenda</button>
+
+  <section class="area" id="calview" aria-label="Kalender">
+    <aside class="side" id="side" aria-label="Kalenderliste">
+      <section class="mini" aria-label="Mini-Monat">
+        <header><span id="m-title"></span><span><button class="ib" id="m-prev" aria-label="Voriger Monat"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button><button class="ib" id="m-next" aria-label="Nächster Monat"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4 4.6 4.6z"/></svg></button></span></header>
+        <div class="mgrid" id="m-grid"></div>
+      </section>
+      <section class="cals">
+        <h2>Meine Kalender</h2>
+        <ul id="cal-list"><li class="ro">Wird geladen.</li></ul>
+        <div id="cal-sets"></div>
+        <p class="fresh" id="cal-fresh"></p>
+      </section>
+    </aside>
+    <div class="calmain">
+      <header class="top">
+        <button class="ib" id="b-menu" aria-label="Kalenderliste ein- oder ausblenden" title="Kalenderliste"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v12h4V6zm6 0v12h8V6z"/></svg></button>
+        <button class="btn" id="b-today" title="Heute (T)">Heute</button>
+        <button class="ib" id="b-prev" aria-label="Zurück"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button>
+        <button class="ib" id="b-next" aria-label="Weiter"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4 4.6 4.6z"/></svg></button>
+        <div class="title" id="title" aria-live="polite"></div>
+        <button class="ib" id="b-reload" aria-label="Neu laden" title="Neu laden"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></button>
+        <button class="newbtn" id="b-new" title="Neuer Termin (N)"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>Termin<kbd>N</kbd></button>
+        <div class="seg" role="group" aria-label="Ansicht">
+          <button id="v-tag" data-v="tag" aria-pressed="false" title="Tag (D)">Tag</button>
+          <button id="v-x" data-v="x" aria-pressed="false" title="Mehrere Tage (X oder 2 bis 9)">3 Tage</button>
+          <button id="v-woche" data-v="woche" aria-pressed="true" title="Woche (W)">Woche</button>
+          <button id="v-monat" data-v="monat" aria-pressed="false" title="Monat (M)">Monat</button>
+          <button id="v-agenda" data-v="agenda" aria-pressed="false" title="Agenda (A)">Agenda</button>
+        </div>
+      </header>
+      <main class="main" id="main">
+        <div class="banner" id="banner" hidden></div>
+        <div id="view" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
+      </main>
     </div>
-  </header>
+  </section>
 
-  <aside class="side" id="side" aria-label="Seitenleiste">
-    <div class="side-head"><b>Planer</b><button class="newbtn" id="b-new" title="Neuer Termin (N)"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>Termin<kbd>N</kbd></button></div>
-    <!-- Etappe 2: hier oben kommen die Planer-Aufgaben hin (Listen, Überfällig, Heute fällig) -->
-    <section class="tasks-slot" id="aufgaben" aria-label="Aufgaben" hidden></section>
-    <section class="mini" aria-label="Mini-Monat">
-      <header><span id="m-title"></span><span><button class="ib" id="m-prev" aria-label="Voriger Monat"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button><button class="ib" id="m-next" aria-label="Nächster Monat"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4 4.6 4.6z"/></svg></button></span></header>
-      <div class="mgrid" id="m-grid"></div>
-    </section>
-    <section class="cals">
-      <h2>Meine Kalender</h2>
-      <ul id="cal-list"><li class="ro">Wird geladen.</li></ul>
-    </section>
-    <div id="installSlot" class="install"></div>
-  </aside>
+  <section class="area pl" id="planview" aria-label="Planer"></section>
+  <section class="area mailview" id="mailview" aria-label="Mail"></section>
 
-  <main class="main" id="main">
-    <div class="banner" id="banner" hidden></div>
-    <div id="view" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
-  </main>
-  <section class="mailview" id="mailview" aria-label="Mail"></section>
-  <dialog class="keys" id="keys" aria-labelledby="keys-h">
-    <h2 id="keys-h">Tastenkürzel<button type="button" class="ib" id="keys-close" aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></h2>
-    <dl class="hint">
-      <dt><kbd>T</kbd></dt><dd>Heute</dd>
-      <dt><kbd>D</kbd> <kbd>W</kbd> <kbd>M</kbd></dt><dd>Tag, Woche, Monat</dd>
-      <dt><kbd>A</kbd></dt><dd>Agenda</dd>
-      <dt><kbd>X</kbd> <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Mehrere Tage</dd>
-      <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Zurück, weiter</dd>
-      <dt><kbd>N</kbd></dt><dd>Neuer Termin</dd>
-      <dt><kbd>Q</kbd></dt><dd>Neue Aufgabe</dd>
-      <dt><kbd>G</kbd></dt><dd>Mail und Kalender wechseln</dd>
-      <dt><kbd>P</kbd></dt><dd>Tag planen</dd>
-      <dt><kbd>Entf</kbd></dt><dd>Gewählten Termin löschen</dd>
-      <dt><kbd>Esc</kbd></dt><dd>Fenster schließen</dd>
-      <dt><kbd>?</kbd></dt><dd>Diese Übersicht</dd>
-    </dl>
-  </dialog>
   <aside class="detail idle" id="dlg" aria-label="Details">
   <form class="dlg" id="d-form" novalidate hidden>
-    <div class="dhead"><h2 id="d-head"><span class="dot"></span><span id="d-headtext">Termin</span></h2><button type="button" class="ib" id="d-close" aria-label="Details schließen" title="Schließen (Esc)"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
-    <div id="d-edit">
+    <div class="dhead"><h2 id="d-head"><span class="dot"></span><span id="d-headtext">Termin</span></h2><button type="button" class="ib" id="d-close" aria-label="Details schließen" title="Schließen (Esc)"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
+    <div id="d-edit" class="k-sec-body">
       <div class="fld"><input type="text" id="f-title" placeholder="Titel hinzufügen" aria-label="Titel" maxlength="500"></div>
-      <div class="fld" style="margin-top:12px"><span>Kalender</span><select id="f-cal"></select></div>
+      <div class="fld" style="margin-top:8px"><span>Kalender</span><select id="f-cal"></select></div>
       <label class="chk"><input type="checkbox" id="f-allday"> Ganztägig</label>
       <div class="row"><label class="fld"><span>Beginn</span><input type="date" id="f-sdate"></label><label class="fld" id="w-stime"><span>Uhrzeit</span><input type="time" id="f-stime" step="900"></label></div>
-      <div class="row" style="margin-top:8px"><label class="fld"><span>Ende</span><input type="date" id="f-edate"></label><label class="fld" id="w-etime"><span>Uhrzeit</span><input type="time" id="f-etime" step="900"></label></div>
-      <label class="fld" style="margin-top:12px"><span>Ort</span><input type="text" id="f-loc" maxlength="500"></label>
-      <label class="fld" style="margin-top:8px"><span>Beschreibung</span><textarea id="f-desc"></textarea></label>
+      <div class="row"><label class="fld"><span>Ende</span><input type="date" id="f-edate"></label><label class="fld" id="w-etime"><span>Uhrzeit</span><input type="time" id="f-etime" step="900"></label></div>
+      <label class="fld" id="w-repeat"><span>Wiederholen</span><select id="f-repeat"><option value="">Nicht wiederholen</option><option value="daily">Täglich</option><option value="weekdays">Werktags (Mo bis Fr)</option><option value="weekly">Wöchentlich</option><option value="monthly">Monatlich</option><option value="yearly">Jährlich</option></select></label>
+      <div class="scope" id="w-scope" role="radiogroup" aria-label="Änderung gilt für" hidden><label class="chk"><input type="radio" name="scope" id="f-scope-one" checked> Nur dieser Termin</label><label class="chk"><input type="radio" name="scope" id="f-scope-all"> Alle Termine der Serie</label></div>
+      <label class="fld" style="margin-top:4px"><span>Ort</span><input type="text" id="f-loc" maxlength="500"></label>
+      <label class="fld"><span>Beschreibung</span><textarea id="f-desc"></textarea></label>
+      <label class="fld"><span>Gäste</span><input type="text" id="f-guests" placeholder="Mail-Adressen, mit Komma getrennt" autocomplete="off"></label>
+      <ul class="glist" id="g-list" hidden></ul>
+      <label class="fld"><span>Erinnerung</span><select id="f-remind"></select></label>
+      <label class="chk" id="w-meet"><input type="checkbox" id="f-meet"> Google-Meet-Link hinzufügen</label>
       <label class="chk" id="w-notify" hidden><input type="checkbox" id="f-notify" checked> Gäste per Mail benachrichtigen</label>
     </div>
     <div id="d-view" class="view" hidden></div>
     <div id="d-confirm" hidden></div>
-    <div id="d-custom" class="custom" hidden></div>
+    <div id="d-rsvp" hidden></div>
     <p class="info" id="d-info"></p>
     <p class="err" id="d-err" role="alert"></p>
     <div class="acts" id="d-acts"></div>
@@ -380,7 +397,7 @@ button{cursor:pointer}
   </aside>
 </div>
 
-<div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="t-text"></span><button id="t-undo" hidden>Rückgängig</button></div>
+<div class="toast" id="toast" popover="manual" role="status" aria-live="polite"><span id="t-text"></span><button id="t-undo" hidden>Rückgängig</button></div>
 
 <script type="module" src="src/app.js"></script>
 </body>

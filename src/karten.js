@@ -253,6 +253,41 @@ export function dropOnDay(card, key, grab = 0) {
   return patch;
 }
 
+// ---------- Wiederkehrende Karten ----------
+export const REPEATS = [["", "Nicht wiederholen"], ["daily", "Täglich"], ["weekdays", "Werktags"], ["weekly", "Wöchentlich"], ["monthly", "Monatlich"], ["yearly", "Jährlich"]];
+
+/** Nächster Termin einer wiederkehrenden Karte nach dem Tag key. */
+export function nextDue(key, repeat) {
+  if (repeat === "daily") return z.addDays(key, 1);
+  if (repeat === "weekdays") { let k = z.addDays(key, 1); while (z.weekday(k) > 4) k = z.addDays(k, 1); return k; }
+  if (repeat === "weekly") return z.addDays(key, 7);
+  if (repeat === "monthly" || repeat === "yearly") {
+    const [y, m, d] = key.split("-").map(Number);
+    const n = repeat === "monthly" ? { y: y + Math.floor(m / 12), m: (m % 12) + 1 } : { y: y + 1, m };
+    const days = new Date(Date.UTC(n.y, n.m, 0)).getUTCDate();
+    return z.keyOf(n.y, n.m, Math.min(d, days));
+  }
+  return null;
+}
+
+/**
+ * Folgekarte, wenn eine wiederkehrende Karte erledigt wird: gleiche Angaben,
+ * Checkliste offen, Start und Fällig um einen Schritt weiter. null ohne Wiederholung.
+ */
+export function nextCard(card, id, now, today) {
+  if (!card.repeat || !REPEATS.some(([v]) => v === card.repeat)) return null;
+  const base = card.due || card.start || today;
+  const due = nextDue(base, card.repeat);
+  const shift = z.diffDays(base, due);
+  return {
+    ...card, id, createdAt: now, progress: 0, done: false, doneAt: null, block: null, parts: [], comments: [],
+    checklist: card.checklist.map((x) => ({ ...x, done: false })),
+    due: card.due ? due : null, start: card.start ? z.addDays(card.start, shift) : null,
+    ...(card.due || card.start ? {} : { due }),
+    order: card.order + 0.5,
+  };
+}
+
 // ---------- Diagramme ----------
 /** Zahlen für die Diagramme eines Plans. counts: [nicht begonnen, in Arbeit, erledigt]. */
 export function stats(cards, plan, today) {

@@ -1,0 +1,827 @@
+// Planer-Bereich (Etappe 4): Pläne, Board mit Spalten und Karten nach dem
+// Vorbild von Microsoft Planner. Wird von app.js mit initPlaner(ctx) gestartet.
+// Texte aus Speicher und Kalender kommen nur als Text in die Seite.
+import * as z from "./zeit.js";
+import * as p from "./planer.js";
+import * as k from "./karten.js";
+import { openStore } from "./speicher.js";
+import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
+import { initViews } from "./ansichten.js";
+import { initCard } from "./karte.js";
+import { initMine } from "./meintag.js";
+import { initSettings } from "./einstellungen.js";
+
+const VIEWS = [["board", "Board", "board"], ["raster", "Raster", "table"], ["zeitplan", "Zeitplan", "cal"], ["diagramme", "Diagramme", "chart"]];
+const PRIO_ICON = { 4: "bell", 3: "bang", 1: "arrowDown" };
+const FCOLS = [["#7986cb", "Lavendel"], ["#33b679", "Salbei"], ["#f6bf26", "Gelb"], ["#f4511e", "Mandarine"], ["#039be5", "Pfau"], ["#8e24aa", "Traube"], ["#616161", "Graphit"]];
+const durText = (m) => (m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? " " + (m % 60) + " Min" : ""}` : `${m} Min`);
+const field = (label, input) => h("label", { class: "fld" }, h("span", { text: label }), input);
+
+export function initPlaner(ctx) {
+  const { S, toast, fmtD } = ctx;
+  const root = document.getElementById("planview");
+  const side = h("aside", { class: "pl-side", id: "pl-side", "aria-label": "Pläne" });
+  const top = h("header", { class: "pl-top", id: "pl-top" });
+  const note = h("p", { class: "pl-note", id: "pl-note", hidden: true });
+  const body = h("div", { class: "pl-body", id: "pl-body" });
+  root.textContent = "";
+  root.append(side, h("div", { class: "pl-main" }, top, note, body));
+
+  const okRoute = (r) => (r && ["hub", "tag", "meine", "plan"].includes(r.kind)
+    ? { kind: r.kind, id: typeof r.id === "string" ? r.id : null, view: VIEWS.some(([v]) => v === r.view) ? r.view : "board" } : { kind: "hub" });
+  const T = {
+    store: null, cards: new Map(), meta: {}, loaded: false, note: "",
+    route: okRoute(ctx.pref.planRoute), group: k.GROUPS.some(([g]) => g === ctx.pref.planGroup) ? ctx.pref.planGroup : "bucket",
+    filter: k.emptyFilter(), sort: { field: "order", dir: 1 }, sched: { mode: "monat", anchor: S.today },
+    my: { list: "*", sort: "faellig", done: false, plan: ctx.pref.lastPlan || "" },
+    showDone: new Set(), drag: null, pending: false, stale: true,
+    day: { key: null, events: [], loading: false, error: false }, dayPlan: null,
+  };
+
+  // ---------- Daten ----------
+  const P = {
+    ctx, T, z, p, k, h, ico, select, popover, menu, ask, swatches, field, durText, FCOLS, views: {},
+    plans: () => (Array.isArray(T.meta.plans) ? T.meta.plans : []).filter((x) => x && typeof x.id === "string").map((x) => ({
+      ...x, name: String(x.name ?? "Plan"), color: k.PLAN_COLORS.includes(x.color) ? x.color : k.PLAN_COLORS[0],
+      buckets: (Array.isArray(x.buckets) ? x.buckets : []).filter((b) => b && typeof b.id === "string").map((b) => ({ ...b, name: String(b.name ?? "Spalte") })),
+      labels: x.labels && typeof x.labels === "object" ? x.labels : {},
+    })),
+    plan: (id) => P.plans().find((x) => x.id === id) || null,
+    cards: () => [...T.cards.values()],
+    cardsOf: (planId) => [...T.cards.values()].filter((c) => c.plan === planId),
+    card: (id) => T.cards.get(id) || null,
+    settings: () => ({ workStart: 480, workEnd: 1080, buffer: 0, defDur: 30, blockCal: "", ...(T.meta.settings || {}) }),
+    frames: () => (Array.isArray(T.meta.frames) ? T.meta.frames : []).filter((f) => f && typeof f.id === "string" && Array.isArray(f.days)),
+    fColor: (c) => (FCOLS.some(([v]) => v === c) ? c : FCOLS[0][0]),
+  };
+  const storeErr = (e) => toast(e?.code === "quota_exceeded" ? "Speicher voll: bitte erledigte Karten löschen." : "Nicht gespeichert (" + String(e?.code || "Fehler") + ").");
+
+  async function start() {
+    T.store = await openStore(window.claude);
+    T.note = T.store.note;
+    let timer = setTimeout(() => { if (!T.loaded) { T.note = "Die Karten lassen sich gerade nicht laden."; render(); } }, 10000);
+    let rawTasks = null, rawMeta = null, tSure = false, mSure = false, moving = false, schemaSeen = false;
+    const apply = () => {
+      if (rawTasks == null || rawMeta == null) return;
+      if (tSure && mSure && !moving) {
+        // Umzug aus Etappe 2 erst, wenn beide Stände vom Speicher bestätigt sind
+        const r = k.migrate(rawTasks, rawMeta, Date.now());
+        if (r.changed) {
+          const ch = new Map(r.tasks.map((t) => [t.id, t]));
+          rawTasks = rawTasks.map((t) => ch.get(t.id) || t);
+          rawMeta = r.meta;
+          moving = true;
+          T.store.setMeta(r.meta).then(() => Promise.all(r.tasks.map((t) => T.store.putTask(t))))
+            .then(() => { if (r.tasks.length) toast(`${r.tasks.length === 1 ? "Eine Aufgabe" : r.tasks.length + " Aufgaben"} aus der alten Liste in den Plan „Eingang“ übernommen.`); }, storeErr)
+            .finally(() => { moving = false; });
+        }
+      }
+      if (rawMeta.schema >= 2) schemaSeen = true;
+      T.cards = new Map(rawTasks.filter((t) => t && typeof t.id === "string").map((t) => [t.id, k.normCard(t)]));
+      T.meta = rawMeta;
+      if (rawMeta.ui && typeof rawMeta.ui === "object") ctx.applyUi(rawMeta.ui);
+      if (tSure && mSure) { T.loaded = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
+      else T.loaded = true;
+      render(); ctx.schedule();
+    };
+    T.store.onTasks((list, md) => { if (moving) return; rawTasks = list; if (!md?.fromCache) tSure = true; apply(); },
+      (e) => { clearTimeout(timer); timer = 0; T.note = "Karten: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; render(); });
+    T.store.onMeta((m, md) => {
+      // ein alter Stand ohne Pläne darf einen schon umgezogenen nicht ersetzen
+      if (moving || (schemaSeen && !(m?.schema >= 2))) return;
+      rawMeta = m || {}; if (!md?.fromCache) mSure = true; apply();
+    }, () => {});
+  }
+
+  const putCard = (c) => { T.cards.set(c.id, c); render(); ctx.schedule(); return T.store.putTask(c).catch(storeErr); };
+  P.saveMeta = (m) => { T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).catch(() => toast("Einstellungen nicht gespeichert.")); };
+  P.savePlan = (plan) => P.saveMeta({ ...T.meta, plans: P.plans().map((x) => (x.id === plan.id ? plan : x)) });
+
+  /** Karte ändern. Hält Fortschritt und „erledigt“ im Takt und zieht den Zeitblock im Kalender nach. */
+  P.patchCard = (id, patch) => {
+    const c = T.cards.get(id);
+    if (!c) return null;
+    const n = { ...c, ...patch };
+    if ("progress" in patch) { n.done = n.progress === 2; n.doneAt = n.done ? (c.done && c.doneAt) || Date.now() : null; }
+    if (n.start && n.due && z.diffDays(n.start, n.due) < 0) { if ("due" in patch) n.start = n.due; else n.due = n.start; }
+    if (JSON.stringify(n) === JSON.stringify(c)) return c;
+    putCard(n);
+    // wiederkehrende Karte: beim Erledigen die nächste anlegen
+    if (n.done && !c.done && n.repeat) {
+      const next = k.nextCard(n, p.newId(), Date.now(), S.today);
+      if (next) { putCard(k.normCard(next)); toast(`Nächste Wiederholung fällig ${dueText(next.due)}`); }
+    }
+    if (n.title !== c.title || n.done !== c.done) {
+      const b = P.blockOf(n);
+      if (b?.eventId && S.mcp && (!b.e || ctx.editable(b.e))) ctx.write("update_event", { calendarId: b.calId, eventId: b.eventId, summary: p.blockSummary(n.title, n.done) }, n.done !== c.done ? (n.done ? "Erledigt" : "Wieder offen") : "Gespeichert");
+    }
+    return n;
+  };
+  P.toggleDone = (card) => {
+    const was = card.progress;
+    const n = P.patchCard(card.id, { progress: card.done ? 0 : 2 });
+    if (n) toast(n.done ? "Erledigt" : "Wieder offen", () => P.patchCard(card.id, { progress: was }));
+  };
+  P.createCard = (init) => {
+    const plan = P.plan(init.plan);
+    if (!plan || !plan.buckets.length) return null;
+    const bucket = plan.buckets.some((b) => b.id === init.bucket) ? init.bucket : plan.buckets[0].id;
+    const last = P.cardsOf(plan.id).filter((c) => c.bucket === bucket).reduce((m, c) => Math.max(m, c.order), 0);
+    const c = k.normCard({
+      id: p.newId(), title: String(init.title || "").trim().slice(0, 500) || "(Ohne Titel)", note: String(init.note || "").slice(0, 5000),
+      plan: plan.id, bucket, order: last + k.ORDER_STEP, progress: init.progress || 0, prio: init.prio || 2,
+      start: init.start || null, due: init.due || null, durMin: init.durMin || null, labels: init.labels || [],
+      checklist: [], links: [], comments: [], createdAt: Date.now(), block: null,
+      ...(init.source && typeof init.source === "object" ? { source: init.source } : {}), ...(init.myDay ? { myDay: init.myDay } : {}),
+    });
+    ctx.pref.lastPlan = plan.id; ctx.savePref();
+    putCard(c);
+    return c;
+  };
+  P.deleteCard = async (card) => {
+    const b = P.blockOf(card);
+    const v = await ask({ title: "Karte löschen?", text: `„${card.title}“ wird gelöscht. Das lässt sich nicht rückgängig machen.`, ok: "Löschen", kind: "warn", build: b?.eventId ? (box) => {
+      const cb = h("input", { type: "checkbox", id: "kd-delblock", checked: true });
+      box.append(h("label", { class: "chk" }, cb, " Zeitblock im Kalender auch löschen"));
+      return () => ({ block: cb.checked });
+    } : null });
+    if (!v) return false;
+    T.cards.delete(card.id); render(); ctx.schedule();
+    await T.store.deleteTask(card.id).catch(() => toast("Löschen nicht gespeichert."));
+    if (b?.eventId && v.block) {
+      if (b.e) ctx.removeLocalEvent(b.e);
+      for (const x of [b, ...(Array.isArray(card.parts) ? card.parts : [])]) if (x.eventId) await ctx.write("delete_event", { calendarId: x.calId, eventId: x.eventId }, "Karte und Zeitblock gelöscht");
+    } else toast("Karte gelöscht");
+    return true;
+  };
+
+  // ---------- Zeitblöcke im Kalender ----------
+  let blockCache = null;
+  const blocks = () => {
+    if (!blockCache) { blockCache = p.findBlocks(ctx.allEvents()); queueMicrotask(() => { blockCache = null; }); }
+    return blockCache;
+  };
+  P.blocks = blocks;
+  let byIdCache = null;
+  const eventsById = () => {
+    if (!byIdCache) { byIdCache = new Map(ctx.allEvents().map((e) => [e.id, e])); queueMicrotask(() => { byIdCache = null; }); }
+    return byIdCache;
+  };
+  /** Geladener Termin des Hauptblocks: über die gespeicherte Kennung, sonst über die Markierung. */
+  const evOf = (card) => (card.block?.eventId ? eventsById().get(card.block.eventId) || null : blocks().get(card.id) || null);
+  /** Zeitblock einer Karte: aus den geladenen Terminen, sonst aus dem Merker an der Karte. */
+  P.blockOf = (card) => {
+    const e = evOf(card);
+    const real = (id) => (typeof id === "string" && !id.startsWith("neu-") ? id : null);
+    if (e) return { startMs: e.startMs, endMs: e.endMs, calId: e.calId, eventId: real(e.id) || card.block?.eventId || null, e };
+    const b = card.block;
+    return b && Number.isFinite(b.startMs) ? { startMs: b.startMs, endMs: b.endMs, calId: b.calId, eventId: b.eventId || null, e: null } : null;
+  };
+  function blockCal() {
+    const set = P.settings().blockCal;
+    if (set && S.cals.some((c) => c.id === set)) return set;
+    const pl = S.cals.find((c) => String(c.summary ?? "").trim().toLowerCase() === "planer");
+    if (pl) return pl.id;
+    const main = S.cals.find((c) => ctx.writable(c.id) && !c.id.includes("#") && !c.id.includes("@group."))
+      || S.cals.find((c) => ctx.writable(c.id)) || S.cals.find((c) => !c.id.includes("#"));
+    return main?.id || "";
+  }
+  P.blockCal = blockCal;
+  const ownBlockCal = () => String(S.cals.find((c) => c.id === blockCal())?.summary ?? "").trim().toLowerCase() === "planer";
+
+  /** Zeitblock anlegen. Hat die Karte schon einen, wird dieser verschoben statt ein zweiter angelegt (Befund 4). */
+  P.createBlock = async (card, startMs, durMin) => {
+    if (!S.mcp) { toast("Keine Verbindung zu Google Kalender."); return false; }
+    const endMs = startMs + (durMin || card.durMin || P.settings().defDur || 30) * 6e4;
+    const old = P.blockOf(P.card(card.id) || card);
+    if (old) {
+      if (!old.eventId) { toast("Der Zeitblock wird gerade noch angelegt."); return false; }
+      return moveBlock(P.card(card.id) || card, old, startMs, endMs);
+    }
+    const calId = blockCal();
+    if (!calId) { toast("Kein Kalender zum Einplanen gefunden."); return false; }
+    const input = { calendarId: calId, summary: p.blockSummary(card.title, card.done), description: p.blockDescription(card), ...z.timedInput(startMs, endMs) };
+    if (!ownBlockCal()) input.colorId = "2";
+    const fake = ctx.addLocalEvent(calId, { id: "neu-" + card.id, summary: input.summary, description: input.description, colorId: input.colorId, organizer: { self: true }, start: { dateTime: new Date(startMs).toISOString() }, end: { dateTime: new Date(endMs).toISOString() } });
+    putCard({ ...(P.card(card.id) || card), block: { calId, eventId: null, startMs, endMs, at: Date.now() } });
+    const res = await ctx.write("create_event", input, `Eingeplant: ${fmtD(z.dayKey(startMs), { weekday: "short" })} ${z.hhmm(startMs)}`, () => {
+      ctx.removeLocalEvent(fake);
+      const c = P.card(card.id);
+      if (c) putCard({ ...c, block: null });
+    });
+    const id = res?.payload?.id;
+    const c = P.card(card.id);
+    if (typeof id === "string" && c?.block) putCard({ ...c, block: { ...c.block, eventId: id } });
+    P.loadDay?.(true);
+    return !!res;
+  };
+  async function moveBlock(card, old, startMs, endMs) {
+    const input = { calendarId: old.calId, eventId: old.eventId, ...z.timedInput(startMs, endMs) };
+    if (old.e) ctx.moveLocalEvent(old.e, startMs, endMs);
+    putCard({ ...card, block: { calId: old.calId, eventId: old.eventId, startMs, endMs, at: Date.now() } });
+    const res = await ctx.write("update_event", input, `Verschoben: ${fmtD(z.dayKey(startMs), { weekday: "short" })} ${z.hhmm(startMs)}`, () => {
+      const c = P.card(card.id);
+      if (c) putCard({ ...c, block: { ...c.block, startMs: old.startMs, endMs: old.endMs } });
+    });
+    P.loadDay?.(true);
+    return !!res;
+  }
+  /** Weitere Teile einer geteilten Aufgabe als eigene Termine mit derselben Kennung. */
+  P.addPart = async (card, startMs, endMs) => {
+    const calId = P.card(card.id)?.block?.calId || blockCal();
+    const input = { calendarId: calId, summary: p.blockSummary(card.title, card.done), description: p.blockDescription(card), ...z.timedInput(startMs, endMs) };
+    if (!ownBlockCal()) input.colorId = "2";
+    const res = await ctx.write("create_event", input, `Weiterer Teil: ${fmtD(z.dayKey(startMs), { weekday: "short" })} ${z.hhmm(startMs)}`);
+    const id = res?.payload?.id;
+    const c = P.card(card.id);
+    if (c && typeof id === "string") putCard({ ...c, parts: [...(c.parts || []), { calId, eventId: id, startMs, endMs }] });
+  };
+  P.removeBlock = async (card) => {
+    const b = P.blockOf(card);
+    const c = P.card(card.id);
+    const parts = Array.isArray(c?.parts) ? c.parts : [];
+    if (c) putCard({ ...c, block: null, parts: [] });
+    if (b?.e) ctx.removeLocalEvent(b.e);
+    // auch ohne geladenen Termin über die gespeicherte Kennung löschen (Befund 3)
+    for (const x of [b, ...parts]) if (x?.eventId && x.calId) await ctx.write("delete_event", { calendarId: x.calId, eventId: x.eventId }, "Aus dem Kalender genommen");
+    P.loadDay?.(true);
+  };
+  /** Nächste freie Lücke für eine Karte (heute, sonst morgen): Startzeit oder null. */
+  P.suggestSlot = async (card, durMin) => {
+    const st = P.settings();
+    for (const key of [S.today, z.addDays(S.today, 1)]) {
+      const busy = p.busyFrom(await ctx.dayEvents(key));
+      const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: [{ ...card, durMin: durMin || card.durMin, blocked: false, done: false, due: key, prio: 4 }], workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames() });
+      if (r.plan.length) return r.plan[0].startMs;
+    }
+    return null;
+  };
+
+  /** Aufruf aus app.js, wenn ein Termin gelöscht wurde. */
+  function onEventDeleted(e) {
+    const c = P.card(p.taskIdOf(e.raw));
+    if (!c) return;
+    if (c.block && (c.block.eventId === e.id || !c.block.eventId)) putCard({ ...c, block: null });
+    else if ((c.parts || []).some((x) => x.eventId === e.id)) putCard({ ...c, parts: c.parts.filter((x) => x.eventId !== e.id) });
+  }
+  /** Aus app.js: ein Zeitblock wurde im Kalender verschoben oder gedehnt. Die Karte merkt sich die neue Zeit (Befund 1). */
+  function onEventMoved(e, next) {
+    const c = P.card(p.taskIdOf(e.raw));
+    if (!c || next.startMs == null) return;
+    if (c.block && (c.block.eventId === e.id || !c.block.eventId)) putCard({ ...c, block: { ...c.block, calId: e.calId, eventId: e.id, startMs: next.startMs, endMs: next.endMs, at: Date.now() } });
+    else if ((c.parts || []).some((x) => x.eventId === e.id)) putCard({ ...c, parts: c.parts.map((x) => (x.eventId === e.id ? { ...x, startMs: next.startMs, endMs: next.endMs } : x)) });
+  }
+  /**
+   * Aus app.js nach neuen Kalenderdaten. Ein Block, der in der Ansicht fehlt,
+   * wird nicht mehr einfach gelöst: erst bei Google gezielt nachsehen (Befunde 1, 2, 22).
+   * Gefunden: Zeit übernehmen. Sicher weg: Verknüpfung lösen.
+   */
+  const checked = new Map();
+  function onEvents() {
+    blockCache = null;
+    if (!T.loaded || !S.mcp) return;
+    byIdCache = null;
+    for (const t of T.cards.values()) {
+      const bl = t.block;
+      const e = bl?.eventId ? evOf(t) : null;
+      if (e && (e.startMs !== bl.startMs || e.endMs !== bl.endMs || e.calId !== bl.calId)) {
+        // in Google verschoben (auch von einem anderen Gerät): Zeit an der Karte nachziehen
+        putCard({ ...t, block: { ...bl, calId: e.calId, eventId: e.id, startMs: e.startMs, endMs: e.endMs } });
+        continue;
+      }
+      if (!bl || e || !bl.eventId || ctx.isHidden(bl.calId)) continue;
+      const d = S.data.get(bl.calId);
+      if (!d || d.error || d.partial || !ctx.covers(bl.calId, bl.startMs) || Date.now() - (bl.at || 0) < 90000) continue;
+      if (Date.now() - (checked.get(t.id) || 0) < 5 * 6e4) continue;
+      checked.set(t.id, Date.now());
+      ctx.lookupEvent(bl.calId, bl.eventId).then((r) => {
+        const c = P.card(t.id);
+        if (!c?.block || c.block.eventId !== bl.eventId) return;
+        if (r.state === "gone") putCard({ ...c, block: null });
+        else if (r.state === "found") putCard({ ...c, block: { ...c.block, startMs: r.e.startMs, endMs: r.e.endMs, at: Date.now() } });
+      });
+    }
+    P.loadDay?.(false);
+    render();
+  }
+
+  // ---------- Pläne ----------
+  function editPlan(plan) {
+    return ask({ title: plan ? "Plan bearbeiten" : "Neuer Plan", ok: plan ? "Speichern" : "Anlegen", build: (box) => {
+      const name = h("input", { type: "text", id: "plan-name", maxlength: "60", placeholder: "zum Beispiel Bachelorarbeit", value: plan?.name || "" });
+      const sw = swatches(k.PLAN_COLORS, plan?.color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length]);
+      box.append(field("Name", name), h("div", { class: "fld" }, h("span", { text: "Farbe" }), sw.el));
+      return () => (name.value.trim() ? { name: name.value.trim(), color: sw.get() } : null);
+    } }).then((v) => {
+      if (!v) return null;
+      if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
+      const made = createPlan(v.name, v.color);
+      go({ kind: "plan", id: made.id, view: "board" });
+      return made;
+    });
+  }
+  function createPlan(name, color) {
+    const plan = { id: p.newId().replace(/^t/, "p"), name, color: color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length], buckets: [{ id: p.newId().replace(/^t/, "b"), name: "To do" }], labels: {}, createdAt: Date.now() };
+    P.saveMeta({ ...T.meta, plans: [...P.plans(), plan], schema: 2 });
+    return plan;
+  }
+  async function deletePlan(plan) {
+    const cards = P.cardsOf(plan.id);
+    const n = cards.length;
+    const ok = await ask({ title: "Plan löschen?", text: `„${plan.name}“ wird gelöscht${n ? (n === 1 ? ", mit seiner einen Karte" : `, mit seinen ${n} Karten`) : ""}. Das lässt sich nicht rückgängig machen.${cards.some((c) => c.block) ? " Zeitblöcke im Kalender bleiben stehen." : ""}`, ok: "Löschen", kind: "warn" });
+    if (!ok) return;
+    for (const c of cards) T.cards.delete(c.id);
+    go({ kind: "hub" });
+    await Promise.all(cards.map((c) => T.store.deleteTask(c.id))).catch(() => toast("Nicht alle Karten ließen sich löschen."));
+    await P.saveMeta({ ...T.meta, plans: P.plans().filter((x) => x.id !== plan.id) });
+    toast("Plan gelöscht");
+  }
+  function editLabels(plan) {
+    ask({ title: "Labels benennen", ok: "Fertig", build: (box) => {
+      box.append(h("p", { class: "info", text: "25 Farben je Plan. Ein Name macht das Label auf der Karte lesbar." }), P.labelList(() => P.plan(plan.id), null));
+      return () => true;
+    } });
+  }
+  P.editPlan = editPlan;
+
+  // ---------- Wege im Planer ----------
+  const sameRoute = (a, b) => a.kind === b.kind && (a.kind !== "plan" || a.id === b.id);
+  function go(route) {
+    const r = okRoute(route);
+    if (r.kind === "plan" && T.route.kind === "plan" && r.id !== T.route.id) T.filter = { ...k.emptyFilter(), q: "" };
+    if (r.kind !== T.route.kind) T.filter = k.emptyFilter();
+    T.route = r;
+    ctx.pref.planRoute = r; ctx.savePref();
+    root.classList.remove("sideopen");
+    closePopover();
+    top.dataset.sig = "";
+    if (r.kind === "tag") P.loadDay?.(false);
+    render();
+  }
+  P.go = go;
+
+  let raf = 0;
+  function render() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderNow(); P.refreshCard?.(); }); }
+  P.render = render;
+  function renderNow() {
+    if (!ctx.isArea("planer")) { T.stale = true; return; }
+    if (T.drag) { T.pending = true; return; }
+    T.stale = false;
+    if (T.route.kind === "plan" && T.loaded && !P.plan(T.route.id)) T.route = { kind: "hub" };
+    renderSide(); renderTop(); renderBody();
+  }
+
+  function renderSide() {
+    const open = P.cards().filter((c) => !c.done);
+    const dueNow = open.filter((c) => c.due && z.diffDays(S.today, c.due) <= 0);
+    const item = (route, icon, name, n, cls, id) => h("button", { type: "button", class: "ps", id, "aria-current": sameRoute(route, T.route) ? "page" : null, onclick: () => go(route) },
+      icon, h("span", { class: "nm", text: name }), n ? h("span", { class: "n" + (cls ? " " + cls : ""), text: String(n) }) : null);
+    const view = T.route.kind === "plan" ? T.route.view : "board";
+    const keep = side.scrollTop;
+    side.textContent = "";
+    side.append(
+      item({ kind: "hub" }, ico("home"), "Übersicht", 0, "", "ps-hub"),
+      item({ kind: "tag" }, ico("sun"), "Mein Tag", dueNow.length, dueNow.some((c) => k.isLate(c, S.today)) ? "late" : "", "ps-tag"),
+      item({ kind: "meine" }, ico("tasks"), "Meine Aufgaben", open.length, "", "ps-meine"),
+      h("h2", {}, "Pläne", h("button", { type: "button", class: "ib sm", "aria-label": "Neuer Plan", title: "Neuer Plan", onclick: () => editPlan(null) }, ico("plus"))),
+      ...P.plans().map((pl) => item({ kind: "plan", id: pl.id, view }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name, open.filter((c) => c.plan === pl.id).length)),
+      T.loaded && !P.plans().length ? h("button", { type: "button", class: "ps add", onclick: () => editPlan(null) }, ico("plus"), h("span", { class: "nm", text: "Neuer Plan" })) : "",
+    );
+    side.scrollTop = keep;
+  }
+
+  const toggleSide = () => { if (matchMedia("(max-width: 900px)").matches) root.classList.toggle("sideopen"); else { root.classList.toggle("noside"); ctx.pref.planSide = root.classList.contains("noside") ? 0 : 1; ctx.savePref(); } };
+  if (ctx.pref.planSide === 0) root.classList.add("noside");
+
+  function searchBox() {
+    return h("label", { class: "pl-search" }, ico("search", 16), h("input", { type: "search", id: "pl-q", placeholder: "Suchen", "aria-label": "Karten suchen", value: T.filter.q,
+      oninput: (ev) => { T.filter.q = ev.target.value; renderBody(); } }));
+  }
+  function filterBtn(withLabels) {
+    const n = k.filterCount(T.filter);
+    const b = h("button", { type: "button", class: "tb" + (n ? " on" : ""), id: "pl-filter", "aria-haspopup": "dialog", onclick: () => openFilter(b, withLabels) }, ico("filter", 16), "Filter", n ? h("span", { class: "badge", text: String(n) }) : null);
+    return b;
+  }
+  function openFilter(btn, withLabels) {
+    const plan = withLabels ? P.plan(T.route.id) : null;
+    popover(btn, (box) => {
+      const group = (title, key, opts) => {
+        box.append(h("h3", { text: title }));
+        for (const [v, name, color] of opts) {
+          box.append(h("label", { class: "opt" }, h("input", { type: "checkbox", id: `flt-${key}-${v}`, checked: T.filter[key].includes(v), onchange: (ev) => {
+            T.filter[key] = ev.target.checked ? [...T.filter[key], v] : T.filter[key].filter((x) => x !== v);
+            top.dataset.sig = ""; renderBody(); badge();
+          } }), color ? h("i", { class: "pdot", style: { "--c": color } }) : null, name));
+        }
+      };
+      const badge = () => { const n = k.filterCount(T.filter); btn.classList.toggle("on", n > 0); btn.querySelector(".badge")?.remove(); if (n) btn.append(h("span", { class: "badge", text: String(n) })); };
+      group("Fällig", "dues", k.DUE_GROUPS);
+      group("Priorität", "prios", k.PRIO_ORDER.map((v) => [v, k.PRIOS[v]]));
+      group("Fortschritt", "progress", k.PROGRESS.map((n, i) => [i, n]));
+      if (plan) {
+        const used = new Set(P.cardsOf(plan.id).flatMap((c) => c.labels));
+        for (const key of Object.keys(plan.labels)) if (plan.labels[key]) used.add(+key);
+        group("Label", "labels", [...[...used].sort((a, b) => a - b).map((i) => [i, k.labelName(plan, i), k.LABEL_COLORS[i][0]]), [-1, "Ohne Label"]]);
+      }
+      box.append(h("div", { class: "pop-foot" }, h("button", { type: "button", class: "linkbtn", id: "flt-reset", onclick: () => { T.filter = { ...k.emptyFilter(), q: T.filter.q }; for (const c of box.querySelectorAll("input")) c.checked = false; renderBody(); badge(); } }, "Zurücksetzen")));
+    }, { align: "right" });
+  }
+
+  function renderTop() {
+    const r = T.route;
+    const plan = r.kind === "plan" ? P.plan(r.id) : null;
+    // nur neu bauen, wenn sich etwas an der Kopfzeile geändert hat (sonst verliert die Suche beim Tippen den Fokus)
+    const sig = JSON.stringify([r, plan?.name, plan?.color, T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.()]);
+    if (top.dataset.sig === sig) return;
+    top.dataset.sig = sig;
+    top.textContent = "";
+    top.append(h("button", { type: "button", class: "ib", id: "pl-menu", "aria-label": "Liste der Pläne ein- oder ausblenden", title: "Pläne", onclick: toggleSide }, ico("menu", 20)));
+    if (r.kind === "hub") {
+      top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Planer" })), h("span", { class: "sp" }),
+        h("button", { type: "button", class: "btn pri", id: "pl-newplan", onclick: () => editPlan(null) }, "Neuer Plan"));
+    } else if (r.kind === "tag") {
+      top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Mein Tag" }), h("small", { text: fmtD(S.today, { weekday: "long", day: "numeric", month: "long" }) })), h("span", { class: "sp" }));
+      P.views.tagTop?.(top);
+    } else if (r.kind === "meine") {
+      top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Meine Aufgaben" })), h("span", { class: "sp" }), searchBox(), filterBtn(false));
+    } else if (plan) {
+      const more = h("button", { type: "button", class: "ib", id: "pl-planmenu", "aria-label": "Plan bearbeiten", title: "Plan bearbeiten", "aria-haspopup": "menu", onclick: () => menu(more, [
+        { label: "Umbenennen und Farbe", icon: "edit", id: "pm-edit", run: () => editPlan(plan) },
+        { label: "Labels benennen", icon: "flag", id: "pm-labels", run: () => editLabels(plan) },
+        "sep",
+        { label: "Plan löschen", icon: "trash", kind: "warn", id: "pm-del", run: () => deletePlan(plan) },
+      ]) }, ico("more", 20));
+      top.append(h("h1", { class: "pl-title" }, h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name })), more,
+        h("div", { class: "seg", role: "group", "aria-label": "Ansicht" }, VIEWS.map(([v, name, icon]) => h("button", { type: "button", id: "pv-" + v, "aria-pressed": String(r.view === v), onclick: () => go({ ...r, view: v }) }, ico(icon, 16), name))),
+        h("span", { class: "sp" }), searchBox(), filterBtn(true));
+      if (r.view === "board") top.append(h("label", { class: "tb" }, "Gruppieren:", select({ id: "pl-group", "aria-label": "Gruppieren nach", onchange: (ev) => { T.group = ev.target.value; ctx.pref.planGroup = T.group; ctx.savePref(); render(); } }, k.GROUPS, T.group)));
+    }
+  }
+
+  function renderBody() {
+    const a = document.activeElement;
+    const typing = a && body.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && /^(text|search|url)$/.test(a.type))) && a.value !== a.defaultValue;
+    if (typing) { T.pending = true; return; }
+    const fk = a && body.contains(a) ? a.dataset.fk : null;
+    const scroll = [...body.querySelectorAll("[data-sk]")].map((n) => [n.dataset.sk, n.scrollLeft, n.scrollTop]);
+    body.textContent = "";
+    note.hidden = !T.note; note.textContent = T.note;
+    const r = T.route;
+    if (!T.loaded) body.append(h("p", { class: "m-empty", text: T.note ? "Die Karten sind gerade nicht erreichbar." : "Wird geladen." }));
+    else if (r.kind === "hub") renderHub();
+    else if (r.kind === "tag") P.views.tag(body);
+    else if (r.kind === "meine") P.views.meine(body);
+    else {
+      const plan = P.plan(r.id);
+      if (plan) ({ board: renderBoard, raster: P.views.raster, zeitplan: P.views.zeitplan, diagramme: P.views.diagramme })[r.view](body, plan);
+    }
+    for (const [sk, l, t] of scroll) { const n = body.querySelector(`[data-sk="${CSS.escape(sk)}"]`); if (n) { n.scrollLeft = l; n.scrollTop = t; } }
+    if (fk) body.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus({ preventScroll: true });
+  }
+  P.renderBody = renderBody;
+  body.addEventListener("focusout", () => { if (T.pending) setTimeout(() => { if (T.pending && !T.drag) { T.pending = false; render(); } }, 0); });
+
+  // ---------- Übersicht ----------
+  function renderHub() {
+    const plans = P.plans();
+    const box = h("div", { class: "hub" });
+    if (!plans.length) {
+      box.append(h("div", { class: "hub-empty" },
+        h("h2", { text: "Noch kein Plan" }),
+        h("p", { text: "Ein Plan sammelt Karten in Spalten, zum Beispiel für ein Projekt oder einen Lebensbereich. Er startet mit der Spalte „To do“." }),
+        h("button", { type: "button", class: "btn pri", id: "hub-new", onclick: () => editPlan(null) }, "Neuer Plan")));
+      body.append(box);
+      return;
+    }
+    const all = P.cards(), open = all.filter((c) => !c.done);
+    const late = open.filter((c) => k.isLate(c, S.today)).length, today = open.filter((c) => c.due === S.today).length;
+    const tile = (route, color, title, meta, share, id) => h("button", { type: "button", class: "tile", id, style: { "--c": color }, onclick: () => go(route) },
+      h("b", {}, title), h("span", { class: "tm" }, meta), share == null ? null : h("span", { class: "bar", title: `${Math.round(share * 100)} % erledigt` }, h("i", { style: { width: `${Math.round(share * 100)}%` } })));
+    const lateBit = (n) => (n ? [" · ", h("span", { class: "late", text: `${n} überfällig` })] : []);
+    box.append(h("div", { class: "tiles" },
+      tile({ kind: "tag" }, "var(--acc)", [ico("sun", 16), "Mein Tag"], [`${today} heute fällig`, ...lateBit(late)], null, "hub-tag"),
+      tile({ kind: "meine" }, "var(--acc)", [ico("tasks", 16), "Meine Aufgaben"], [`${open.length} offen in ${plans.length === 1 ? "einem Plan" : plans.length + " Plänen"}`], null, "hub-meine")),
+    h("h3", { text: "Pläne" }),
+    h("div", { class: "tiles" }, plans.map((pl) => {
+      const cs = all.filter((c) => c.plan === pl.id), op = cs.filter((c) => !c.done);
+      return tile({ kind: "plan", id: pl.id, view: "board" }, pl.color, [h("span", { class: "nm", text: pl.name })],
+        [cs.length ? `${op.length} offen von ${cs.length}` : "Noch keine Karten", ...lateBit(op.filter((c) => k.isLate(c, S.today)).length)], cs.length ? (cs.length - op.length) / cs.length : 0);
+    }), h("button", { type: "button", class: "tile add", id: "hub-add", onclick: () => editPlan(null) }, ico("plus"), "Neuer Plan")));
+    body.append(box);
+  }
+
+  // ---------- Karte auf dem Board und in Listen ----------
+  const dueText = (key) => { const d = z.diffDays(S.today, key); return d === 0 ? "Heute" : d === 1 ? "Morgen" : d === -1 ? "Gestern" : fmtD(key, { day: "numeric", month: "short", ...(key.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "numeric" }) }); };
+  P.dueText = dueText;
+  P.labelChip = (plan, i) => { const name = plan?.labels?.[i]; return h("span", { class: "lab" + (name ? "" : " bare"), style: { "--c": k.LABEL_COLORS[i][0] }, title: k.labelName(plan, i), text: name ? String(name) : "" }); };
+  P.checkBtn = (card, size = 12) => h("button", { type: "button", class: "kchk", "aria-pressed": String(card.done), "aria-label": card.done ? "Wieder öffnen" : "Als erledigt markieren", title: card.done ? "Wieder öffnen" : "Erledigt",
+    onclick: (ev) => { ev.stopPropagation(); P.toggleDone(P.card(card.id) || card); } }, ico("check", size));
+  P.metaRow = (card) => {
+    const m = h("div", { class: "kmeta" });
+    const bit = (cls, icon, text, title) => m.append(h("span", { class: cls, title }, icon ? ico(icon, 14) : null, text));
+    if (card.prio !== 2) bit("p" + card.prio, PRIO_ICON[card.prio], k.PRIOS[card.prio], "Priorität: " + k.PRIOS[card.prio]);
+    if (card.progress === 1) bit("prog", "half", "In Arbeit");
+    if (card.due) bit("due" + (k.isLate(card, S.today) ? " late" : card.due === S.today && !card.done ? " today" : ""), "cal", dueText(card.due), "Fällig: " + fmtD(card.due, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+    const [cd, ct] = k.checkCount(card);
+    if (ct) bit("", "list", `${cd}/${ct}`, `Checkliste: ${cd} von ${ct} erledigt`);
+    if (card.note.trim()) bit("", "note", "", "Hat eine Notiz");
+    if (card.links.length) bit("", "clip", String(card.links.length), card.links.length === 1 ? "Ein Verweis" : `${card.links.length} Verweise`);
+    if (card.comments.length) bit("", "talk", String(card.comments.length), card.comments.length === 1 ? "Ein Kommentar" : `${card.comments.length} Kommentare`);
+    const b = P.blockOf(card);
+    if (b) bit("blk", "clock", `${fmtD(z.dayKey(b.startMs), { weekday: "short" }).replace(".", "")} ${z.hhmm(b.startMs)}`, "Zeitblock im Kalender");
+    return m;
+  };
+  function cardEl(card, plan) {
+    const el = h("article", { class: "kcard" + (card.done ? " done" : ""), tabindex: "0", data: { id: card.id } });
+    if (card.labels.length) el.append(h("div", { class: "klabs" }, card.labels.map((i) => P.labelChip(plan, i))));
+    el.append(h("div", { class: "khead" }, P.checkBtn(card), h("span", { class: "kt", text: card.title || "(Ohne Titel)" })));
+    const todo = card.checklist.filter((x) => !x.done);
+    if (card.showChecklist && todo.length && !card.done) {
+      el.append(h("ul", { class: "kcl" }, todo.slice(0, 5).map((x) => h("li", {}, h("label", {}, h("input", { type: "checkbox", "aria-label": x.text,
+        onchange: () => { const c = P.card(card.id); if (c) P.patchCard(c.id, { checklist: c.checklist.map((y) => (y.id === x.id ? { ...y, done: true } : y)) }); } }), h("span", { text: x.text })))),
+      todo.length > 5 ? h("li", { class: "more", text: `${todo.length - 5} weitere` }) : null));
+    }
+    el.append(P.metaRow(card));
+    return el;
+  }
+
+  // ---------- Board ----------
+  const visible = (plan) => P.cardsOf(plan.id).filter((c) => k.matchFilter(c, T.filter, S.today));
+
+  function renderBoard(_, plan) {
+    const byBucket = T.group === "bucket";
+    const groups = k.groupCards(visible(plan), plan, T.group, S.today);
+    const board = h("div", { class: "board" + (byBucket ? " bybucket" : ""), data: { sk: "board" } });
+    for (const g of groups) board.append(column(plan, g, byBucket));
+    if (byBucket) {
+      const add = h("div", { class: "col-add" });
+      const btn = h("button", { type: "button", id: "col-add", onclick: () => {
+        const input = h("input", { type: "text", maxlength: "60", placeholder: "Name der Spalte", "aria-label": "Name der neuen Spalte", data: { fk: "newcol" } });
+        const done = (save) => { const name = input.value.trim(); input.value = ""; if (save && name) P.savePlan({ ...plan, buckets: [...plan.buckets, { id: p.newId().replace(/^t/, "b"), name }] }); else render(); };
+        input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); done(true); } else if (ev.key === "Escape") { ev.stopPropagation(); done(false); } };
+        input.onblur = () => done(true);
+        btn.replaceWith(input); input.focus();
+      } }, ico("plus"), "Spalte hinzufügen");
+      add.append(btn);
+      board.append(add);
+    }
+    body.append(board);
+  }
+
+  function column(plan, g, byBucket) {
+    const split = T.group !== "progress";
+    const open = split ? g.cards.filter((c) => !c.done) : g.cards;
+    const done = split ? g.cards.filter((c) => c.done) : [];
+    const bucket = byBucket ? plan.buckets.find((b) => b.id === g.key) : null;
+    const col = h("section", { class: "bcol", data: { g: g.key }, "aria-label": g.title });
+    const head = h("header", { class: "bcol-head" }, g.color ? h("i", { class: "cdot", style: { "--c": g.color } }) : null, h("b", { text: g.title }), h("span", { class: "n", text: String(open.length) }));
+    if (bucket) {
+      const more = h("button", { type: "button", class: "ib sm", "aria-label": `Spalte ${g.title} bearbeiten`, title: "Spalte bearbeiten", "aria-haspopup": "menu", onclick: () => {
+        const i = plan.buckets.findIndex((b) => b.id === bucket.id);
+        const moveTo = (to) => P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, i, to) });
+        menu(more, [
+          { label: "Umbenennen", icon: "edit", run: () => renameBucket(plan, bucket, head) },
+          { label: "Farbe", icon: "flag", run: () => colorBucket(plan, bucket, more) },
+          i > 0 ? { label: "Nach links", icon: "left", run: () => moveTo(i - 1) } : null,
+          i < plan.buckets.length - 1 ? { label: "Nach rechts", icon: "right", run: () => moveTo(i + 1) } : null,
+          "sep",
+          { label: "Spalte löschen", icon: "trash", kind: "warn", run: () => deleteBucket(plan, bucket) },
+        ], { align: "right" });
+      } }, ico("more"));
+      head.append(more);
+      head.ondblclick = (ev) => { if (!ev.target.closest("button")) renameBucket(plan, bucket, head); };
+    }
+    const list = h("div", { class: "bcol-list", data: { sk: "col:" + g.key } }, open.map((c) => cardEl(c, plan)));
+    col.append(head, list);
+    // Schnell anlegen unten in der Spalte. In anderen Gruppierungen bekommt die Karte gleich die Eigenschaft der Gruppe.
+    const blank = k.normCard({ id: "-" });
+    const patch = byBucket ? { bucket: g.key } : (g.key === "none" && T.group === "label" ? {} : k.dropPatch(blank, T.group, "none", g.key, S.today));
+    if (patch && !(T.group === "progress" && g.key === "2")) {
+      const input = h("input", { type: "text", maxlength: "500", placeholder: "Karte hinzufügen", "aria-label": `Karte in ${g.title} hinzufügen`, autocomplete: "off", data: { fk: "add:" + g.key } });
+      col.append(h("form", { class: "bcol-add", onsubmit: (ev) => {
+        ev.preventDefault();
+        const q = p.parseQuick(input.value, S.today);
+        input.value = "";
+        if (!q.title) return;
+        P.createCard({ ...q, plan: plan.id, ...patch, due: patch.due !== undefined ? patch.due : q.due, prio: patch.prio || q.prio });
+        requestAnimationFrame(() => { const l = body.querySelector(`[data-sk="${CSS.escape("col:" + g.key)}"]`); if (l) l.scrollTop = l.scrollHeight; });
+      } }, input));
+    } else if (!open.length) list.append(h("p", { class: "bcol-empty", text: "Keine Karten." }));
+    if (done.length) {
+      const key = T.group + ":" + g.key, shown = T.showDone.has(key);
+      const box = h("div", { class: "bcol-done" }, h("button", { type: "button", "aria-expanded": String(shown), onclick: () => { if (shown) T.showDone.delete(key); else T.showDone.add(key); render(); } }, ico(shown ? "up" : "down", 16), `Erledigt ${done.length}`));
+      if (shown) box.append(h("div", { class: "bcol-list" }, done.map((c) => cardEl(c, plan))));
+      col.append(box);
+    }
+    return col;
+  }
+
+  function renameBucket(plan, bucket, head) {
+    const b = head.querySelector("b");
+    if (!b) return;
+    const input = h("input", { type: "text", maxlength: "60", value: bucket.name, "aria-label": "Name der Spalte" });
+    let over = false;
+    const done = (save) => {
+      if (over) return; over = true;
+      const name = input.value.trim();
+      if (save && name && name !== bucket.name) P.savePlan({ ...plan, buckets: plan.buckets.map((x) => (x.id === bucket.id ? { ...x, name } : x)) }); else { input.value = input.defaultValue; render(); }
+    };
+    input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); done(true); } else if (ev.key === "Escape") { ev.stopPropagation(); done(false); } };
+    input.onblur = () => done(true);
+    b.replaceWith(input); head.querySelector(".n")?.remove();
+    input.focus(); input.select();
+  }
+  function colorBucket(plan, bucket, anchor) {
+    popover(anchor, (box, close) => {
+      const sw = swatches(k.PLAN_COLORS, bucket.color || "", { none: true });
+      sw.el.addEventListener("change", () => { close(); P.savePlan({ ...plan, buckets: plan.buckets.map((x) => (x.id === bucket.id ? { ...x, color: sw.get() || null } : x)) }); });
+      box.append(h("h3", { text: "Farbe der Spalte" }), h("div", { style: { padding: "4px 8px 8px" } }, sw.el));
+    }, { align: "right" });
+  }
+  async function deleteBucket(plan, bucket) {
+    if (plan.buckets.length < 2) { toast("Ein Plan braucht mindestens eine Spalte."); return; }
+    const i = plan.buckets.findIndex((b) => b.id === bucket.id);
+    const target = plan.buckets[i === 0 ? 1 : i - 1];
+    const cards = P.cardsOf(plan.id).filter((c) => c.bucket === bucket.id).sort(k.byOrder);
+    const ok = await ask({ title: "Spalte löschen?", text: `„${bucket.name}“ wird gelöscht.${cards.length ? ` ${cards.length === 1 ? "Die eine Karte wandert" : `Die ${cards.length} Karten wandern`} in die Spalte „${target.name}“.` : ""}`, ok: "Löschen", kind: "warn" });
+    if (!ok) return;
+    let last = P.cardsOf(plan.id).filter((c) => c.bucket === target.id).reduce((m, c) => Math.max(m, c.order), 0);
+    for (const c of cards) { last += k.ORDER_STEP; P.patchCard(c.id, { bucket: target.id, order: last }); }
+    P.savePlan({ ...plan, buckets: plan.buckets.filter((b) => b.id !== bucket.id) });
+  }
+
+  // Ziehen: Karten zwischen und in Spalten, Spalten am Kopf
+  body.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || T.route.kind !== "plan" || T.route.view !== "board") return;
+    if (ev.target.closest("button, input, select, textarea, a, label")) return;
+    const cardN = ev.target.closest(".kcard");
+    const head = !cardN && T.group === "bucket" ? ev.target.closest(".bcol-head") : null;
+    if (!cardN && !head) return;
+    const el = cardN || head.closest(".bcol");
+    const r = el.getBoundingClientRect();
+    T.drag = { kind: cardN ? "card" : "col", pid: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: ev.clientX - r.left, dy: ev.clientY - r.top, el, moved: false, id: cardN?.dataset.id, from: el.closest(".bcol").dataset.g, target: null };
+    body.setPointerCapture(ev.pointerId);
+  });
+  body.addEventListener("pointermove", (ev) => {
+    const d = T.drag;
+    if (!d || d.pid !== ev.pointerId) return;
+    if (!d.moved) {
+      if (Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 6) return;
+      d.moved = true;
+      closePopover();
+      const r = d.el.getBoundingClientRect();
+      if (d.kind === "card") {
+        d.ghost = d.el.cloneNode(true); d.ghost.classList.add("kghost"); d.ghost.style.width = `${r.width}px`;
+        d.ph = h("div", { class: "drop-ph", style: { height: `${r.height}px` } });
+        d.el.parentNode.insertBefore(d.ph, d.el);
+      } else {
+        d.ghost = h("div", { class: "tghost", text: d.el.querySelector(".bcol-head b")?.textContent || "Spalte" });
+        d.ph = h("div", { class: "col-ph" });
+      }
+      document.body.append(d.ghost);
+      d.el.classList.add("dragging");
+    }
+    const off = d.kind === "card" ? [-d.dx, -d.dy] : [12, 8];
+    d.ghost.style.left = `${ev.clientX + off[0]}px`; d.ghost.style.top = `${ev.clientY + off[1]}px`;
+    const board = body.querySelector(".board");
+    if (!board) return;
+    const br = board.getBoundingClientRect();
+    if (ev.clientX < br.left + 48) board.scrollLeft -= 18; else if (ev.clientX > br.right - 48) board.scrollLeft += 18;
+    if (d.kind === "col") {
+      const cols = [...board.querySelectorAll(":scope > .bcol")].filter((n) => n !== d.el);
+      let index = cols.findIndex((n) => { const r = n.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
+      if (index < 0) index = cols.length;
+      board.insertBefore(d.ph, index < cols.length ? cols[index] : board.querySelector(".col-add"));
+      d.target = { index };
+      return;
+    }
+    for (const c of body.querySelectorAll(".bcol.dropcol")) c.classList.remove("dropcol");
+    const col = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".bcol");
+    if (!col || !body.contains(col)) { d.target = null; return; }
+    const list = col.querySelector(".bcol-list");
+    const lr = list.getBoundingClientRect();
+    if (ev.clientY < lr.top + 32) list.scrollTop -= 12; else if (ev.clientY > lr.bottom - 32) list.scrollTop += 12;
+    if (T.group !== "bucket") {
+      d.target = { key: col.dataset.g, index: 0 };
+      col.classList.toggle("dropcol", col.dataset.g !== d.from);
+      if (d.ph.parentNode !== list) list.append(d.ph);
+      return;
+    }
+    const cards = [...list.querySelectorAll(":scope > .kcard")].filter((n) => n !== d.el);
+    let index = cards.findIndex((n) => { const r = n.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
+    if (index < 0) index = cards.length;
+    if (index < cards.length) list.insertBefore(d.ph, cards[index]); else list.append(d.ph);
+    d.target = { key: col.dataset.g, index };
+  });
+  function endDrag(ev, cancel) {
+    const d = T.drag;
+    if (!d || d.pid !== ev.pointerId) return;
+    T.drag = null;
+    try { body.releasePointerCapture(ev.pointerId); } catch { /* schon frei */ }
+    d.ghost?.remove(); d.ph?.remove(); d.el.classList.remove("dragging");
+    for (const c of body.querySelectorAll(".dropcol")) c.classList.remove("dropcol");
+    const plan = P.plan(T.route.id);
+    if (!cancel && plan) {
+      if (!d.moved) { if (d.kind === "card") P.openCard(d.id); }
+      else if (d.target && d.kind === "col") P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, plan.buckets.findIndex((b) => b.id === d.from), d.target.index) });
+      else if (d.target) dropCard(plan, d);
+    }
+    T.pending = false;
+    render();
+  }
+  function dropCard(plan, d) {
+    const card = P.card(d.id);
+    if (!card) return;
+    const { key, index } = d.target;
+    if (T.group === "bucket") {
+      const list = (k.groupCards(visible(plan), plan, "bucket", S.today).find((g) => g.key === key)?.cards || []).filter((c) => !c.done);
+      for (const { id, ...patch } of k.placeCard(list, card, index, { bucket: key })) P.patchCard(id, patch);
+    } else if (key !== d.from) {
+      const patch = k.dropPatch(card, T.group, d.from, key, S.today);
+      if (!patch) toast("Dort lässt sich die Karte nicht ablegen."); else P.patchCard(card.id, patch);
+    }
+  }
+  body.addEventListener("pointerup", (ev) => endDrag(ev, false));
+  body.addEventListener("pointercancel", (ev) => endDrag(ev, true));
+  body.addEventListener("keydown", (ev) => {
+    const cardN = ev.target.closest?.(".kcard, .mrow");
+    if (cardN && ev.target === cardN && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); P.openCard(cardN.dataset.id); }
+  });
+
+  // ---------- aus der Mail ----------
+  /** „Als Karte anlegen“ fragt nach Plan und Spalte. Löst sich erst auf, wenn die Karte angelegt ist. */
+  function createFromMail(t) {
+    return new Promise((resolve, reject) => {
+      const plans = P.plans();
+      const NEW = "+neu";
+      ask({ title: "Als Karte anlegen", ok: "Anlegen", build: (box) => {
+        const title = h("input", { type: "text", id: "mk-title", maxlength: "500", value: String(t?.title || "").slice(0, 500) });
+        const planSel = select({ id: "mk-plan" }, [...plans.map((pl) => [pl.id, pl.name]), [NEW, "Neuer Plan …"]], plans.some((x) => x.id === ctx.pref.lastPlan) ? ctx.pref.lastPlan : plans[0]?.id ?? NEW);
+        const bucketSel = h("select", { id: "mk-bucket" });
+        const newName = h("input", { type: "text", id: "mk-newplan", maxlength: "60", placeholder: "Name des neuen Plans" });
+        const wBucket = field("Spalte", bucketSel), wNew = field("Name des neuen Plans", newName);
+        const fill = () => {
+          const pl = plans.find((x) => x.id === planSel.value);
+          bucketSel.textContent = "";
+          for (const b of pl?.buckets || []) bucketSel.append(h("option", { value: b.id }, b.name));
+          wBucket.hidden = !pl; wNew.hidden = !!pl;
+        };
+        planSel.onchange = fill;
+        box.append(field("Titel", title), field("Plan", planSel), wBucket, wNew);
+        fill();
+        return () => {
+          const name = title.value.trim();
+          if (!name) return null;
+          if (planSel.value === NEW) return newName.value.trim() ? { title: name, newPlan: newName.value.trim() } : null;
+          return { title: name, plan: planSel.value, bucket: bucketSel.value };
+        };
+      } }).then((v) => {
+        if (!v) { reject(new Error("abgebrochen, keine Karte angelegt")); return; }
+        const plan = v.newPlan ? createPlan(v.newPlan).id : v.plan;
+        const url = typeof t?.source?.url === "string" && t.source.url.startsWith("https://") ? t.source.url : null;
+        const card = P.createCard({ title: v.title, note: t?.notes, plan, bucket: v.bucket, source: { kind: "mail", link: url, threadId: String(t?.source?.threadId ?? "") } });
+        if (card && url) P.patchCard(card.id, { links: [{ id: p.newId(), title: "Mail in Gmail", url }] });
+        resolve(true);
+      });
+    });
+  }
+
+  // ---------- Tasten im Planer ----------
+  function key(ev) {
+    const kk = ev.key.toLowerCase();
+    const r = T.route;
+    if (kk === "/") { document.getElementById("pl-q")?.focus(); return !!document.getElementById("pl-q"); }
+    if (kk === "n" || kk === "q") { focusQuick(); return true; }
+    if (kk === "p") { go({ kind: "tag" }); P.planDayNow?.(); return true; }
+    if (r.kind === "plan" && /^[1-4]$/.test(kk)) { go({ ...r, view: VIEWS[+kk - 1][0] }); return true; }
+    return false;
+  }
+  function focusQuick() {
+    if (!P.plans().length) { editPlan(null); return; }
+    if (T.route.kind === "plan" && T.route.view !== "board") go({ ...T.route, view: "board" });
+    else if (T.route.kind !== "plan" && T.route.kind !== "meine") go({ kind: "meine" });
+    renderNow();
+    (body.querySelector(".bcol-add input") || document.getElementById("mine-quick"))?.focus();
+  }
+
+  initCard(P); initViews(P); initMine(P); initSettings(P);
+  start();
+  render();
+  return {
+    frameWindows: (dayKey) => p.frameWindows(P.frames(), dayKey).map((w) => { const f = P.frames().find((x) => x.id === w.id); return { ...w, name: String(f?.name ?? ""), color: P.fColor(f?.color) }; }),
+    onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick,
+    /** Einstellungen der Oberfläche im Artefakt-Speicher sichern (geräteübergreifend). */
+    saveUi: (ui) => { if (T.loaded && T.store?.kind === "db") { T.meta = { ...T.meta, ui }; T.store.setMeta(T.meta).catch(() => {}); } },
+    openSettings: () => P.openSettings(),
+    openCard: (id) => P.openCard(id),
+    show: () => { T.stale = true; top.dataset.sig = ""; if (T.route.kind === "tag") P.loadDay?.(false); renderNow(); },
+    planDay: () => { go({ kind: "tag" }); P.planDayNow?.(); },
+    cardOfEvent: (e) => { const id = p.taskIdOf(e.raw); return id && T.cards.has(id) ? id : null; },
+    isBlock: (e) => !!p.taskIdOf(e.raw),
+    isDone: (e) => !!T.cards.get(p.taskIdOf(e.raw))?.done,
+    orphanInfo: (e) => (p.taskIdOf(e.raw) && !T.cards.has(p.taskIdOf(e.raw)) ? "Zeitblock einer Karte, die es nicht mehr gibt." : ""),
+    /** Offene Karten mit Fälligkeit im Zeitraum, für die Marken im Kalender. */
+    dueCards: (from, days) => P.cards().filter((c) => !c.done && c.due && z.diffDays(from, c.due) >= 0 && z.diffDays(from, c.due) < days)
+      .map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", due: c.due, late: k.isLate(c, S.today), color: P.plan(c.plan)?.color || k.PLAN_COLORS[0], plan: P.plan(c.plan)?.name || "" })),
+  };
+}

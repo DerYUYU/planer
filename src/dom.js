@@ -87,7 +87,7 @@ export function closePopover() { openPop?.close(); }
  * Aufklappfeld an einem Knopf. build(box, close) füllt es. Liegt im offenen
  * Dialog, falls der Knopf dort sitzt, sonst im Dokument.
  */
-export function popover(anchor, build, { cls = "", align = "left" } = {}) {
+export function popover(anchor, build, { cls = "", align = "left", onClose = null } = {}) {
   if (openPop?.anchor === anchor) { openPop.close(); return null; }
   openPop?.close();
   const box = h("div", { class: "pop " + cls, role: "dialog" });
@@ -101,6 +101,7 @@ export function popover(anchor, build, { cls = "", align = "left" } = {}) {
     document.removeEventListener("pointerdown", away, true);
     document.removeEventListener("keydown", key, true);
     anchor.setAttribute?.("aria-expanded", "false");
+    onClose?.();
   }
   openPop = { anchor, box, close };
   build(box, close);

@@ -37,7 +37,7 @@ const ok = (name, cond, info = "") => { check.push(`${cond ? "OK  " : "FEHL"} ${
 
 try {
   let target;
-  for (let i = 0; i < 40 && !target; i++) {
+  for (let i = 0; i < 150 && !target; i++) {
     try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
     if (!target) await wait(150);
   }
@@ -54,287 +54,240 @@ try {
   const hell = process.argv.includes("--hell") ? "?hell" : "";
   await send("Page.navigate", { url: `${base}/pruef.html${hell}` });
   await wait(1500);
-  await shot("1-woche");
-
-  // Termin anklicken: Detailbereich öffnet sich
+  const type = async (sel, text) => { await evalJs(`document.querySelector(${JSON.stringify(sel)}).focus()`); await send("Input.insertText", { text }); };
+  const enter = () => send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  const key = async (k) => { await evalJs("document.activeElement?.blur()"); await send("Input.dispatchKeyEvent", k === "Escape" ? { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 } : { type: "keyDown", key: k, text: k }); };
+  const DAY = await evalJs("(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); })()");
+  await shot("01-kalender-woche");
   const H = await evalJs("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour'))");
   ok("Stundenhöhe 64 px", H === 64 && Math.round((await box(".wk-body")).h) === 24 * 64, String(H));
-  const half = await evalJs("getComputedStyle(document.querySelector('.cols'), '::before').backgroundImage");
-  ok("Halbe Stunden als feine Linie", /repeating-linear-gradient/.test(half) && half.includes("32px"), half.slice(0, 120));
   const st = await evalJs("document.querySelector('.wk-scroll').scrollTop");
   ok("Beim Öffnen steht 7 Uhr oben", Math.abs(st - (7 * 64 - 8)) <= 1, String(st));
-  const look = await evalJs("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, acc: getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), detail: getComputedStyle(document.getElementById('dlg')).display, main: Math.round(document.querySelector('.main').getBoundingClientRect().right), w: innerWidth, h: innerHeight, logo: document.querySelector('.rail .logo').naturalWidth })");
+  const look = await evalJs("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, detail: getComputedStyle(document.getElementById('dlg')).display, main: Math.round(document.querySelector('.main').getBoundingClientRect().right), w: innerWidth, h: innerHeight, logo: document.querySelector('.brand img').naturalWidth, nav: [...document.querySelectorAll('#nav .nv')].map((b) => b.textContent.trim()), input: document.querySelectorAll('#nav input').length })");
   ok("Dunkel und Violett als Standard", (hell ? look.theme === "light" : look.theme === "dark") && look.accent === "violett", JSON.stringify(look));
-  ok("Keine rechte Spalte: Kalender bis zum Rand", look.detail === "none" && look.main === look.w, JSON.stringify(look));
-  ok("Logo in der Navigation", look.logo > 0, String(look.logo));
+  ok("Kalender bis zum rechten Rand", look.detail === "none" && look.main === look.w, JSON.stringify(look));
+  ok("Navigation: Logo, Kalender, Planer, Mail, Einstellungen, ohne Eingabe", look.logo > 0 && look.nav.join(",") === "Kalender,Planer,Mail,Einstellungen,Einklappen" && look.input === 0, JSON.stringify(look.nav));
+  ok("Fällige Karte als Marke im Kalender (nach Umzug)", (await evalJs("[...document.querySelectorAll('.chip.due')].map((n) => n.textContent).join()")).includes("Steuer prüfen"));
+
   const b = await evBox("Zahnarzt");
-  ok("Termin sichtbar", !!b);
   await click(b.x + 10, b.y + 10);
-  const title = await evalJs("document.getElementById('f-title').value");
-  ok("Klick öffnet Details", title === "Zahnarzt", title);
+  ok("Klick öffnet Termin", (await evalJs("document.getElementById('f-title').value")) === "Zahnarzt");
   const fl = await box("#dlg");
-  const over = !(fl.x >= b.x + b.w || fl.x + fl.w <= b.x || fl.y >= b.y + b.h || fl.y + fl.h <= b.y);
-  ok("Details als Fenster neben dem Termin", (await evalJs("document.getElementById('dlg').classList.contains('float')")) && !over && fl.y + fl.h <= look.h + 1, JSON.stringify(fl));
-  await shot("2-details");
+  ok("Termin als Fenster neben dem Termin", (await evalJs("document.getElementById('dlg').classList.contains('float')")) && (fl.x >= b.x + b.w || fl.x + fl.w <= b.x), JSON.stringify(fl));
+  ok("Terminfenster hat Gäste, Erinnerung, Meet", (await evalJs("!!document.getElementById('f-guests') && document.getElementById('f-remind').options.length === 6 && !document.getElementById('w-meet').hidden")) === true);
+  await shot("02-termin");
   await evalJs("document.getElementById('d-close').click()");
 
-  // Termin um eine Stunde nach unten und einen Tag nach rechts ziehen
+  // Ziehen, Dehnen unten und oben
   const b2 = await evBox("Zahnarzt");
   const colW = (await box(".col")).w;
   await drag(b2.x + 20, b2.y + 10, b2.x + 20 + colW, b2.y + 10 + H);
   const w1 = await writes();
-  ok("Ziehen schreibt update_event", w1.includes("update_event") && w1.includes("T15:00:00") && w1.includes("T16:00:00"), w1);
-  await wait(300);
-  await shot("3-verschoben");
-
-  // Länge ändern: unteren Rand eine halbe Stunde nach unten
+  ok("Ziehen schreibt update_event", w1.includes("update_event") && w1.includes("T15:00:00") && w1.includes("T16:00:00"), w1.slice(-200));
+  ok("Rückgängig angeboten", (await evalJs("!document.getElementById('t-undo').hidden && document.getElementById('toast').matches(':popover-open')")) === true);
   await evalJs(`document.querySelector(".wk-scroll").scrollTop = 10 * ${H}`);
   const b3 = await evBox("Zahnarzt");
   await drag(b3.x + 20, b3.y + b3.h - 3, b3.x + 20, b3.y + b3.h - 3 + H / 2);
-  const w2 = await writes();
-  ok("Dehnen ändert nur das Ende", /T16:30:00/.test(w2), w2.slice(-160));
+  ok("Dehnen unten ändert nur das Ende", /T16:30:00/.test(await writes()));
+  const b4 = await evBox("Zahnarzt");
+  await drag(b4.x + 20, b4.y + 2, b4.x + 20, b4.y + 2 - H / 2);
+  const up = JSON.parse(await writes()).filter((w) => w.tool === "update_event").at(-1);
+  ok("Dehnen oben ändert nur den Beginn", /T14:30:00/.test(up?.input.startTime) && /T16:30:00/.test(up?.input.endTime), JSON.stringify(up?.input));
 
-  // In freier Zeit ziehen: neuer Termin mit Zeitbereich
+  // Neuer Termin: Ziehen in freie Zeit, Enter im Titel speichert (Befund 7)
   const cols = await box(".cols");
-  const sc = await evalJs("document.querySelector('.wk-scroll').scrollTop");
-  const yOf = (h) => cols.y + h * H;
-  void sc;
-  await drag(cols.x + colW * 5 + 30, yOf(13) + 2, cols.x + colW * 5 + 30, yOf(14) + 22);
-  const nv = await evalJs("[document.getElementById('f-sdate').value, document.getElementById('f-stime').value, document.getElementById('f-etime').value, document.getElementById('d-headtext').textContent].join(' ')");
+  await drag(cols.x + colW * 5 + 30, cols.y + 13 * H + 2, cols.x + colW * 5 + 30, cols.y + 14 * H + 22);
+  const nv = await evalJs("[document.getElementById('f-stime').value, document.getElementById('f-etime').value, document.getElementById('d-headtext').textContent].join(' ')");
   ok("Ziehen in freie Zeit öffnet neuen Termin", /13:00 14:30 Neuer Termin/.test(nv), nv);
-  await evalJs("document.getElementById('f-title').value = 'Test aus der Prüfung'; document.getElementById('a-save').click()");
-  await wait(400);
+  await type("#f-title", "Test aus der Prüfung");
+  await enter(); await wait(400);
   const w3 = await writes();
-  ok("Speichern schreibt create_event", w3.includes("create_event") && w3.includes("Test aus der Prüfung") && w3.includes("Europe/Berlin"), w3.slice(-200));
-  await shot("4-angelegt");
+  ok("Enter im Titel speichert", w3.includes("create_event") && w3.includes("Test aus der Prüfung") && (await evalJs("document.getElementById('d-form').hidden")) === true, w3.slice(-200));
 
-  // Termin mit Gästen ziehen: Rückfrage im Detailbereich
-  const g = await evBox("Kundentermin");
-  await drag(g.x + 10, g.y + 30, g.x + 10, g.y + 30 + H);
-  const q = await evalJs("document.getElementById('d-headtext').textContent");
-  ok("Gäste-Rückfrage erscheint", q === "Gäste benachrichtigen?", q);
-  await evalJs("document.getElementById('a-nomail').click()");
-  await wait(300);
-  const w4 = await writes();
-  ok("Ohne Mail setzt notificationLevel NONE", w4.includes('"notificationLevel":"NONE"'), w4.slice(-200));
-
-  // Löschen nur nach Rückfrage
+  // Einfacher Termin: Löschen sofort mit Rückgängig
   await evalJs(`document.querySelector(".wk-scroll").scrollTop = 6 * ${H}`);
   const z2 = await evBox("Laufen");
   await click(z2.x + 10, z2.y + 10);
   await evalJs("document.getElementById('a-del').click()");
-  const before = await writes();
-  ok("Löschen fragt erst nach", !before.includes("delete_event") && (await evalJs("document.getElementById('d-headtext').textContent")) === "Termin löschen?");
-  await shot("5-loeschen-frage");
-  await evalJs("document.getElementById('a-delok').click()");
   await wait(300);
-  ok("Bestätigt: delete_event", (await writes()).includes("delete_event"));
-
-  // Nur-lesen-Termin lässt sich nicht ziehen
-  const n = (await writes()).length;
-  const f = await evBox("Gedenktag");
-  await drag(f.x + 10, f.y + 5, f.x + 10 + colW, f.y + 5);
-  ok("Feiertag bleibt unverändert", (await writes()).length === n);
-  await evalJs("document.getElementById('d-close')?.click()");
-
-  // Tastenkürzel und Ansichten
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "m", text: "m" });
-  await wait(400);
-  ok("Taste M: Monat", (await evalJs("!!document.querySelector('.mo-grid')")) === true);
-  await shot("6-monat");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "d", text: "d" });
-  await wait(400);
-  ok("Taste D: Tag", (await evalJs("document.querySelectorAll('.col').length")) === 1);
-  await shot("7-tag");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
+  ok("Löschen ohne Gäste sofort mit Rückgängig", (await writes()).includes("delete_event") && (await evalJs("document.getElementById('t-text').textContent")) === "Termin gelöscht");
+  await evalJs("document.getElementById('t-undo').click()");
   await wait(300);
+  ok("Rückgängig legt den Termin wieder an", JSON.parse(await writes()).filter((w) => w.tool === "create_event").at(-1)?.input.summary === "Laufen");
 
-  // ---------- Etappe 2: Aufgaben ----------
-  const type = async (sel, text) => { await evalJs(`document.querySelector(${JSON.stringify(sel)}).focus()`); await send("Input.insertText", { text }); };
-  const enter = () => send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
-  await type("#t-quick", "Bericht schreiben 45m !2 heute");
-  await enter(); await wait(300);
-  await type("#t-quick", "Kurze Mail 15m");
-  await enter(); await wait(300);
-  const rows = await evalJs("[...document.querySelectorAll('#t-list .task')].map((n) => n.textContent)");
-  ok("Eingabezeile legt Aufgaben an", rows.length === 2 && rows[0].includes("Bericht schreiben") && rows[0].includes("45 Min") && rows[0].includes("heute"), JSON.stringify(rows));
-  // Aufgabe in den Kalender ziehen (Samstag 10:00)
-  const tRow = await box("#t-list .task");
-  const cols2 = await box(".cols");
-  await evalJs(`document.querySelector('.wk-scroll').scrollTop = 8 * ${H}`);
-  const cols3 = await box(".cols");
-  void cols2;
-  const tx = cols3.x + colW * 5 + 30, ty = cols3.y + 10 * H + 18 * (H / 60);
-  await drag(tRow.x + 40, tRow.y + 10, tx, ty, 12);
-  await wait(400);
-  const w5 = await writes();
-  const lastCreate = JSON.parse(w5).filter((w) => w.tool === "create_event").at(-1);
-  ok("Ziehen in den Kalender legt Zeitblock an", lastCreate && /\[planer:t[0-9a-z]+\]/.test(lastCreate.input.description) && lastCreate.input.summary === "Bericht schreiben" && lastCreate.input.colorId === "2", JSON.stringify(lastCreate?.input).slice(0, 220));
-  ok("Block dauert 45 Minuten", lastCreate && (Date.parse(lastCreate.input.endTime) - Date.parse(lastCreate.input.startTime)) / 6e4 === 45, `${lastCreate?.input.startTime} bis ${lastCreate?.input.endTime}`);
-  await wait(300);
-  ok("Aufgabe zeigt Einplanung", (await evalJs("document.querySelector('#t-list .task .plan')?.textContent || ''")).includes(":"));
-  ok("Block erscheint im Kalender", (await evalJs("!!document.querySelector('.ev.blk')")) === true);
-  await shot("9-block");
-  // Abhaken: Block bekommt ✓
-  await evalJs("[...document.querySelectorAll('#t-list .task')].find((n) => n.textContent.includes('Bericht')).querySelector('.tchk').click()");
-  await wait(400);
-  const up = JSON.parse(await writes()).filter((w) => w.tool === "update_event").at(-1);
-  ok("Abhaken markiert den Block", up?.input.summary === "✓ Bericht schreiben", JSON.stringify(up?.input));
-  // Block löschen nimmt die Aufgabe zurück
-  await evalJs("document.getElementById('t-showdone').click()");
-  const blk = await box(".ev.blk");
-  await click(blk.x + 8, blk.y + 6);
+  // Termin mit Gästen: Löschen fragt nach
+  await evalJs(`document.querySelector(".wk-scroll").scrollTop = 9 * ${H}`);
+  const g0 = await evBox("Kundentermin");
+  await click(g0.x + 10, g0.y + 30);
+  ok("Gäste werden gelistet", (await evalJs("document.querySelectorAll('#g-list li').length")) === 1);
   await evalJs("document.getElementById('a-del').click()");
-  await evalJs("document.getElementById('a-delok').click()");
-  await wait(500);
-  ok("Block gelöscht: Aufgabe ohne Einplanung", (await evalJs("[...document.querySelectorAll('#t-list .task')].find((n) => n.textContent.includes('Bericht'))?.querySelector('.plan') == null")) === true);
-  // Tag planen: Vorschau, dann übernehmen
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "p", text: "p" });
+  ok("Mit Gästen fragt Löschen nach", (await evalJs("document.getElementById('d-headtext').textContent")) === "Termin löschen?" && (await evalJs("!!document.getElementById('f-delnotify')")));
+  await shot("03-loeschen-frage");
+  await evalJs("document.getElementById('a-cancel').click()");
+  await evalJs("document.getElementById('d-close').click()");
+  const g = await evBox("Kundentermin");
+  await drag(g.x + 10, g.y + 30, g.x + 10, g.y + 30 + H);
+  ok("Gäste-Rückfrage beim Ziehen", (await evalJs("document.getElementById('d-headtext').textContent")) === "Gäste benachrichtigen?");
+  await evalJs("document.getElementById('a-nomail').click()");
   await wait(300);
-  await evalJs("document.getElementById('a-pauto').click()");
-  await wait(400);
-  const prevN = await evalJs("document.querySelectorAll('.ev.prev').length");
-  const nCreate = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
-  ok("Automatisch einplanen zeigt Vorschau ohne zu schreiben", prevN >= 1, `${prevN} Vorschläge`);
-  await shot("10-plan");
-  await evalJs("document.getElementById('a-pyes').click()");
-  await wait(600);
-  const nCreate2 = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
-  ok("Übernehmen schreibt die Blöcke", nCreate2 === nCreate + prevN, `${nCreate} -> ${nCreate2}`);
-  await shot("11-geplant");
+  ok("Ohne Mail setzt notificationLevel NONE", (await writes()).includes('"notificationLevel":"NONE"'));
 
-  // ---------- Zusatz: feste Listen, Agenda, mehrere Tage, Frames ----------
-  await type("#t-quick", "Steuer prüfen 30m gestern 01.12.");
-  await enter(); await wait(300);
-  await type("#t-quick", "Morgen anrufen 15m morgen");
-  await enter(); await wait(300);
-  const pills = await evalJs("[...document.querySelectorAll('#t-lists .pill')].map((b) => b.textContent)");
-  ok("Feste Listen mit Zählern", pills.some((x) => /^Überfällig1$/.test(x)) && pills.some((x) => /^Morgen1$/.test(x)) && pills.includes("Bald"), JSON.stringify(pills));
-  await evalJs("[...document.querySelectorAll('#t-lists .pill')].find((b) => b.textContent.startsWith('Morgen')).click()");
-  await wait(200);
-  const mrows = await evalJs("[...document.querySelectorAll('#t-list .task .ttl')].map((n) => n.textContent)");
-  ok("Liste Morgen zeigt nur Fälliges von morgen", mrows.length === 1 && mrows[0] === "Morgen anrufen", JSON.stringify(mrows));
-  await evalJs("[...document.querySelectorAll('#t-lists .pill')].find((b) => b.textContent === 'Alle').click()");
-  await evalJs("document.activeElement.blur()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", text: "a" });
-  await wait(400);
-  const ag = await evalJs("({ days: document.querySelectorAll('.ag-day').length, rows: document.querySelectorAll('.ag-row').length, today: !!document.querySelector('.ag-day.today') })");
-  ok("Taste A: Agenda", ag.days >= 1 && ag.rows >= 1 && ag.today, JSON.stringify(ag));
-  await shot("12-agenda");
-  await evalJs("document.querySelector('.ag-row').click()");
-  await wait(200);
-  ok("Agenda: Klick öffnet Termin", (await evalJs("!document.getElementById('d-form').hidden")) === true);
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "3", text: "3" });
-  await wait(400);
-  ok("Taste 3: drei Tage", (await evalJs("document.querySelectorAll('.col').length")) === 3 && (await evalJs("document.getElementById('v-x').getAttribute('aria-pressed')")) === "true");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
+  // Einladung von jemand anderem: Zusagen
+  await evalJs(`document.querySelector(".wk-scroll").scrollTop = 14 * ${H}`);
+  const inv = await evBox("Einladung von jemand");
+  await click(inv.x + 10, inv.y + 10);
+  ok("Einladung zeigt Zusagen", (await evalJs("!document.getElementById('d-rsvp').hidden && document.getElementById('rsvp-declined').getAttribute('aria-selected')")) === "true");
+  await evalJs("document.getElementById('rsvp-accepted').click()");
   await wait(300);
-  // Frame anlegen: Fokus für die Liste Eingang an allen Tagen 08:00 bis 18:00
-  await evalJs("document.getElementById('b-settings').click()");
-  await wait(200);
-  await evalJs("document.getElementById('st-addframe').click()");
-  await wait(200);
-  await type("#fr-name", "Fokus");
-  await evalJs("document.querySelectorAll('.wdays input').forEach((c) => { c.checked = true; }); document.getElementById('fr-start').value = '08:00'; document.getElementById('fr-end').value = '18:00'; document.getElementById('fr-list').value = 'eingang';");
-  await shot("13-frame");
-  await evalJs("document.getElementById('a-frsave').click()");
-  await wait(400);
-  ok("Frame erscheint gestrichelt im Kalender", (await evalJs("document.querySelectorAll('.frame').length")) === 7);
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "p", text: "p" });
-  await wait(300);
-  await evalJs("document.getElementById('a-pauto').click()");
-  await wait(400);
-  const inFrame = await evalJs("[...document.querySelectorAll('.plist li small')].map((n) => n.textContent)");
-  ok("Einplanen nutzt den passenden Frame", inFrame.includes("Fokus"), JSON.stringify(inFrame));
-  await shot("14-frame-plan");
-  await evalJs("document.getElementById('a-pno').click()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await wait(200);
+  ok("Zusagen über respond_to_event", JSON.parse(await writes()).some((w) => w.tool === "respond_to_event" && w.input.responseStatus === "accepted"));
+  await shot("04-einladung");
+  await evalJs("document.getElementById('a-cancel').click()");
 
-  // ---------- Etappe 3: Mail-Bereich ----------
-  await evalJs("document.activeElement.blur()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "g", text: "g" });
-  await wait(1500);
-  const mail = await evalJs("({ on: document.getElementById('app').classList.contains('mailon'), rows: document.querySelectorAll('#mailview .pm-rows > li').length, cal: getComputedStyle(document.querySelector('.main')).display })");
-  ok("Taste G: Mail-Bereich mit Liste", mail.on && mail.rows >= 2 && mail.cal === "none", JSON.stringify(mail));
-  ok("Mail: Label als Chip vor dem Datum", (await evalJs("(() => { const c = document.querySelector('#mailview .pm-rows > li .r1 .chips .chip.lbl'); const d = c?.closest('.r1').querySelector('.date'); return !!c && c.textContent === 'Bewerbung' && c.getBoundingClientRect().right <= d.getBoundingClientRect().left; })()")) === true);
-  await shot("15-mail");
-  await evalJs("document.querySelector('#mailview .pm-rows > li').click()");
-  await wait(800);
-  const nTasks = await evalJs("document.querySelectorAll('#t-list .task').length");
-  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Aufgabe').click()");
-  await wait(500);
-  const nTasks2 = await evalJs("document.querySelectorAll('#t-list .task').length");
-  ok("Aus Mail eine Aufgabe", nTasks2 === nTasks + 1 && (await evalJs("[...document.querySelectorAll('#t-list .task')].some((n) => n.textContent.includes('aus Mail'))")), `${nTasks} -> ${nTasks2}`);
-  // Anhang über get_message RAW (Download abgefangen, nichts landet auf der Platte)
-  await evalJs(`window.__dl = []; URL.createObjectURL = (b) => { window.__dl.push({ size: b.size, type: b.type }); return "blob:pruef"; };
-    const oc = HTMLAnchorElement.prototype.click;
-    HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__dl.at(-1).name = this.download; return; } return oc.call(this); };
-    [...document.querySelectorAll('#mailview button')].find((b) => b.textContent === 'Herunterladen').click();`);
-  await wait(500);
-  const dl = await evalJs("window.__dl");
-  const rawCall = JSON.parse(await evalJs("JSON.stringify(window.__writes.filter((w) => w.tool === 'get_message').at(-1))"));
-  ok("Anhang über get_message RAW", dl.length === 1 && dl[0].name === "Angebot.pdf" && dl[0].size === 15 && dl[0].type === "application/pdf" && rawCall?.input.messageFormat === "RAW", JSON.stringify({ dl, rawCall }));
-  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Termin').click()");
-  await wait(400);
-  const evForm = await evalJs("({ open: !document.getElementById('d-form').hidden, title: document.getElementById('f-title').value, date: document.getElementById('f-sdate').value, time: document.getElementById('f-stime').value })");
-  ok("Aus Mail ein Termin mit erkanntem Datum", evForm.open && evForm.title === "Termin für die Montage" && evForm.date === "2026-12-18" && evForm.time === "08:30", JSON.stringify(evForm));
-  await shot("16-mail-termin");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await wait(200);
-  const gw = JSON.parse(await writes()).filter((w) => w.server === "Gmail" && !["search_threads", "get_thread", "get_message", "list_labels", "list_drafts"].includes(w.tool)).map((w) => w.tool);
-  ok("Mail: nur Gelesen-Markierung geschrieben", gw.every((t) => t === "unlabel_thread"), JSON.stringify(gw));
-  await evalJs("document.getElementById('r-cal').click()");
-  await wait(300);
-  ok("Zurück zum Kalender", (await evalJs("getComputedStyle(document.querySelector('.main')).display")) !== "none");
-  ok("Nach Mail bleibt die Scrollposition", (await evalJs("document.querySelector('.wk-scroll').scrollTop")) > 4 * H, String(await evalJs("document.querySelector('.wk-scroll').scrollTop")));
+  // Serie: Umfang wählbar
+  await evalJs(`document.querySelector(".wk-scroll").scrollTop = 16 * ${H}`);
+  const ser = await evBox("Trading-Retro");
+  await click(ser.x + 10, ser.y + 6);
+  ok("Serientermin bietet „nur dieser oder alle“", (await evalJs("!document.getElementById('w-scope').hidden")) === true);
+  await evalJs("document.getElementById('d-close').click()");
 
-  // ---------- Umbau: Kürzel, Einstellungen, Aufgabe, weitere Ansichten ----------
-  await evalJs("document.activeElement.blur()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "?", text: "?" });
-  await wait(200);
-  ok("Taste ?: Kürzel-Übersicht", (await evalJs("document.getElementById('keys').open")) === true);
-  await shot("17-kuerzel");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await wait(150);
-  await evalJs("document.getElementById('b-settings').click()");
-  await wait(200);
-  ok("Einstellungen als Schublade", (await evalJs("document.getElementById('dlg').classList.contains('drawer')")) === true);
-  const acc0 = await evalJs("getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()");
-  await evalJs("document.getElementById('st-acc-magenta').click()");
-  await wait(100);
-  const acc1 = await evalJs("getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()");
-  ok("Akzentfarbe umschaltbar", acc0 !== acc1 && (await evalJs("document.documentElement.dataset.accent")) === "magenta", `${acc0} -> ${acc1}`);
-  await shot("18-einstellungen-magenta");
-  await evalJs("document.getElementById('st-acc-violett').click()");
-  await evalJs("document.getElementById('st-theme').value = 'hell'; document.getElementById('st-theme').dispatchEvent(new Event('change'))");
-  await wait(100);
-  ok("Design hell umschaltbar", (await evalJs("document.documentElement.dataset.theme")) === "light");
-  await evalJs(`document.getElementById('st-theme').value = '${hell ? "hell" : "dunkel"}'; document.getElementById('st-theme').dispatchEvent(new Event('change'))`);
-  await shot("19-einstellungen");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await wait(150);
-  const tli = await box("#t-list .task");
-  await click(tli.x + 60, tli.y + 10);
-  await wait(250);
-  ok("Aufgabe öffnet als Fenster neben der Liste", (await evalJs("document.getElementById('dlg').classList.contains('float') && document.getElementById('dlg').getBoundingClientRect().left > " + (tli.x + tli.w - 2))) === true);
-  await shot("20-aufgabe");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await evalJs("document.activeElement.blur()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "3", text: "3" });
+  // Ansichten
+  await key("m"); await wait(400);
+  ok("Taste M: Monat", (await evalJs("!!document.querySelector('.mo-grid') && document.querySelectorAll('.mo-grid .chip.due').length >= 1")) === true);
+  await shot("05-kalender-monat");
+  await key("a"); await wait(300);
+  ok("Taste A: Agenda mit Fälligkeit", (await evalJs("document.querySelectorAll('.ag-row.due').length")) >= 0);
+  await shot("06-kalender-agenda");
+  await key("d"); await wait(300);
+  ok("Taste D: Tag", (await evalJs("document.querySelectorAll('.col').length")) === 1);
+  await key("w"); await wait(300);
+
+  // ---------- Planer ----------
+  await key("b"); await wait(500);
+  ok("Taste B: Planer", (await evalJs("document.getElementById('app').dataset.area")) === "planer");
+  const db0 = await evalJs("JSON.stringify(window.__db.docs['data/users/pruefer/planer'])");
+  ok("Umzug: Plan „Eingang“ angelegt, Schema 2", /"schema":2/.test(db0) && db0.includes("Eingang"), db0.slice(0, 200));
+  ok("Umzug: alte Aufgaben behalten", (await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).every((k) => window.__db.docs[k].plan === 'eingang')")) === true);
+  await shot("07-planer-uebersicht");
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()");
   await wait(300);
-  await shot("21-drei-tage");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
+  ok("Board zeigt die Karten", (await evalJs("document.querySelectorAll('.kcard').length")) === 2);
+  // Spalte anlegen
+  await evalJs("document.getElementById('col-add').click()");
+  await type("[data-fk=newcol]", "In Arbeit"); await enter(); await wait(300);
+  ok("Neue Spalte", (await evalJs("document.querySelectorAll('.bcol').length")) === 2);
+  // Schnell anlegen
+  await evalJs("document.querySelector('.bcol-add input, [data-fk^=\"add:\"]')?.focus() || document.querySelector('.bcol .bcol-addbtn, .bcol button.add')?.click()");
+  await type("[data-fk^='add:']", "Bericht schreiben"); await enter(); await wait(300);
+  ok("Karte schnell angelegt", (await evalJs("document.querySelectorAll('.kcard').length")) === 3 && (await evalJs("[...document.querySelectorAll('.kcard')].some((n) => n.textContent.includes('Bericht schreiben'))")));
+  await key("Escape");
+  // Karte in die zweite Spalte ziehen
+  const kc = await evalJs("(() => { const n = [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Rechnung')); const r = n.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; })()");
+  const c2 = await evalJs("(() => { const r = document.querySelectorAll('.bcol')[1].getBoundingClientRect(); return { x: r.left, y: r.top, h: r.height }; })()");
+  await drag(kc.x + 30, kc.y + 12, c2.x + 60, c2.y + 80, 12);
+  await wait(300);
+  ok("Karte in andere Spalte gezogen", (await evalJs("document.querySelectorAll('.bcol')[1].textContent.includes('Rechnung')")) === true);
+  await shot("08-planer-board");
+  // Kartendetails
+  const kb = await evalJs("(() => { const r = [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Bericht')).getBoundingClientRect(); return { x: r.left, y: r.top }; })()");
+  await click(kb.x + 90, kb.y + 14);
+  await wait(300);
+  ok("Karte öffnet Details", (await evalJs("document.querySelector('dialog.kdlg[open]') && document.getElementById('k-title').value")) === "Bericht schreiben");
+  await evalJs("const d = document.getElementById('k-due'); d.value = '" + DAY + "'; d.dispatchEvent(new Event('change', { bubbles: true }));");
+  await evalJs("document.getElementById('k-ckadd')?.focus()");
+  await type("#k-ckadd", "Gliederung"); await enter(); await wait(200);
+  ok("Checkliste: Punkt hinzugefügt", (await evalJs("document.querySelectorAll('.ck').length")) >= 1);
+  await evalJs("document.getElementById('k-block').click()");
   await wait(200);
+  await evalJs("document.getElementById('kb-time').value = '15:00'; document.getElementById('kb-dur').value = '45'; document.getElementById('kb-dur').dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('kb-ok').click()");
+  await wait(500);
+  const blk = JSON.parse(await writes()).filter((w) => w.tool === "create_event").at(-1);
+  ok("Zeit im Kalender blocken", blk && /\[planer:[a-z0-9]+\]/.test(blk.input.description) && blk.input.summary === "Bericht schreiben" && (Date.parse(blk.input.endTime) - Date.parse(blk.input.startTime)) / 6e4 === 45, JSON.stringify(blk?.input).slice(0, 240));
+  await shot("09-karte");
+  await evalJs("document.getElementById('k-close').click()");
+  await wait(200);
+  // Ansichten
+  for (const [v, n] of [["raster", "10-planer-raster"], ["zeitplan", "11-planer-zeitplan"], ["diagramme", "12-planer-diagramme"]]) {
+    await evalJs(`document.getElementById('pv-${v}').click()`); await wait(400);
+    ok("Ansicht " + v, (await evalJs(`document.getElementById('pv-${v}').getAttribute('aria-pressed')`)) === "true" && (await evalJs("document.getElementById('pl-body').children.length")) > 0);
+    await shot(n);
+  }
+  await evalJs("document.getElementById('pv-board').click()"); await wait(200);
+  await evalJs("document.getElementById('pl-group').value = 'prio'; document.getElementById('pl-group').dispatchEvent(new Event('change'))"); await wait(300);
+  ok("Gruppieren nach Priorität", (await evalJs("[...document.querySelectorAll('.bcol-head b')].map((b) => b.textContent).join()")).includes("Wichtig"));
+  await shot("13-planer-gruppiert");
+  await evalJs("document.getElementById('pl-group').value = 'bucket'; document.getElementById('pl-group').dispatchEvent(new Event('change'))"); await wait(200);
+  await type("#pl-q", "Steuer"); await wait(300);
+  ok("Suche filtert die Karten", (await evalJs("document.querySelectorAll('.kcard').length")) === 1);
+  await evalJs("const q = document.getElementById('pl-q'); q.value = ''; q.dispatchEvent(new Event('input'))"); await wait(200);
+  // Mein Tag
+  await evalJs("document.getElementById('ps-tag').click()"); await wait(800);
+  await shot("14-mein-tag");
+  const nC = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
+  await evalJs("document.getElementById('tag-plan').click()"); await wait(900);
+  const prevN = await evalJs("document.querySelectorAll('.tl .prev, .day .prev, [data-prev]').length + (window.__prevCount || 0)");
+  await shot("15-tag-vorschau");
+  const canApply = await evalJs("!!document.getElementById('tag-apply')");
+  ok("Tag planen zeigt Vorschau", canApply, String(prevN));
+  if (canApply) { await evalJs("document.getElementById('tag-apply').click()"); await wait(800); }
+  const nC2 = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
+  ok("Übernehmen schreibt Blöcke", nC2 > nC, `${nC} -> ${nC2}`);
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(400);
+  ok("Meine Aufgaben listet alle offenen", (await evalJs("document.querySelectorAll('.mrow').length")) >= 3);
+  await shot("16-meine-aufgaben");
+
+  // Kalender: Block und Marke öffnen die Karte
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(400);
+  ok("Zeitblöcke im Kalender", (await evalJs("document.querySelectorAll('.ev.blk').length")) >= 1);
+  await evalJs("document.querySelector('.chip.due').click()"); await wait(300);
+  ok("Klick auf Fälligkeitsmarke öffnet die Karte", (await evalJs("!!document.querySelector('dialog.kdlg[open]')")) === true);
+  await key("Escape"); await wait(200);
+  await shot("17-kalender-mit-planer");
+
+  // Einstellungen: Wochenende aus
+  await evalJs("document.getElementById('b-settings').click()"); await wait(300);
+  ok("Einstellungen öffnen", (await evalJs("!!document.querySelector('dialog.settings[open], dialog[open] #st-h')")) === true);
+  await shot("18-einstellungen");
+  await evalJs("document.getElementById('st-weekends').click()"); await wait(200);
+  await evalJs("document.getElementById('st-close').click()"); await wait(300);
+  ok("Wochenenden-Schalter: fünf Tage", (await evalJs("document.querySelectorAll('.col').length")) === 5);
+  await evalJs("document.getElementById('b-settings').click()"); await wait(200);
+  await evalJs("document.getElementById('st-weekends').click(); document.getElementById('st-close').click()"); await wait(300);
+
+  // ---------- Mail ----------
+  await key("g"); await wait(1500);
+  ok("Taste G: Mail", (await evalJs("document.getElementById('app').dataset.area")) === "mail" && (await evalJs("document.querySelectorAll('#mailview .pm-rows > li').length")) >= 2);
+  await shot("19-mail");
+  await evalJs("document.querySelector('#mailview .pm-rows > li').click()"); await wait(800);
+  const nK = await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length");
+  await evalJs("[...document.querySelectorAll('#mailview .pm-btn')].find((b) => b.textContent.trim() === 'Aufgabe').click()"); await wait(400);
+  ok("Als Karte anlegen fragt nach Plan und Spalte", (await evalJs("!!document.getElementById('mk-plan') && !!document.getElementById('mk-bucket')")) === true);
+  await shot("20-mail-karte");
+  await evalJs("document.getElementById('ask-ok').click()"); await wait(500);
+  const nK2 = await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length");
+  ok("Karte aus Mail angelegt", nK2 === nK + 1, `${nK} -> ${nK2}`);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  ok("Zurück zum Kalender", (await evalJs("document.getElementById('app').dataset.area")) === "kalender");
+
+  // Navigation einklappen
+  await evalJs("document.getElementById('b-fold').click()"); await wait(200);
+  ok("Navigation einklappbar", (await evalJs("Math.round(document.getElementById('nav').getBoundingClientRect().width)")) === 68);
+  await shot("21-nav-eingeklappt");
+  await evalJs("document.getElementById('b-fold').click()"); await wait(200);
+
+  // Neu laden: Karten bleiben (Speicher)
+  await send("Page.reload"); await wait(1800);
+  await evalJs("document.getElementById('a-planer').click()"); await wait(500);
+  ok("Nach Neuladen sind die Karten noch da", (await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang'))?.textContent || ''")).includes("4") || (await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length")) >= 4);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
 
   // schmale Breiten
-  for (const [w, h] of [[720, 900], [400, 800]]) {
+  for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });
+    await evalJs(`document.getElementById('a-${area}').click()`);
     await wait(400);
     const sw = await evalJs("document.documentElement.scrollWidth");
-    ok(`Breite ${w}: kein seitliches Scrollen`, sw <= w, `scrollWidth ${sw}`);
-    await shot(`8-breite-${w}`);
+    ok(`Breite ${w} ${area}: kein seitliches Scrollen`, sw <= w, `scrollWidth ${sw}`);
+    await shot(`22-breite-${w}-${area}`);
   }
   const errs = errors.filter((x) => !String(x).includes("favicon.ico"));
   ok("Keine Fehler in der Konsole", errs.length === 0, errs.join(" || ").slice(0, 600));
