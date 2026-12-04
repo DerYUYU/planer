@@ -194,6 +194,15 @@ export function mergeThread(base, extra) {
   return { ...base, subject: pick("subject"), snippet: pick("snippet"), date: pick("date"), labels: pick("labels"), unread: base.unread ?? extra.unread, senders: extra.senders.length ? extra.senders : base.senders, count: Math.max(base.count, extra.count), url: base.url || extra.url, last: extra.last?.date != null ? extra.last : base.last, messages: extra.messages.length ? extra.messages : base.messages, complete: true };
 }
 
+/**
+ * Ordnet eine Listenseite wie Gmail: neueste Nachricht des Verlaufs zuerst. search_threads liefert die
+ * Verläufe nicht nach Datum. Verläufe ohne bekanntes Datum bleiben in ihrer Reihenfolge am Ende.
+ */
+export function byNewest(threads) {
+  const newest = (t) => Math.max(-Infinity, ...[t.date, t.last?.date, ...(t.messages || []).map((m) => m.date)].filter((d) => d != null));
+  return threads.map((t) => [newest(t), t]).sort((a, b) => (b[0] === a[0] ? 0 : b[0] > a[0] ? 1 : -1)).map(([, t]) => t);
+}
+
 /** Eigene Adressen aus gesendeten Nachrichten. */
 export function myAddresses(messages) {
   const me = new Set();

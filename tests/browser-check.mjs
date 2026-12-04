@@ -1,18 +1,21 @@
-// Prüft die Seite in Edge ohne Fenster über das DevTools-Protokoll:
+// Prüft die Seite im Playwright-Testbrowser ohne Fenster über das DevTools-Protokoll
+// (nie Edge oder den Browser des Nutzers; anderer Browser über PRUEF_BROWSER):
 // lädt /pruef.html (Attrappe), klickt, zieht, macht Fotos und sammelt Fehler.
 // Aufruf: node tests/browser-check.mjs <ausgabeordner> [basis-url]
 import { spawn, execSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
-const out = process.argv[2];
+const out = resolve(process.argv[2]); // absolut, sonst legt der Browser das Profil nicht an und zeigt ein Fehlerfenster
 const base = process.argv[3] || "http://127.0.0.1:8781";
-const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const BROWSER = process.env.PRUEF_BROWSER || join(process.env.LOCALAPPDATA || "", "ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-win64/chrome-headless-shell.exe");
+if (!existsSync(BROWSER)) { console.error("Testbrowser fehlt: " + BROWSER); process.exit(1); }
 const port = 9300 + Math.floor(Math.random() * 500);
 mkdirSync(out, { recursive: true });
 const prof = join(out, "profil-" + Date.now());
-const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
-const stop = () => { try { execSync(`taskkill /PID ${edge.pid} /T /F`, { stdio: "ignore" }); } catch { /* schon weg */ } };
+mkdirSync(prof, { recursive: true });
+const proc = spawn(BROWSER, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+const stop = () => { try { execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: "ignore" }); } catch { /* schon weg */ } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let ws, seq = 0;
@@ -269,6 +272,50 @@ try {
   ok("Karte aus Mail angelegt", nK2 === nK + 1, `${nK} -> ${nK2}`);
   await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
   ok("Zurück zum Kalender", (await evalJs("document.getElementById('app').dataset.area")) === "kalender");
+
+  // Nach dem Mail-Besuch: Mail-CSS darf die Knöpfe der übrigen Fenster nicht treffen (.acts war global ausgeblendet)
+  const sichtbar = (sel) => evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return "fehlt"; e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (!r.width || !r.height || cs.visibility !== "visible" || +cs.opacity === 0) return "unsichtbar " + JSON.stringify([Math.round(r.width), Math.round(r.height), cs.display]); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e === t || e.contains(t) ? "ok" : "verdeckt von " + (t?.id || t?.className || t?.tagName); })()`);
+  const knoepfe = async (name, sels) => { const r = {}; for (const s of sels) r[s] = await sichtbar(s); ok(name, Object.values(r).every((v) => v === "ok"), JSON.stringify(r)); };
+  const klick = async (sel) => { const r = await box(sel); if (r) await click(r.x + r.w / 2, r.y + r.h / 2); await wait(250); };
+  ok("Mail-Stil ist geladen", (await evalJs("[...document.styleSheets].some((s) => (s.href || '').includes('mail.css'))")) === true);
+  await evalJs("document.getElementById('a-planer').click()"); await wait(400);
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()"); await wait(300);
+  await evalJs("document.getElementById('pl-planmenu').click()"); await wait(200);
+  await evalJs("document.getElementById('pm-del').click()"); await wait(300);
+  ok("Nach Mail: „Plan löschen?“ offen", (await evalJs("document.getElementById('ask-h')?.textContent")) === "Plan löschen?");
+  await knoepfe("Nach Mail: „Plan löschen?“ zeigt Abbrechen und Löschen", ["#ask-no", "#ask-ok"]);
+  await shot("20b-plan-loeschen-nach-mail");
+  await klick("#ask-no");
+  ok("Nach Mail: Abbrechen per Klick schließt, Plan bleibt", (await evalJs("!document.querySelector('dialog.ask[open]') && [...document.querySelectorAll('#pl-side .ps')].some((b) => b.textContent.includes('Eingang'))")) === true);
+  await evalJs("document.getElementById('pl-planmenu').click()"); await wait(200);
+  await evalJs("document.getElementById('pm-edit').click()"); await wait(300);
+  ok("Nach Mail: „Plan bearbeiten“ offen", (await evalJs("document.getElementById('ask-h')?.textContent")) === "Plan bearbeiten");
+  await knoepfe("Nach Mail: „Plan bearbeiten“ zeigt Abbrechen und Speichern", ["#ask-no", "#ask-ok"]);
+  await klick("#ask-no");
+  ok("Nach Mail: „Plan bearbeiten“ per Klick abgebrochen", (await evalJs("!document.querySelector('dialog.ask[open]')")) === true);
+  // Kartendetails und darin „Karte löschen?“
+  const kd = await box(".kcard");
+  await click(kd.x + 90, kd.y + 14); await wait(300);
+  ok("Nach Mail: Kartendetails offen", (await evalJs("!!document.querySelector('dialog.kdlg[open]')")) === true);
+  await knoepfe("Nach Mail: Kartendetails zeigen Menü und Schließen", ["#k-more", "#k-close"]);
+  await evalJs("document.getElementById('k-more').click()"); await wait(200);
+  await evalJs("document.getElementById('k-del').click()"); await wait(300);
+  await knoepfe("Nach Mail: „Karte löschen?“ zeigt Abbrechen und Löschen", ["#ask-no", "#ask-ok"]);
+  await shot("20c-karte-loeschen-nach-mail");
+  await klick("#ask-no");
+  ok("Nach Mail: Karte bleibt nach Abbrechen", (await evalJs("!document.querySelector('dialog.ask[open]') && !!document.querySelector('dialog.kdlg[open]')")) === true);
+  await klick("#k-close");
+  ok("Nach Mail: Kartendetails per Klick geschlossen", (await evalJs("!document.querySelector('dialog.kdlg[open]')")) === true);
+  // Terminfenster
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  const te = (await evBox("Zahnarzt")) || (await box(".ev:not(.blk)"));
+  await click(te.x + 10, te.y + 10); await wait(300);
+  const dActs = await evalJs("[...document.querySelectorAll('#d-acts .btn')].map((b) => '#' + b.id)");
+  ok("Nach Mail: Terminfenster hat Knöpfe", Array.isArray(dActs) && dActs.length >= 1, JSON.stringify(dActs));
+  await knoepfe("Nach Mail: Knöpfe im Terminfenster sichtbar", ["#d-close", ...(dActs || [])]);
+  await shot("20d-termin-nach-mail");
+  await klick("#d-close");
+  ok("Nach Mail: Terminfenster per Klick geschlossen", (await evalJs("getComputedStyle(document.getElementById('dlg')).display")) === "none");
 
   // Navigation einklappen
   await evalJs("document.getElementById('b-fold').click()"); await wait(200);

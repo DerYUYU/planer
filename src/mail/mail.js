@@ -359,7 +359,7 @@ export function mountMail(container, opts = {}) {
       return;
     }
     const p = ev.result?.payload || {};
-    S.threads = (Array.isArray(p.threads) ? p.threads : []).map((t) => withExtra(L.normThread(t)));
+    S.threads = L.byNewest((Array.isArray(p.threads) ? p.threads : []).map((t) => withExtra(L.normThread(t))));
     if (!S.threads.length && S.page > 0) { S.page--; startList(); return; }
     S.next = p.nextPageToken || null;
     if (S.next) S.tokens[S.page + 1] = S.next;
@@ -404,7 +404,7 @@ export function mountMail(container, opts = {}) {
           const full = L.normThread(r.payload);
           enriched.set(id, full);
           learnMe(full);
-          S.threads = S.threads.map((t) => (t.id === id ? L.mergeThread(t, full) : t));
+          S.threads = L.byNewest(S.threads.map((t) => (t.id === id ? L.mergeThread(t, full) : t)));
           schedule();
         } catch { /* bleibt ohne Zusatzfelder */ }
       }

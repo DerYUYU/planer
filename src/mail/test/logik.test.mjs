@@ -74,6 +74,23 @@ test("Verlauf normalisieren, auch mit fehlenden Feldern", () => {
   assert.equal(merged.complete, true);
 });
 
+test("Listenseite nach neuester Nachricht absteigend wie Gmail", () => {
+  const t = (id, ...dates) => L.normThread({ id, messages: dates.map((d, i) => ({ id: id + i, threadId: id, sender: "anna@firma.example", subject: "x", ...(d ? { date: d } : {}) })) });
+  const page = [
+    t("alt", "2026-11-01T08:00:00Z"),
+    t("ohne1"),
+    t("verlauf", "2026-11-02T08:00:00Z", "2026-12-03T09:00:00Z"),
+    t("neu", "2026-12-03T08:00:00Z"),
+    t("ohne2"),
+  ];
+  assert.deepEqual(L.byNewest(page).map((x) => x.id), ["verlauf", "neu", "alt", "ohne1", "ohne2"]);
+  assert.deepEqual(page.map((x) => x.id), ["alt", "ohne1", "verlauf", "neu", "ohne2"], "Eingabe bleibt unverändert");
+  // Nach dem Nachladen zählt die neueste Nachricht, auch wenn die Suche ein älteres Datum nannte
+  const thin = { ...t("nach", "2026-10-01T08:00:00Z"), last: { date: Date.parse("2026-12-04T08:00:00Z") } };
+  assert.equal(L.byNewest([page[3], thin])[0].id, "nach");
+  assert.deepEqual(L.byNewest([]), []);
+});
+
 test("Suchanfragen bauen", () => {
   const f = (id) => ({ kind: "folder", id });
   assert.equal(L.viewQuery(f("inbox")), "in:inbox");
