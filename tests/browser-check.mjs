@@ -63,11 +63,18 @@ try {
   ok("Halbe Stunden als feine Linie", /repeating-linear-gradient/.test(half) && half.includes("32px"), half.slice(0, 120));
   const st = await evalJs("document.querySelector('.wk-scroll').scrollTop");
   ok("Beim Öffnen steht 7 Uhr oben", Math.abs(st - (7 * 64 - 8)) <= 1, String(st));
+  const look = await evalJs("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, acc: getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), detail: getComputedStyle(document.getElementById('dlg')).display, main: Math.round(document.querySelector('.main').getBoundingClientRect().right), w: innerWidth, h: innerHeight, logo: document.querySelector('.rail .logo').naturalWidth })");
+  ok("Dunkel und Violett als Standard", (hell ? look.theme === "light" : look.theme === "dark") && look.accent === "violett", JSON.stringify(look));
+  ok("Keine rechte Spalte: Kalender bis zum Rand", look.detail === "none" && look.main === look.w, JSON.stringify(look));
+  ok("Logo in der Navigation", look.logo > 0, String(look.logo));
   const b = await evBox("Zahnarzt");
   ok("Termin sichtbar", !!b);
   await click(b.x + 10, b.y + 10);
   const title = await evalJs("document.getElementById('f-title').value");
   ok("Klick öffnet Details", title === "Zahnarzt", title);
+  const fl = await box("#dlg");
+  const over = !(fl.x >= b.x + b.w || fl.x + fl.w <= b.x || fl.y >= b.y + b.h || fl.y + fl.h <= b.y);
+  ok("Details als Fenster neben dem Termin", (await evalJs("document.getElementById('dlg').classList.contains('float')")) && !over && fl.y + fl.h <= look.h + 1, JSON.stringify(fl));
   await shot("2-details");
   await evalJs("document.getElementById('d-close').click()");
 
@@ -251,6 +258,7 @@ try {
   await wait(1500);
   const mail = await evalJs("({ on: document.getElementById('app').classList.contains('mailon'), rows: document.querySelectorAll('#mailview .pm-rows > li').length, cal: getComputedStyle(document.querySelector('.main')).display })");
   ok("Taste G: Mail-Bereich mit Liste", mail.on && mail.rows >= 2 && mail.cal === "none", JSON.stringify(mail));
+  ok("Mail: Label als Chip vor dem Datum", (await evalJs("(() => { const c = document.querySelector('#mailview .pm-rows > li .r1 .chips .chip.lbl'); const d = c?.closest('.r1').querySelector('.date'); return !!c && c.textContent === 'Bewerbung' && c.getBoundingClientRect().right <= d.getBoundingClientRect().left; })()")) === true);
   await shot("15-mail");
   await evalJs("document.querySelector('#mailview .pm-rows > li').click()");
   await wait(800);
@@ -280,6 +288,45 @@ try {
   await evalJs("document.getElementById('r-cal').click()");
   await wait(300);
   ok("Zurück zum Kalender", (await evalJs("getComputedStyle(document.querySelector('.main')).display")) !== "none");
+  ok("Nach Mail bleibt die Scrollposition", (await evalJs("document.querySelector('.wk-scroll').scrollTop")) > 4 * H, String(await evalJs("document.querySelector('.wk-scroll').scrollTop")));
+
+  // ---------- Umbau: Kürzel, Einstellungen, Aufgabe, weitere Ansichten ----------
+  await evalJs("document.activeElement.blur()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "?", text: "?" });
+  await wait(200);
+  ok("Taste ?: Kürzel-Übersicht", (await evalJs("document.getElementById('keys').open")) === true);
+  await shot("17-kuerzel");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await wait(150);
+  await evalJs("document.getElementById('b-settings').click()");
+  await wait(200);
+  ok("Einstellungen als Schublade", (await evalJs("document.getElementById('dlg').classList.contains('drawer')")) === true);
+  const acc0 = await evalJs("getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()");
+  await evalJs("document.getElementById('st-acc-magenta').click()");
+  await wait(100);
+  const acc1 = await evalJs("getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()");
+  ok("Akzentfarbe umschaltbar", acc0 !== acc1 && (await evalJs("document.documentElement.dataset.accent")) === "magenta", `${acc0} -> ${acc1}`);
+  await shot("18-einstellungen-magenta");
+  await evalJs("document.getElementById('st-acc-violett').click()");
+  await evalJs("document.getElementById('st-theme').value = 'hell'; document.getElementById('st-theme').dispatchEvent(new Event('change'))");
+  await wait(100);
+  ok("Design hell umschaltbar", (await evalJs("document.documentElement.dataset.theme")) === "light");
+  await evalJs(`document.getElementById('st-theme').value = '${hell ? "hell" : "dunkel"}'; document.getElementById('st-theme').dispatchEvent(new Event('change'))`);
+  await shot("19-einstellungen");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await wait(150);
+  const tli = await box("#t-list .task");
+  await click(tli.x + 60, tli.y + 10);
+  await wait(250);
+  ok("Aufgabe öffnet als Fenster neben der Liste", (await evalJs("document.getElementById('dlg').classList.contains('float') && document.getElementById('dlg').getBoundingClientRect().left > " + (tli.x + tli.w - 2))) === true);
+  await shot("20-aufgabe");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await evalJs("document.activeElement.blur()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "3", text: "3" });
+  await wait(300);
+  await shot("21-drei-tage");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "w", text: "w" });
+  await wait(200);
 
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) {

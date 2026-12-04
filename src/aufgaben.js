@@ -280,7 +280,7 @@ export function initTasks(ctx) {
     T.drag = null;
     clearMark(d); d.ghost?.remove(); d.li.classList.remove("dragging");
     if (cancel) return;
-    if (!d.moved) { openTask(d.t); return; }
+    if (!d.moved) { ctx.anchorTo(d.li.getBoundingClientRect()); openTask(d.t); return; }
     if (d.target?.kind === "time") createBlock(d.t, d.target.startMs);
     else if (d.target?.kind === "due") { saveTask({ ...d.t, due: d.target.key }); toast(`Fällig: ${fmtD(d.target.key, { weekday: "short", day: "numeric", month: "short" })}`); }
   }
@@ -460,6 +460,20 @@ export function initTasks(ctx) {
     box.textContent = "";
     const st = settings();
     const field = (label, input) => { const l = el("label", "fld"); l.append(el("span", null, label), input); return l; };
+    // Darstellung: nur in diesem Gerät gespeichert, damit beim Start nichts aufblitzt
+    box.append(el("h3", "sec", "Darstellung"));
+    const theme = el("select"); theme.id = "st-theme";
+    for (const [v, n] of [["dunkel", "Dunkel"], ["hell", "Hell"], ["system", "Wie das System"]]) { const o = el("option", null, n); o.value = v; theme.append(o); }
+    theme.value = ctx.pref.theme;
+    theme.onchange = () => { ctx.pref.theme = theme.value; ctx.savePref(); ctx.applyTheme(); };
+    const acc = el("div", "swatches"); acc.setAttribute("role", "radiogroup"); acc.setAttribute("aria-label", "Akzentfarbe");
+    for (const [v, n] of [["violett", "Violett"], ["blau", "Blau"], ["magenta", "Magenta"]]) {
+      const l = el("label", "accsw accsw-" + v); const r = el("input"); r.type = "radio"; r.name = "st-accent"; r.value = v; r.id = "st-acc-" + v; r.checked = ctx.pref.accent === v;
+      r.onchange = () => { ctx.pref.accent = v; ctx.savePref(); ctx.applyTheme(); };
+      l.append(r, el("i"), el("span", null, n)); acc.append(l);
+    }
+    const accF = el("div", "fld"); accF.append(el("span", null, "Akzentfarbe"), acc);
+    box.append(field("Design", theme), accF, el("h3", "sec", "Planen"));
     const cal = el("select"); cal.id = "st-cal";
     { const o = el("option", null, "Automatisch (Kalender „Planer“, sonst Hauptkalender)"); o.value = ""; cal.append(o); }
     for (const c of S.cals.filter((c) => ctx.writable(c.id) || !c.id.includes("#"))) { const o = el("option", null, String(c.summary ?? c.id)); o.value = c.id; cal.append(o); }
@@ -474,7 +488,7 @@ export function initTasks(ctx) {
     dd.value = String(st.defDur || 30);
     const row = el("div", "row"); row.append(field("Arbeitszeit ab", ws), field("bis", we));
     box.append(field("Kalender für Zeitblöcke", cal), el("p", "info", `Jetzt: ${String(S.cals.find((c) => c.id === blockCal())?.summary ?? "keiner")}. Blöcke im Hauptkalender bekommen die Farbe Salbei.`), row, field("Aufschlag auf Schätzungen", buf), field("Dauer ohne Angabe", dd));
-    const lh = el("p", "info", "Eigene Listen:");
+    const lh = el("h3", "sec", "Eigene Listen");
     box.append(lh);
     const ul = el("ul", "plist");
     for (const l of lists()) {
@@ -489,7 +503,7 @@ export function initTasks(ctx) {
       ul.append(li);
     }
     if (!lists().length) ul.append(el("li", "t-empty", "Noch keine. In der Aufgabenleiste mit „+ Liste“ anlegen."));
-    box.append(ul, el("p", "info", "Frames (wiederkehrende Zeitfenster für „Automatisch einplanen“):"));
+    box.append(ul, el("h3", "sec", "Frames"), el("p", "info", "Wiederkehrende Zeitfenster für „Automatisch einplanen“."));
     const fl = el("ul", "plist");
     for (const f of frames()) {
       const li = el("li");
@@ -501,6 +515,7 @@ export function initTasks(ctx) {
     if (!frames().length) fl.append(el("li", "t-empty", "Noch keine Frames."));
     const addF = el("button", "btn", "+ Frame"); addF.type = "button"; addF.id = "st-addframe";
     addF.onclick = () => openFrame(null);
+    addF.classList.add("self-start");
     box.append(fl, addF);
     box.append(el("p", "info", T.store?.kind === "db" ? "Aufgaben sind privat in deinem Artefakt-Speicher gesichert." : T.note));
     const save = () => {

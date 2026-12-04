@@ -30,6 +30,18 @@ pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
 pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
 pref.hidden = Array.isArray(pref.hidden) ? pref.hidden : [];
 pref.colors = pref.colors && typeof pref.colors === "object" ? pref.colors : {};
+pref.theme = ["dunkel", "hell", "system"].includes(pref.theme) ? pref.theme : "dunkel";
+pref.accent = ["blau", "violett", "magenta"].includes(pref.accent) ? pref.accent : "violett";
+const M = { on: false, api: null, loading: null }; // Mail-Bereich (Etappe 3)
+const THEME = { dunkel: "dark", hell: "light", system: "system" };
+function applyTheme() {
+  const r = document.documentElement;
+  r.dataset.theme = THEME[pref.theme];
+  r.dataset.accent = pref.accent;
+  const t = pref.theme === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : THEME[pref.theme];
+  M?.api?.setTheme?.(t);
+}
+applyTheme();
 const savePref = () => { try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ } };
 
 // ---------- Zustand ----------
@@ -252,7 +264,7 @@ function render() {
   renderMini();
   const v = $("view");
   const keep = v.querySelector(".wk-scroll");
-  if (keep) S.scrollTop = keep.scrollTop;
+  if (keep && keep.clientHeight) S.scrollTop = keep.scrollTop; // ausgeblendet (Mail offen) liefert 0, nicht merken
   v.textContent = "";
   if (S.view === "monat") renderMonth(v, from);
   else if (S.view === "agenda") renderAgenda(v, from, days);
@@ -450,7 +462,7 @@ function renderWeek(v, days) {
   wk.append(head, all, sc);
   v.append(wk);
   sc.scrollTop = S.scrollTop ?? 7 * HOUR - 8; // beim Öffnen steht etwa 7 Uhr oben
-  sc.onscroll = () => { S.scrollTop = sc.scrollTop; };
+  sc.onscroll = () => { if (sc.clientHeight) S.scrollTop = sc.scrollTop; };
 }
 
 function renderMonth(v, from) {
@@ -642,6 +654,7 @@ function markDays(d, a, b) {
 function endDrag(ev, cancel) {
   const d = S.drag;
   if (!d || ev.pointerId !== d.id) return;
+  anchorTo(d.el?.isConnected ? d.el.getBoundingClientRect() : { left: ev.clientX - 30, right: ev.clientX + 30, top: ev.clientY - 20, bottom: ev.clientY + 20 });
   S.drag = null;
   try { view.releasePointerCapture(ev.pointerId); } catch { /* schon frei */ }
   if (cancel) { render(); return; }
@@ -690,6 +703,40 @@ view.addEventListener("click", (ev) => {
 
 // ---------- Dialog ----------
 const dlg = $("dlg");
+// Wo das Fenster erscheinen soll: neben dem zuletzt angeklickten Termin, sonst als Schublade rechts.
+let anchorAt = null;
+const anchorTo = (r) => { anchorAt = r ? { r, t: Date.now() } : null; };
+function placePanel(keep) {
+  const a = anchorAt && Date.now() - anchorAt.t < 600 ? anchorAt.r : null;
+  anchorAt = null;
+  if (!a && keep) return fitPanel();
+  const float = !!a && innerWidth > 700;
+  dlg.classList.toggle("float", float);
+  dlg.classList.toggle("drawer", !float);
+  if (!float) { dlg.style.left = dlg.style.top = dlg.style.width = ""; return; }
+  const W = Math.min(400, innerWidth - 16);
+  let left = a.right + 10;
+  if (left + W > innerWidth - 8) left = a.left - 10 - W;
+  if (left < 8) left = Math.max(8, innerWidth - W - 8);
+  dlg.style.width = `${W}px`;
+  dlg.style.left = `${Math.round(left)}px`;
+  dlg.style.top = `${Math.round(Math.max(8, a.top - 8))}px`;
+  fitPanel();
+}
+function fitPanel() {
+  if (!dlg.classList.contains("float")) return;
+  requestAnimationFrame(() => {
+    const h = dlg.offsetHeight, top = parseFloat(dlg.style.top) || 8;
+    if (top + h > innerHeight - 8) dlg.style.top = `${Math.max(8, innerHeight - 8 - h)}px`;
+  });
+}
+addEventListener("resize", () => { if (isOpen()) { anchorAt = null; dlg.classList.remove("float"); dlg.classList.add("drawer"); dlg.style.left = dlg.style.top = dlg.style.width = ""; } });
+// Klick daneben schließt Ansichten ohne Eingaben; Formulare schließen nur über Esc, X oder Abbrechen.
+document.addEventListener("pointerdown", (ev) => {
+  if (!isOpen() || dlg.contains(ev.target) || ev.target.closest("#toast, dialog, .pal")) return;
+  if (D?.resolve || D?.mode === "new" || D?.mode === "edit" || D?.mode === "frame") return;
+  closeDialog();
+}, true);
 let D = null; // {mode, e?, resolve?}
 
 function setTimeFields(allDay) {
@@ -757,9 +804,10 @@ function infoFor(e) {
 const isOpen = () => !$("d-form").hidden;
 function openDialog() {
   $("d-err").textContent = "";
-  $("d-empty").hidden = true;
+  const was = !dlg.classList.contains("idle");
   $("d-form").hidden = false;
   dlg.classList.remove("idle");
+  placePanel(was);
   schedule();
 }
 
@@ -837,7 +885,6 @@ function closeDialog() {
   if (D?.resolve) { const r = D.resolve; D.resolve = null; r(null); }
   D = null;
   $("d-form").hidden = true;
-  $("d-empty").hidden = false;
   dlg.classList.add("idle");
   schedule();
 }
@@ -982,7 +1029,7 @@ function renderAgenda(v, from, days) {
 view.addEventListener("click", (ev) => {
   const r = ev.target.closest(".ag-row");
   const e = r && findEv(r.dataset.k);
-  if (e) openEvent(e);
+  if (e) { anchorTo(r.querySelector(".ag-title").getBoundingClientRect()); openEvent(e); }
 });
 
 // ---------- Steuerung ----------
@@ -1037,6 +1084,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest("input, textarea, select, [contenteditable]")) return;
   const k = ev.key.toLowerCase();
   if (k === "g") { ev.preventDefault(); showMail(!M.on); return; }
+  if (ev.key === "?" && !M.on) { ev.preventDefault(); $("keys").showModal(); return; }
   if (M.on) return; // im Mail-Bereich gelten die Tasten des Mail-Moduls
   if ((k === "delete" || k === "backspace") && D?.mode === "edit" && D.e) confirmDelete(D.e);
   else if (k === "t") $("b-today").click();
@@ -1064,18 +1112,14 @@ setInterval(() => {
 }, 30000);
 
 // ---------- App-Fenster und Installation ----------
-function drawIcon() {
+/** App-Symbol: das gewählte Logo (logo.svg) als PNG für die Desktop-App. */
+async function drawIcon() {
+  const img = new Image();
+  img.src = new URL("../logo.svg", import.meta.url).href;
+  await img.decode();
   const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d");
-  const rr = (x, y, w, h, r, f) => { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
-  rr(8, 8, 240, 240, 52, "#0b57d0");
-  rr(8, 8, 240, 64, [52, 52, 0, 0], "#0842a0");
-  rr(66, 0, 22, 52, 11, "#dfe8fb"); rr(168, 0, 22, 52, 11, "#dfe8fb");
-  const cells = [[52, 100, 1], [112, 100, .75], [172, 100, .75], [52, 160, .75], [112, 160, 1], [172, 160, .5]];
-  for (const [x, y, a] of cells) { g.globalAlpha = a; rr(x, y, 44, 40, 8, "#ffffff"); }
-  g.globalAlpha = 1;
-  rr(112, 160, 44, 40, 8, "#ea4335");
+  c.width = c.height = 512;
+  c.getContext("2d").drawImage(img, 0, 0, 512, 512);
   return c.toDataURL("image/png");
 }
 
@@ -1084,7 +1128,7 @@ async function setupDesktop() {
   try { desktop = await claude.use("desktop"); } catch { desktop = null; }
   const slot = $("installSlot");
   if (desktop?.window) {
-    desktop.app?.dock?.setIcon(drawIcon()).catch(() => {});
+    drawIcon().then((png) => desktop.app?.dock?.setIcon(png)).catch(() => {});
     return;
   }
   const show = (state) => {
@@ -1116,7 +1160,7 @@ const panel = {
   body: () => $("d-custom"),
 };
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, schedule, render, panel, writable, editable, PXMIN,
+  S, el, fmtD, toast, $, pref, savePref, schedule, render, panel, writable, editable, PXMIN, applyTheme, anchorTo,
   allEvents: () => allEvents(),
   write: (tool, input, okText, onFail, undo) => write(tool, input, okText, onFail, undo),
   addLocalEvent(calId, raw) {
@@ -1135,16 +1179,23 @@ const ctx = {
 };
 let tasks = null;
 $("b-settings").onclick = () => tasks?.openSettings();
+$("b-keys").onclick = () => $("keys").showModal();
+$("keys-close").onclick = () => $("keys").close();
+$("keys").addEventListener("click", (ev) => { if (ev.target === $("keys")) $("keys").close(); });
 
 // ---------- Mail (Etappe 3, Modul unter src/mail/) ----------
-const M = { on: false, api: null, loading: null };
 function showMail(on) {
   M.on = on;
   $("app").classList.toggle("mailon", on);
   $("r-cal").setAttribute("aria-current", on ? "false" : "page");
   $("r-mail").setAttribute("aria-current", on ? "page" : "false");
   if (on && !M.api && !M.loading) M.loading = mountMailView();
-  if (!on) schedule();
+  if (!on) {
+    // Ausgeblendet nimmt die Rasterfläche keine Scrollposition an: nach dem Einblenden zurücksetzen
+    const sc = document.querySelector(".wk-scroll");
+    if (sc && S.scrollTop != null) sc.scrollTop = S.scrollTop;
+    schedule();
+  }
 }
 async function mountMailView() {
   const box = $("mailview");
@@ -1157,7 +1208,7 @@ async function mountMailView() {
     M.api = mod.mountMail(box, {
       gmail: mod.gmailHulle(S.mcp),
       sample,
-      theme: document.documentElement.dataset.theme || undefined,
+      theme: pref.theme === "system" ? undefined : THEME[pref.theme],
       onCreateTask: (t) => {
         if (!tasks) throw new Error("Die Aufgaben sind noch nicht bereit");
         const url = typeof t?.source?.url === "string" && t.source.url.startsWith("https://") ? t.source.url : null;

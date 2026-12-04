@@ -415,18 +415,19 @@ export function mountMail(container, opts = {}) {
       h("div", { class: "r1" },
         h("span", { class: "from", text: (t.senders.length ? t.senders.join(", ") : "…") }),
         t.count > 1 ? h("span", { class: "cnt", text: String(t.count) }) : null,
+        // Labels, Markierung und KI-Vorschlag als kleine Chips an fester Stelle vor dem Datum
+        (tri || labels.length || star) ? h("span", { class: "chips" },
+          star ? h("span", { class: "chip star", title: "Markiert", text: "★" }) : null,
+          tri ? h("span", { class: `chip g-${tri.group}`, title: tri.reason || "Vorschlag der KI", text: L.GROUPS[tri.group] }) : null,
+          labels.map((l) => labelChip(l))) : null,
         h("span", { class: "date", text: L.listDate(t.date) })),
       h("div", { class: "subj", text: t.subject ?? "…" }),
-      t.snippet ? h("div", { class: "snip", text: t.snippet }) : null,
-      (tri || labels.length || star) ? h("div", { class: "chips" },
-        star ? h("span", { class: "chip star", text: "Markiert" }) : null,
-        tri ? h("span", { class: `chip g-${tri.group}`, title: tri.reason || "Vorschlag der KI", text: L.GROUPS[tri.group] }) : null,
-        labels.map((l) => labelChip(l))) : null);
+      t.snippet ? h("div", { class: "snip", text: t.snippet }) : null);
     return li;
   }
   function labelChip(l) {
-    const c = h("span", { class: "chip lbl", text: l.name });
-    if (l.bg) { c.style.background = l.bg; c.style.color = l.fg || "#fff"; c.style.borderColor = l.bg; }
+    const c = h("span", { class: "chip lbl", title: l.name, text: l.name });
+    if (l.bg) { c.style.setProperty("--lc", l.bg); c.classList.add("has-c"); }
     return c;
   }
   function draftRow(d) {

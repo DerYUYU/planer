@@ -1,7 +1,7 @@
 // Nur für lokale Prüfungen: ersetzt window.claude durch eine Attrappe mit
 // ausgedachten Kalendern und Terminen. Wird nicht veröffentlicht.
 (() => {
-  if (location.search.includes("hell")) document.documentElement.dataset.theme = "light";
+  try { const p = JSON.parse(localStorage.getItem("planer.v1") || "{}"); p.theme = location.search.includes("hell") ? "hell" : "dunkel"; localStorage.setItem("planer.v1", JSON.stringify(p)); } catch { /* egal */ }
   const pad = (n) => String(n).padStart(2, "0");
   const today = new Date();
   const mon = new Date(today); mon.setDate(today.getDate() - ((today.getDay() + 6) % 7));
@@ -41,7 +41,7 @@
   // Ausgedachte Mails (keine echten Daten)
   const ICH = "ich@beispiel.example";
   const MAILS = [
-    { id: "g1", from: "Lena Probe <lena@werkstatt.example>", subject: "Termin für die Montage", text: "Hallo,\n\nkönnen wir die Montage am 18.12.2026 um 08:30 machen?\n\nLena", t: Date.now() - 2 * 3600e3, labels: ["INBOX", "UNREAD"] },
+    { id: "g1", from: "Lena Probe <lena@werkstatt.example>", subject: "Termin für die Montage", text: "Hallo,\n\nkönnen wir die Montage am 18.12.2026 um 08:30 machen?\n\nLena", t: Date.now() - 2 * 3600e3, labels: ["INBOX", "UNREAD", "Label_1"] },
     { id: "g2", from: "Newsletter Bohne <news@bohne.example>", subject: "Neue Sorten im Dezember", text: "Jetzt probieren.", t: Date.now() - 30 * 3600e3, labels: ["INBOX"] },
   ];
   const gmsg = (m, full) => ({ id: m.id + "m", threadId: m.id, sender: m.from.match(/<(.+)>/)[1], toRecipients: [ICH], ccRecipients: [], addressDisplayNames: [{ displayName: m.from.split(" <")[0], emailAddress: m.from.match(/<(.+)>/)[1] }], labelIds: m.labels, viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id, date: new Date(m.t).toISOString(), internalDate: String(m.t), subject: m.subject, snippet: m.text.slice(0, 80), ...(full ? { plaintextBody: m.text, ...(m.id === "g1" ? { attachments: [{ id: "a1", filename: "Angebot.pdf", mimeType: "application/pdf", partId: "1" }] } : {}) } : {}) });
@@ -56,7 +56,7 @@
         'Content-Type: application/pdf; name="Angebot.pdf"', 'Content-Disposition: attachment; filename="Angebot.pdf"', "Content-Transfer-Encoding: base64", "", btoa("%PDF-ausgedacht"), "--b--", ""].join(N);
       return { id: m.id + "m", raw: btoa(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") };
     },
-    list_labels: () => ({ labels: [{ labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" }] }),
+    list_labels: () => ({ labels: [{ labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" }, { labelId: "Label_1", labelType: "USER", name: "Bewerbung", color: { backgroundColor: "#a479e2", textColor: "#ffffff" } }] }),
     list_drafts: () => ({}),
     label_thread: () => ({}), unlabel_thread: () => ({}),
   };

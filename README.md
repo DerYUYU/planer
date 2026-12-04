@@ -6,7 +6,8 @@ Struktur-Entwurf: Pane-Sitzung Sonstiges, plans/planer-kalender/struktur.html
 
 ## Aufbau
 
-- `index.html`: Seite mit Layout und Gestaltung (Symbolleiste, Seitenleiste, Kalender, Detailbereich rechts).
+- `index.html`: Seite mit Layout und Gestaltung (Symbolleiste, Seitenleiste, Kalender; Details als schwebendes Fenster oder Schublade, Kürzel auf Taste ?). Dunkel mit Akzent Violett als Standard, hell und die Akzente Blau und Magenta in den Einstellungen.
+- `logo.svg`: App-Symbol (Favicon, Navigation, Symbol der Desktop-App).
 - `src/app.js`: Bedienung, Verbindung „Google Calendar“ über die Capability `mcp`, Installation über `desktop`.
 - `src/zeit.js`: reine Logik (Zeitzone Europe/Berlin, Raster, Überlappungen, Ziehen, Ansichten), getestet in Node.
 - `src/planer.js`: reine Planer-Logik (Eingabezeile, feste Listen, Frames, freie Zeit, automatisch einplanen, Kennung `[planer:<id>]` in Zeitblöcken).
