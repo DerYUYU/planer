@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planer</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": []}</script>
+<style>
+/* VOICE    Werkzeug, ruhig: Probe, ob App und Kalender-Verbindung tragen
+   IDEA     ein Terminzettel: links die Kalender, rechts die nächsten Termine
+   PICTURE  die Terminliste selbst mit großen, hängenden Uhrzeiten
+   COLOUR   weiß, Tinte fast schwarz, ein klares Blau als Akzent
+   TYPE     Inter für alles
+   LAYOUT   Kopf mit Knopf, darunter zwei Spalten, unter 600px gestapelt */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#15171c);--ink:light-dark(#1b1d22,#e9eaee);--mute:light-dark(#5d626d,#9aa0ab);--line:light-dark(#e3e5ea,#2a2e36);--soft:light-dark(#f4f6fa,#1d2027);--acc:light-dark(#1a62e6,#6ea1ff);--bad:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,"Segoe UI",sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;padding:20px max(4vw,16px);border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:32px;line-height:1.05;letter-spacing:-.02em}
+h2{margin:0 0 12px;font-size:17px}
+.sub{margin:4px 0 0;color:var(--mute);font-size:14px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--acc)}
+button:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 40%,transparent);outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:24px;padding:24px max(4vw,16px);max-width:1240px}
+section{border:1px solid var(--line);border-radius:12px;padding:18px}
+ul{list-style:none;margin:0;padding:0}
+.cal li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.cal li:first-child{border-top:0}
+.dot{flex:none;width:12px;height:12px;border-radius:50%}
+.ev li{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;padding:10px 0;border-top:1px solid var(--line)}
+.ev li:first-child{border-top:0}
+.day{grid-column:1/-1;margin-top:14px;font-weight:600;font-size:14px;color:var(--mute)}
+.day:first-child{margin-top:0}
+.t{font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.n{overflow-wrap:anywhere}
+.n small{display:block;color:var(--mute);font-size:13px}
+.msg{padding:12px 14px;border-radius:8px;background:var(--soft);color:var(--mute);font-size:15px}
+.msg.bad{color:var(--bad)}
+@media(max-width:600px){main{grid-template-columns:minmax(0,1fr)}h1{font-size:28px}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Planer</h1>
+    <p class="sub" id="state">Probe: Verbindung zu Google Kalender wird geprüft.</p>
+  </div>
+  <div id="installSlot"></div>
+</header>
+<main>
+  <section>
+    <h2>Kalender</h2>
+    <ul class="cal" id="cals"><li class="msg">Wird geladen.</li></ul>
+  </section>
+  <section>
+    <h2>Nächste 7 Tage</h2>
+    <ul class="ev" id="events"><li class="msg">Wird geladen.</li></ul>
+  </section>
+</main>
+<script type="module">
+{
+const SERVER = "Google Calendar";
+const TZ = "Europe/Berlin";
+const COLORS = ["#1a73e8","#0b8043","#d50000","#f4511e","#8e24aa","#039be5","#e67c73","#616161"];
+const $ = (id) => document.getElementById(id);
+
+const msg = (ul, text, bad) => {
+  ul.textContent = "";
+  const li = document.createElement("li");
+  li.className = bad ? "msg bad" : "msg";
+  li.textContent = text;
+  ul.appendChild(li);
+};
+
+const errText = (e) => {
+  const c = e?.code;
+  if (c === "server_not_connected") return "Google Kalender ist in claude.ai nicht verbunden. Einstellungen, Connectors, Google Calendar hinzufügen.";
+  if (c === "needs_reauth") return "Die Google-Kalender-Verbindung ist abgelaufen. In claude.ai unter Einstellungen, Connectors neu verbinden.";
+  if (c === "not_in_manifest") return "Der Zugriff auf Google Kalender ist für diese Seite nicht erlaubt. Seite neu öffnen und der Verbindung zustimmen.";
+  if (c === "approval_required" || c === "consent_required") return "Die Seite braucht deine Zustimmung zur Kalender-Verbindung.";
+  if (c === "selection_required") return "Es gibt mehrere Google-Kalender-Verbindungen. Bitte in claude.ai eine auswählen.";
+  if (c === "server_unavailable") return "Google Kalender antwortet gerade nicht. Später neu laden.";
+  if (c === "blocked_by_policy") return "Deine Organisation erlaubt diese Verbindung nicht.";
+  return "Fehler beim Laden (" + (c || "unbekannt") + ").";
+};
+
+const pad = (n) => String(n).padStart(2, "0");
+const berlinParts = (d) => {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat("de-DE", {timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).formatToParts(d)) p[x.type] = x.value;
+  return p;
+};
+const localIso = (d) => { const p = berlinParts(d); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00`; };
+const dayLabel = (key) => {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Intl.DateTimeFormat("de-DE", {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"}).format(new Date(Date.UTC(y, m - 1, d)));
+};
+
+const install = async () => {
+  const slot = $("installSlot");
+  let desktop = null;
+  try { desktop = await claude.use("desktop"); } catch { desktop = null; }
+  if (desktop?.fs || desktop?.window) { slot.textContent = ""; return; }
+  const show = (state) => {
+    slot.textContent = "";
+    if (state === "available" || (state === "installed" && desktop.install.open)) {
+      const b = document.createElement("button");
+      const open = state === "installed";
+      b.textContent = open ? "App öffnen" : "Als App installieren";
+      if (open) b.className = "ghost";
+      b.onclick = () => desktop.install[open ? "open" : "request"]().then((r) => {
+        if (r === "installed" || r === "available") show(r); }, (e) => console.error(e));
+      slot.appendChild(b);
+    }
+  };
+  try { show(await desktop?.install?.state()); } catch { slot.textContent = ""; }
+};
+
+const load = async () => {
+  const mcp = await claude.use("mcp");
+  if (!mcp) {
+    $("state").textContent = "Ohne Kalender-Verbindung: Diese Ansicht kann keine Verbindungen nutzen. In der Claude-App oder auf claude.ai öffnen.";
+    msg($("cals"), "Keine Verbindung.");
+    msg($("events"), "Keine Verbindung.");
+    return;
+  }
+  let cals;
+  try {
+    const r = await mcp.callTool(SERVER, "list_calendars", {});
+    cals = r.payload?.calendars || [];
+  } catch (e) {
+    $("state").textContent = errText(e);
+    msg($("cals"), errText(e), true);
+    msg($("events"), "Ohne Kalenderliste keine Termine.");
+    return;
+  }
+  const ul = $("cals");
+  ul.textContent = "";
+  cals.forEach((c, i) => {
+    const li = document.createElement("li");
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.style.background = COLORS[i % COLORS.length];
+    const name = document.createElement("span");
+    name.textContent = String(c.summary ?? c.id ?? "");
+    li.append(dot, name);
+    ul.appendChild(li);
+  });
+  if (!cals.length) msg(ul, "Keine Kalender gefunden.");
+
+  const now = new Date();
+  const startTime = localIso(now);
+  const endTime = localIso(new Date(now.getTime() + 7 * 864e5));
+  const all = [];
+  const fails = [];
+  await Promise.all(cals.map(async (c, i) => {
+    try {
+      const r = await mcp.callTool(SERVER, "list_events", {calendarId: c.id, startTime, endTime, timeZone: TZ, orderBy: "startTime", pageSize: 50});
+      for (const ev of r.payload?.events || []) all.push({ev, color: COLORS[i % COLORS.length], cal: String(c.summary ?? "")});
+    } catch (e) { fails.push(errText(e)); }
+  }));
+  const ts = (ev) => ev.start?.dateTime ? new Date(ev.start.dateTime).getTime() : new Date(ev.start?.date + "T00:00:00Z").getTime() - 36e5;
+  all.sort((a, b) => ts(a.ev) - ts(b.ev));
+  const list = $("events");
+  list.textContent = "";
+  let last = "";
+  for (const {ev, color, cal} of all) {
+    const key = ev.start?.dateTime ? localIso(new Date(ev.start.dateTime)).slice(0, 10) : String(ev.start?.date || "");
+    if (key !== last) {
+      const h = document.createElement("li");
+      h.className = "day";
+      h.textContent = key ? dayLabel(key) : "Ohne Datum";
+      list.appendChild(h);
+      last = key;
+    }
+    const li = document.createElement("li");
+    const t = document.createElement("span");
+    t.className = "t";
+    t.style.color = color;
+    t.textContent = ev.start?.dateTime ? localIso(new Date(ev.start.dateTime)).slice(11, 16) : "ganztags";
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = String(ev.summary ?? "(ohne Titel)");
+    const s = document.createElement("small");
+    s.textContent = cal;
+    n.appendChild(s);
+    li.append(t, n);
+    list.appendChild(li);
+  }
+  if (!all.length) msg(list, fails.length ? fails[0] : "Keine Termine in den nächsten 7 Tagen.", fails.length > 0);
+  $("state").textContent = fails.length
+    ? `Verbunden, aber ${fails.length} Kalender ließen sich nicht lesen.`
+    : `Verbunden: ${cals.length} Kalender, ${all.length} Termine in 7 Tagen.`;
+};
+
+if (window.claude?.use) {
+  install();
+  load().catch((e) => { $("state").textContent = errText(e); });
+} else {
+  $("state").textContent = "Diese Seite läuft nur als claude.ai-Artefakt oder als App aus der Claude-Desktop-App.";
+  msg($("cals"), "Keine Verbindung.");
+  msg($("events"), "Keine Verbindung.");
+}
+}
+</script>
+</body>
+</html>
