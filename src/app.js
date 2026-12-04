@@ -6,7 +6,7 @@ import { initPlaner } from "./board.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
 
 const SERVER = "Google Calendar";
-const HOUR = 64, PXMIN = HOUR / 60, STEP = 15; // Stundenhöhe in px, Raster beim Ziehen 15 Minuten
+const HOUR = 80, PXMIN = HOUR / 60, STEP = 15; // Stundenhöhe in px, Raster beim Ziehen 15 Minuten
 document.documentElement.style.setProperty("--hour", `${HOUR}px`);
 const PALETTE = [
   ["#039be5", "Pfau"], ["#0b8043", "Basilikum"], ["#7986cb", "Lavendel"], ["#f4511e", "Mandarine"],
