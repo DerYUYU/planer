@@ -174,9 +174,12 @@ export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(
  * minChunk Minuten zerfallen, auch über mehrere Tage. Später Fälliges kommt nur
  * dran, wenn es im Zeitraum fällig ist oder mindestens „wichtig“ ist.
  * needDur: nur Aufgaben mit eigener Dauer (durMin > 0), die anderen stehen in noDur.
+ * maxDay: höchstens so viele Minuten plant der Vorschlag je Tag ein (0 = ohne
+ * Grenze); vorhandene Termine zählen nicht mit. Was nicht mehr darunter passt,
+ * kommt am nächsten Tag dran.
  * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId], noDur: [taskId]}.
  */
-export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false }) {
+export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0 }) {
   const last = dayKeys[dayKeys.length - 1];
   const left = new Map();
   const seen = new Set();
@@ -184,9 +187,11 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
   const open = tasks.filter((t) => !t.done && !t.blocked);
   const hasDur = (t) => t.durMin > 0;
   const pool = needDur ? open.filter(hasDur) : open;
-  const gap = pause * 6e4, minMs = Math.max(step, minChunk) * 6e4;
+  const gap = pause * 6e4, minMs = Math.max(step, minChunk) * 6e4, stepMs = step * 6e4;
   for (const dayKey of dayKeys) {
     const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), frameWindows(frames, dayKey));
+    let used = 0; // an diesem Tag schon eingeplant (ms)
+    const cap = () => (maxDay > 0 ? Math.max(0, Math.floor((maxDay * 6e4 - used) / stepMs) * stepMs) : Infinity);
     const todo = pool.filter((t) => left.get(t.id) !== 0)
       .map((t) => ({ t, k: rank(t, dayKey) }))
       .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 3 || z.diffDays(x.t.due, last) >= 0)
@@ -196,22 +201,31 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
       let need = left.get(t.id) ?? planDur(t, defaultMin, buffer, step);
       const fits = new Set(frames.filter((f) => taskFits(t, f)).map((f) => f.id));
       const tier = (x) => (x.fid && fits.has(x.fid) ? 0 : x.fid ? 2 : 1);
-      const order = () => slots.filter((x) => x.endMs - x.startMs >= step * 6e4).sort((a, b) => tier(a) - tier(b) || a.startMs - b.startMs);
-      const put = (s, len) => {
-        const part = plan.filter((x) => x.taskId === t.id).length;
-        plan.push({ taskId: t.id, startMs: s.startMs, endMs: s.startMs + len, frameId: s.fid && fits.has(s.fid) ? s.fid : null, part, dayKey });
-        s.startMs += len + gap;
-        need -= len;
+      const order = () => slots.filter((x) => x.endMs - x.startMs >= stepMs).sort((a, b) => tier(a) - tier(b) || a.startMs - b.startMs);
+      /** Frühester Platz in der Lücke s für einen Block von lo bis hi: {a, len} oder null. Kein Rest unter minChunk. */
+      const fit = (s, hi, lo) => {
+        for (let a = s.startMs; a + lo <= s.endMs; a += stepMs) {
+          for (let len = Math.min(hi, Math.floor((s.endMs - a) / stepMs) * stepMs); len >= lo; len -= stepMs)
+            if (len === need || need - len >= minMs) return { a, len };
+        }
+        return null;
       };
-      const whole = order().find((x) => x.endMs - x.startMs >= need);
-      if (whole) put(whole, need);
+      const put = (s, a, len) => {
+        const part = plan.filter((x) => x.taskId === t.id).length;
+        plan.push({ taskId: t.id, startMs: a, endMs: a + len, frameId: s.fid && fits.has(s.fid) ? s.fid : null, part, dayKey });
+        // was vor dem Block frei bleibt, bleibt eine Lücke (mit Pause bis zum Block)
+        if (a - gap - s.startMs >= stepMs) slots.push({ startMs: s.startMs, endMs: a - gap, fid: s.fid });
+        s.startMs = a + len + gap;
+        need -= len; used += len;
+      };
+      let spot = null;
+      if (need <= cap()) for (const s of order()) { const f = fit(s, need, need); if (f) { spot = { s, ...f }; break; } }
+      if (spot) put(spot.s, spot.a, spot.len);
       else if (split && need >= 2 * minMs) {
         for (const s of order()) {
-          if (need <= 0) break;
-          const room = Math.floor((s.endMs - s.startMs) / (step * 6e4)) * step * 6e4;
-          let len = Math.min(room, need);
-          if (need - len > 0 && need - len < minMs) len = need - minMs; // kein winziger Rest
-          if (len >= minMs) put(s, len);
+          if (need <= 0 || cap() < minMs) break;
+          const f = fit(s, Math.min(need, cap()), minMs); // kein winziger Rest
+          if (f) put(s, f.a, f.len);
         }
       }
       left.set(t.id, need);

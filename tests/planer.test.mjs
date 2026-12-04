@@ -219,3 +219,29 @@ test("Nur Karten mit Dauer: ohne Dauer bleibt draußen, auch über mehrere Tage"
   assert.equal(hand.plan[0].endMs - hand.plan[0].startMs, 30 * 6e4);
   assert.deepEqual(hand.noDur, []);
 });
+
+test("Tageshöchstmenge: höchstens 3 Stunden je Tag, Rest auf den nächsten Tag, sonst passt nicht mehr", () => {
+  const d1 = "2026-12-07", d2 = "2026-12-08";
+  const now = z.wallToMs(d1, 7 * 60);
+  // vorhandener langer Termin zählt nicht zur Grenze
+  const busy = [{ startMs: z.wallToMs(d1, 12 * 60), endMs: z.wallToMs(d1, 17 * 60) }];
+  const tasks = ["a", "b", "c", "d", "e", "f", "g"].map((id, i) => ({ id, durMin: 60, prio: 4 - (i % 3), createdAt: i }));
+  const r = p.planDays({ dayKeys: [d1, d2], nowMs: now, busy, tasks, workStart: 480, workEnd: 1320, needDur: true, maxDay: 180 });
+  const per = (key) => r.plan.filter((x) => x.dayKey === key).reduce((s, x) => s + (x.endMs - x.startMs) / 6e4, 0);
+  assert.equal(per(d1), 180);
+  assert.equal(per(d2), 180);
+  assert.equal(r.rest.length, 1, "der siebte Block passt in keinen Tag mehr");
+  // Reihenfolge nach Priorität: die wichtigsten zuerst, die unwichtigste bleibt übrig
+  assert.equal(tasks.find((t) => t.id === r.rest[0]).prio, 2);
+  // was nicht mehr unter die Grenze passt, rutscht weiter, kleinere passen noch
+  const mix = [{ id: "gross", durMin: 150, prio: 4 }, { id: "mittel", durMin: 60, prio: 3 }, { id: "klein", durMin: 30, prio: 2 }];
+  const m = p.planDays({ dayKeys: [d1, d2], nowMs: now, busy: [], tasks: mix, workStart: 480, workEnd: 1320, needDur: true, maxDay: 180 });
+  assert.deepEqual(m.plan.map((x) => [x.taskId, x.dayKey]), [["gross", d1], ["klein", d1], ["mittel", d2]]);
+  // länger als die Grenze: ohne Teilen nie, mit Teilen über die Tage
+  const lang = [{ id: "lang", durMin: 240, prio: 4 }];
+  assert.deepEqual(p.planDays({ dayKeys: [d1, d2], nowMs: now, busy: [], tasks: lang, workStart: 480, workEnd: 1320, needDur: true, maxDay: 180 }).rest, ["lang"]);
+  const t = p.planDays({ dayKeys: [d1, d2], nowMs: now, busy: [], tasks: lang, workStart: 480, workEnd: 1320, needDur: true, maxDay: 180, split: true, minChunk: 30 });
+  assert.deepEqual(t.plan.map((x) => [x.dayKey, (x.endMs - x.startMs) / 6e4]), [[d1, 180], [d2, 60]]);
+  // ohne Grenze wie bisher alles an einem Tag
+  assert.equal(p.planDays({ dayKeys: [d1], nowMs: now, busy, tasks, workStart: 480, workEnd: 1320 }).plan.length, 7);
+});

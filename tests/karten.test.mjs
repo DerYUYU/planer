@@ -290,5 +290,8 @@ test("Planungszeit: Standard 08:00 bis 22:00, alter ungewählter Standard rückt
   assert.deepEqual(((s) => [s.workStart, s.workEnd])(k.planSettings({ workStart: 480, workEnd: 1080, workSet: true })), [480, 1080]);
   assert.deepEqual(((s) => [s.workStart, s.workEnd])(k.planSettings({ workStart: 540, workEnd: 1080 })), [540, 1080]);
   assert.deepEqual(((s) => [s.workStart, s.workEnd])(k.planSettings({ workStart: 540 })), [540, 1320]);
+  // Höchstmenge je Tag: Standard 3 Stunden, gesetzte bleibt
+  assert.equal(k.planSettings(undefined).autoMax, 180);
+  assert.equal(k.planSettings({ autoMax: 300 }).autoMax, 300);
   assert.equal(k.planSettings({ defDur: 45 }).defDur, 45);
 });

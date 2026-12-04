@@ -71,6 +71,8 @@ export function initSettings(P) {
         field("Aufschlag auf Schätzungen", select({ id: "st-buffer", onchange: (ev) => save({ buffer: +ev.target.value }) }, [["0", "kein Aufschlag"], ["0.1", "10 %"], ["0.2", "20 %"], ["0.3", "30 %"]], String(st.buffer || 0))),
         field("Dauer ohne Angabe beim Blocken", select({ id: "st-dur", onchange: (ev) => save({ defDur: +ev.target.value }) }, [15, 30, 45, 60].map((m) => [m, durText(m)]), st.defDur || 30))),
       h("p", { class: "info", text: "Der Block im Kalender wird so lang angelegt wie in der Vorschau, also mit Aufschlag. Automatisch eingeplant werden nur Karten mit eigener Dauer." }),
+      field("Höchstens automatisch je Tag", select({ id: "st-automax", onchange: (ev) => save({ autoMax: +ev.target.value }) }, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n * 60, n === 1 ? "1 Stunde" : `${n} Stunden`]), st.autoMax || k.AUTO_MAX)),
+      h("p", { class: "info", text: `Zählt nur, was der Vorschlag selbst einplant, keine vorhandenen Termine. Was nicht mehr passt, kommt auf den nächsten Tag. Standard ${k.AUTO_MAX / 60} Stunden.` }),
       field("Pause nach jedem Block", select({ id: "st-pause", onchange: (ev) => save({ pause: +ev.target.value }) }, [[0, "keine"], [5, "5 Min"], [10, "10 Min"], [15, "15 Min"]], st.pause || 0)),
       chk("st-split", "Große Aufgaben teilen (Teile ab 30 Minuten, auch über mehrere Tage)", !!st.split, (v) => save({ split: v })));
 
