@@ -248,7 +248,8 @@ const refresh = () => S.mcp?.invalidate(SERVER, "list_events").catch(() => {});
 async function rangeEvents(from, days) {
   if (!S.mcp) return { events: [], failed: true };
   let failed = false;
-  const lists = await Promise.all(S.cals.filter((c) => !hidden(c.id)).map(async (c) => {
+  // „Kalenderwochen“ hat nur Ganztagstermine, zeigt die KW selbst und belegt keine Zeit
+  const lists = await Promise.all(S.cals.filter((c) => !hidden(c.id) && !isWeekNumCal(c.id)).map(async (c) => {
     const input = { calendarId: c.id, startTime: z.isoDay(from), endTime: z.isoDay(z.addDays(from, days)), timeZone: z.TZ, pageSize: 250 };
     try {
       let r = await S.mcp.callTool(SERVER, "list_events", input, { cache: { staleTime: 3e4, gcTime: 6e5 } });
