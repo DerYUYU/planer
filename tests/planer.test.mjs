@@ -285,3 +285,28 @@ test("Luft: höchstens 90 Minuten am Stück, dann 30 Minuten frei", () => {
   // ohne Grenze wie bisher dicht an dicht
   assert.deepEqual(times(p.planDays({ ...opt, maxRunMin: 0, tasks: five.slice(0, 3) })), ["08:00-08:30", "08:30-09:00", "09:00-09:30"]);
 });
+
+test("Datensicherung: Dateiname, Aufbau, Prüfung und Einspielen", () => {
+  assert.equal(p.backupFileName(new Date(2026, 11, 6)), "planer-sicherung-2026-12-06.json");
+  const meta = { plans: [{ id: "p1", name: "A" }, { id: "p2", name: "B" }], frames: [{ id: "f1" }], settings: { buffer: 0.1 }, schema: 2 };
+  const cards = [{ id: "t1", title: "x", done: true }, { id: "t2", title: "y" }];
+  const b = p.buildBackup({ cards, meta, ui: { theme: "hell" }, now: Date.UTC(2026, 11, 6, 10) });
+  assert.equal(b.version, 1); assert.equal(b.exportedAt, "2026-12-06T10:00:00.000Z");
+  assert.equal(b.cards.length, 2); assert.equal(b.plans.length, 2);
+  const r = p.parseBackup(JSON.stringify(b));
+  assert.equal(r.ok, true); assert.equal(r.plans, 2); assert.equal(r.cards, 2); assert.equal(r.stand, b.exportedAt);
+  assert.equal(p.parseBackup("{kaputt").ok, false);
+  assert.equal(p.parseBackup("[]").ok, false);
+  assert.equal(p.parseBackup(JSON.stringify({ plans: [], cards: [] })).ok, false);
+  assert.equal(p.parseBackup(JSON.stringify({ version: 1, plans: [] })).ok, false);
+  assert.equal(p.parseBackup(JSON.stringify({ version: 99, plans: [], cards: [] })).ok, false);
+  assert.equal(p.parseBackup(JSON.stringify({ app: "andere", version: 1, plans: [], cards: [] })).ok, false);
+  // Einspielen: gleiche Kennung überschreiben, Vorhandenes bleibt
+  const cur = { plans: [{ id: "p1", name: "alt" }, { id: "p9", name: "nur hier" }], settings: { pause: 5, buffer: 0 } };
+  const m = p.mergeBackup(r.data, cur);
+  assert.deepEqual(m.meta.plans.map((x) => [x.id, x.name]), [["p1", "A"], ["p9", "nur hier"], ["p2", "B"]]);
+  assert.deepEqual(m.meta.settings, { pause: 5, buffer: 0.1 });
+  assert.equal(m.meta.frames.length, 1); assert.equal(m.cards.length, 2);
+  // alte Daten ohne Felder
+  assert.equal(p.mergeBackup(r.data, {}).meta.plans.length, 2);
+});

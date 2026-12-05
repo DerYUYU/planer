@@ -1601,8 +1601,19 @@ function addLocalEvent(calId, raw) {
   d.events.push(n); S.data.set(calId, d); schedule();
   return n;
 }
+/** Oberflächen-Einstellungen für die Datensicherung. */
+const uiSnapshot = () => Object.fromEntries(UI_KEYS.filter((k) => pref[k] !== undefined).map((k) => [k, pref[k]]));
+/** Oberflächen-Einstellungen aus einer Sicherung übernehmen (nur bekannte Schlüssel). */
+function importUi(ui) {
+  for (const k of UI_KEYS) if (ui && ui[k] !== undefined) pref[k] = ui[k];
+  cleanPref();
+  savePref();
+  applyTheme(); applyNav();
+  S.view = pref.view;
+  syncWatches(); renderSide(); schedule();
+}
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  S, el, fmtD, toast, $, pref, savePref, uiSnapshot, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),

@@ -9,7 +9,7 @@ export const KEYS = [
 ];
 
 export function initSettings(P) {
-  const { T, z, k, h, select, ask, field, durText, FCOLS, ctx } = P;
+  const { T, z, k, p, h, select, ask, field, durText, FCOLS, ctx } = P;
   const { S } = ctx;
   let dlg = null;
 
@@ -92,9 +92,60 @@ export function initSettings(P) {
       app,
       h("p", { class: "info", text: T.store?.kind === "db" ? "Karten, Pläne und diese Einstellungen sind privat in deinem Artefakt-Speicher gesichert." : T.note || "" }));
 
+    // Datensicherung
+    const fileIn = h("input", { type: "file", id: "st-import-file", accept: ".json,application/json", hidden: true, onchange: () => importFile(fileIn) });
+    sec("backup", "Datensicherung",
+      h("p", { class: "info", text: "Die Sicherung enthält alle Pläne, alle Karten (auch erledigte) und die Einstellungen. Sie bleibt auf deinem Gerät und wird nirgends hin gesendet." }),
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "btn", id: "st-export", onclick: exportBackup }, "Sicherung exportieren"),
+        h("button", { type: "button", class: "btn", id: "st-import", onclick: () => fileIn.click() }, "Sicherung importieren"), fileIn),
+      h("p", { class: "info", text: "Beim Importieren wird hinzugefügt und bei gleicher Kennung überschrieben. Vorhandene Karten und Pläne, die nicht in der Datei stehen, bleiben erhalten." }));
+
     // Tasten
     sec("keys", "Tastenkürzel", h("dl", { class: "hint" }, KEYS.flatMap(([kk, d]) => [h("dt", {}, kk.split(" ").map((x) => h("kbd", { text: x }))), h("dd", { text: d })])));
     body.parentNode.scrollTop = keep;
+  }
+
+  async function exportBackup() {
+    const json = JSON.stringify(p.buildBackup({ cards: P.cards(), meta: T.meta, ui: ctx.uiSnapshot() }), null, 2);
+    const name = p.backupFileName(new Date());
+    let dl = null;
+    try { dl = await window.claude?.use?.("downloads"); } catch { dl = null; }
+    if (dl?.save) {
+      try {
+        await dl.save({ filename: name, data: new Blob([json], { type: "application/json" }) });
+        ctx.toast("Sicherung gespeichert");
+      } catch (e) {
+        if (e?.code === "declined") return;
+        ctx.toast(e?.code === "rate_limited" ? "Es ist schon eine Speichern-Frage offen. Kurz warten und noch einmal." : "Speichern geht in dieser Ansicht nicht.");
+      }
+      return;
+    }
+    // Rückfall ohne downloads: in die Zwischenablage
+    try { await navigator.clipboard.writeText(json); ctx.toast("Speichern nicht möglich. Die Sicherung liegt in der Zwischenablage, bitte in eine Datei einfügen."); }
+    catch { ctx.toast("Weder Speichern noch Zwischenablage möglich."); }
+  }
+
+  async function importFile(input) {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (file.size > 25e6) { ctx.toast("Die Datei ist zu groß für eine Sicherung."); return; }
+    let text;
+    try { text = await file.text(); } catch { ctx.toast("Die Datei lässt sich nicht lesen."); return; }
+    const r = p.parseBackup(text);
+    if (!r.ok) { ctx.toast(r.error); return; }
+    const stand = r.stand ? new Date(r.stand).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "unbekannt";
+    const yes = await ask({ title: "Sicherung einspielen?", ok: "Einspielen",
+      text: `${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}, Stand ${stand}. Gleiche Einträge werden überschrieben, nichts wird gelöscht.` });
+    if (!yes) return;
+    const m = p.mergeBackup(r.data, T.meta);
+    // Einstellungen der Oberfläche liegen in meta.ui; die Sicherung enthält sie getrennt
+    await P.saveMeta(m.meta);
+    for (const c of m.cards) await P.putCardRaw(c);
+    ctx.importUi(m.ui);
+    ctx.toast(`Eingespielt: ${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}.`);
+    if (dlg) draw();
   }
 
   function chk(id, label, value, on) {

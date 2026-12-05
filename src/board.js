@@ -94,6 +94,8 @@ export function initPlaner(ctx) {
   }
 
   const putCard = (c) => { T.cards.set(c.id, c); render(); ctx.schedule(); return T.store.putTask(c).catch(storeErr); };
+  /** Karte aus einer Sicherung schreiben (normiert, ohne Zeitblock-Nachzug). */
+  P.putCardRaw = (c) => putCard(k.normCard(c));
   P.saveMeta = (m) => { T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).catch(() => toast("Einstellungen nicht gespeichert.")); };
   P.savePlan = (plan) => P.saveMeta({ ...T.meta, plans: P.plans().map((x) => (x.id === plan.id ? plan : x)) });
 

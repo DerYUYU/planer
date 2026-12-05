@@ -300,3 +300,68 @@ export function byUrgency(a, b) {
     || (a.due ? (b.due ? (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) : -1) : b.due ? 1 : 0)
     || String(a.title ?? "").localeCompare(String(b.title ?? ""), "de");
 }
+
+// ---------- Datensicherung ----------
+export const BACKUP_APP = "planer-sicherung";
+export const BACKUP_VERSION = 1;
+const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
+const withId = (x) => isObj(x) && typeof x.id === "string" && x.id.length > 0;
+
+/** Dateiname der Sicherung: planer-sicherung-JJJJ-MM-TT.json (Ortszeit). */
+export function backupFileName(date = new Date()) {
+  const d = (n) => String(n).padStart(2, "0");
+  return `${BACKUP_APP}-${date.getFullYear()}-${d(date.getMonth() + 1)}-${d(date.getDate())}.json`;
+}
+
+/** Sicherung als einfaches Objekt: alle Pläne, alle Karten (auch erledigte), Einstellungen, Frames und Oberfläche. */
+export function buildBackup({ cards = [], meta = {}, ui = {}, now = Date.now() } = {}) {
+  return {
+    app: BACKUP_APP, version: BACKUP_VERSION, exportedAt: new Date(now).toISOString(),
+    plans: (Array.isArray(meta.plans) ? meta.plans : []).filter(withId),
+    cards: cards.filter(withId),
+    settings: isObj(meta.settings) ? meta.settings : {},
+    frames: (Array.isArray(meta.frames) ? meta.frames : []).filter(withId),
+    ui: isObj(ui) ? ui : {},
+  };
+}
+
+/** Datei prüfen: {ok, error, data, plans, cards, stand} (stand = ISO-Zeitpunkt oder null). */
+export function parseBackup(text) {
+  const bad = (error) => ({ ok: false, error });
+  let d;
+  try { d = JSON.parse(String(text)); } catch { return bad("Die Datei ist kein gültiges JSON."); }
+  if (!isObj(d)) return bad("Die Datei enthält keine Sicherung.");
+  if (d.app !== undefined && d.app !== BACKUP_APP) return bad("Die Datei stammt nicht aus dem Planer.");
+  if (!Number.isInteger(d.version)) return bad("Das Versionsfeld fehlt.");
+  if (d.version > BACKUP_VERSION) return bad("Die Sicherung ist neuer als diese Planer-Version.");
+  if (!Array.isArray(d.plans) || !Array.isArray(d.cards)) return bad("Pläne oder Karten fehlen in der Datei.");
+  const plans = d.plans.filter(withId), cards = d.cards.filter(withId);
+  const t = Date.parse(d.exportedAt);
+  return {
+    ok: true, plans: plans.length, cards: cards.length, stand: Number.isFinite(t) ? new Date(t).toISOString() : null,
+    data: {
+      plans, cards, frames: Array.isArray(d.frames) ? d.frames.filter(withId) : [],
+      settings: isObj(d.settings) ? d.settings : {}, ui: isObj(d.ui) ? d.ui : {},
+    },
+  };
+}
+
+/**
+ * Sicherung einspielen: fügt hinzu, überschreibt gleiche Kennungen, löscht nichts.
+ * Gibt die neuen Metadaten und die zu schreibenden Karten zurück.
+ */
+export function mergeBackup(data, meta = {}) {
+  const byId = (cur, add) => {
+    const m = new Map((Array.isArray(cur) ? cur : []).filter(withId).map((x) => [x.id, x]));
+    for (const x of add) m.set(x.id, x);
+    return [...m.values()];
+  };
+  const next = {
+    ...meta,
+    plans: byId(meta.plans, data.plans),
+    frames: byId(meta.frames, data.frames),
+    settings: { ...(isObj(meta.settings) ? meta.settings : {}), ...data.settings },
+    schema: Math.max(2, meta.schema || 0),
+  };
+  return { meta: next, cards: data.cards, ui: data.ui };
+}
