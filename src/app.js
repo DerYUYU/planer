@@ -654,8 +654,9 @@ function renderWeek(v, days) {
       d.style.top = `${z.wallMinutes(m.ms) * PXMIN - 7}px`;
       d.style.right = `${3 + m.lane * 14}px`;
       d.style.setProperty("--c", m.color);
-      d.title = `${m.title}, erledigt ${z.hhmm(m.ms)}`;
+      d.title = `${m.title}, erledigt ${z.hhmm(m.ms)} (Klick öffnet die Karte)`;
       d.dataset.id = m.id;
+      d.onclick = (ev) => { ev.stopPropagation(); setArea("planer"); planer?.showCard(m.id); };
       d.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/></svg>';
       col.append(d);
     }

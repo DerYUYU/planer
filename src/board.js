@@ -993,6 +993,8 @@ export function initPlaner(ctx) {
     saveUi: (ui) => { if (T.loaded && T.store?.kind === "db") { T.meta = { ...T.meta, ui }; T.store.setMeta(T.meta).catch(() => {}); } },
     openSettings: () => P.openSettings(),
     openCard: (id) => P.openCard(id),
+    /** Karte im Planer zeigen: zum Plan der Karte wechseln und sie öffnen (Klick auf ein Abschluss-Häkchen im Kalender). */
+    showCard: (id) => { const c = P.card(id); if (!c) return; if (P.plan(c.plan)) go({ kind: "plan", id: c.plan, view: T.route.kind === "plan" && T.route.id === c.plan ? T.route.view : "board" }); P.openCard(id); },
     show: () => { T.stale = true; top.dataset.sig = ""; if (T.route.kind === "tag") P.loadDay?.(false); renderNow(); },
     planDay: () => { go({ kind: "tag" }); P.planDayNow?.(); },
     cardOfEvent: (e) => { const id = p.taskIdOf(e.raw); return id && T.cards.has(id) ? id : null; },
