@@ -123,6 +123,23 @@ export function initPlaner(ctx) {
     const was = card.progress;
     const n = P.patchCard(card.id, { progress: card.done ? 0 : 2 });
     if (n) toast(n.done ? "Erledigt" : "Wieder offen", () => P.patchCard(card.id, { progress: was }));
+    if (n && k.askSpent(n, n.done && !card.done)) askSpent(n);
+  };
+  // Kleine, nicht blockierende Abfrage unten rechts; trägt nur nach, Escape oder Überspringen lässt das Feld leer.
+  let spentBox = null;
+  const closeSpent = () => { spentBox?.remove(); spentBox = null; document.removeEventListener("keydown", spentKey, true); };
+  const spentKey = (ev) => { if (ev.key === "Escape" && spentBox) { ev.stopPropagation(); closeSpent(); } };
+  const askSpent = (card) => {
+    closeSpent();
+    const save = (v) => { const m = k.spentOk(v); if (m) { const c = P.card(card.id); if (c && c.spentMin == null) P.patchCard(card.id, { spentMin: m }); } closeSpent(); };
+    const num = h("input", { type: "number", min: "1", max: "1440", step: "5", inputmode: "numeric", "aria-label": "Gebrauchte Minuten", placeholder: "Min.",
+      onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); save(num.value); } } });
+    spentBox = h("div", { class: "spent-ask", role: "group", "aria-label": "Zeit nachtragen" },
+      h("div", { class: "sa-t", text: "Wie lange hat es gedauert?" }),
+      h("div", { class: "sa-q" }, k.spentChoices(card.durMin).map((m) => h("button", { type: "button", onclick: () => save(m), text: m === k.spentOk(card.durMin) ? `${m} Min. (geplant)` : `${m} Min.` }))),
+      h("div", { class: "sa-r" }, num, h("button", { type: "button", onclick: () => save(num.value), text: "Eintragen" }), h("button", { type: "button", class: "sa-skip", onclick: closeSpent, text: "Überspringen" })));
+    document.body.append(spentBox);
+    document.addEventListener("keydown", spentKey, true);
   };
   P.createCard = (init) => {
     const plan = P.plan(init.plan);

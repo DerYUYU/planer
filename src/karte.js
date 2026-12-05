@@ -184,13 +184,16 @@ export function initCard(P) {
     const dueIn = h("input", { type: "date", id: "k-due", value: card.due || "", class: k.isLate(card, S.today) ? "late" : "", onchange: (ev) => patch({ due: ev.target.value || null }) });
     const repSel = select({ id: "k-repeat", onchange: (ev) => patch({ repeat: ev.target.value || null }) }, k.REPEATS, card.repeat || "");
     const durSel = select({ id: "k-dur", onchange: (ev) => patch({ durMin: +ev.target.value || null }) }, [["", "ohne Schätzung"], ...[15, 30, 45, 60, 90, 120, 180, 240, 360, 480].map((m) => [m, durText(m)])], card.durMin || "");
+    const spentIn = h("input", { type: "number", id: "k-spent", min: "1", max: "1440", step: "5", placeholder: "Min.", value: card.spentMin || "", onchange: (ev) => patch({ spentMin: k.spentOk(ev.target.value) }) });
+    const sLine = k.spentLine(card);
     side.append(
       field("Plan", planSel), field("Spalte", bucketSel),
       h("div", { class: "row2" }, field("Fortschritt", progSel), field("Priorität", prioSel)),
       h("div", { class: "row2" }, field("Start", startIn), field("Fällig", dueIn)),
       field("Wiederholen", repSel),
       card.repeat && !card.due && !card.start ? h("p", { class: "info", text: "Ohne Datum beginnt die Wiederholung beim Erledigen ab heute." }) : "",
-      field("Dauer (für das Einplanen)", durSel),
+      h("div", { class: "row2" }, field("Dauer (für das Einplanen)", durSel), field("Gebraucht (Min.)", spentIn)),
+      sLine ? h("p", { class: "info", id: "k-spentline", text: sLine }) : "",
       h("hr", {}), blockSection(card),
     );
     const src = card.source;

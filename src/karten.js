@@ -39,7 +39,29 @@ export function normCard(t) {
     links: arr(t.links).filter((x) => x && typeof x.id === "string" && typeof x.url === "string"),
     comments: arr(t.comments).filter((x) => x && typeof x.id === "string"),
     showChecklist: !!t.showChecklist,
+    spentMin: spentOk(t.spentMin),
   };
+}
+
+/** Gebrauchte Minuten: ganze Zahl 1 bis 1440, sonst null (nicht erfasst). */
+export function spentOk(v) {
+  if (v === "" || v == null) return null;
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n > 0 && n <= 1440 ? n : null;
+}
+
+/** Schnellknöpfe der Abfrage: geplante Dauer (falls vorhanden) zuerst, dann 15/30/60/90 ohne Doppelte. */
+export const spentChoices = (durMin) => [...new Set([spentOk(durMin), 15, 30, 60, 90].filter(Boolean))];
+
+/** Soll beim Abhaken nachgefragt werden? Nur beim Wechsel auf erledigt und ohne erfasste Zeit. */
+export const askSpent = (card, becomesDone) => !!becomesDone && spentOk(card?.spentMin) == null;
+
+/** Zeile „geplant 45 Min., gebraucht 70 Min. (+25)“, leer wenn eines fehlt. */
+export function spentLine(card) {
+  const a = spentOk(card?.durMin), b = spentOk(card?.spentMin);
+  if (!a || !b) return "";
+  const d = b - a;
+  return `geplant ${a} Min., gebraucht ${b} Min. (${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)})`;
 }
 
 export const labelName = (plan, i) => String(plan?.labels?.[i] || LABEL_COLORS[i]?.[1] || "Label");

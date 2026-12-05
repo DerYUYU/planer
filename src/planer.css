@@ -380,3 +380,11 @@
   .mrow .where{grid-column:2}
   .tl li{grid-template-columns:86px 10px minmax(0,1fr)}
 }
+
+.spent-ask{position:fixed;right:16px;bottom:20px;z-index:41;width:min(320px,calc(100vw - 32px));background:var(--elev);color:inherit;border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow);display:grid;gap:8px;font-size:14px}
+.spent-ask .sa-t{font-weight:600}
+.spent-ask .sa-q,.spent-ask .sa-r{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.spent-ask button{min-height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+.spent-ask button:hover{border-color:var(--acc)}
+.spent-ask input{width:80px;min-height:34px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;padding:0 8px}
+.spent-ask .sa-skip{margin-left:auto;border-color:transparent;color:var(--mute)}

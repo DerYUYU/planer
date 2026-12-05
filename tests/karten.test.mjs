@@ -318,3 +318,20 @@ test("Sonstiges: überfällig und heute fällig bleiben oben", async () => {
   assert.deepEqual(r.oben.map((c) => c.id), [1, 3, 4]);
   assert.deepEqual(r.sonstiges.map((c) => c.id), [2, 5]);
 });
+
+test("Gebrauchte Zeit: Normalisierung, alte Karten ohne Feld, Abfrage, Zeile", () => {
+  assert.equal(card("a").spentMin, null);
+  assert.equal(card("a", { spentMin: "70" }).spentMin, 70);
+  assert.equal(card("a", { spentMin: -5 }).spentMin, null);
+  assert.equal(card("a", { spentMin: 5000 }).spentMin, null);
+  assert.equal(k.spentOk(""), null);
+  assert.deepEqual(k.spentChoices(45), [45, 15, 30, 60, 90]);
+  assert.deepEqual(k.spentChoices(30), [30, 15, 60, 90]);
+  assert.deepEqual(k.spentChoices(null), [15, 30, 60, 90]);
+  assert.equal(k.askSpent(card("a"), true), true);
+  assert.equal(k.askSpent(card("a", { spentMin: 20 }), true), false);
+  assert.equal(k.askSpent(card("a"), false), false);
+  assert.equal(k.spentLine(card("a", { durMin: 45, spentMin: 70 })), "geplant 45 Min., gebraucht 70 Min. (+25)");
+  assert.equal(k.spentLine(card("a", { durMin: 45, spentMin: 30 })), "geplant 45 Min., gebraucht 30 Min. (−15)");
+  assert.equal(k.spentLine(card("a", { durMin: 45 })), "");
+});
