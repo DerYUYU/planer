@@ -240,7 +240,7 @@
 .mine-tools select{min-height:32px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:var(--bg);padding:0 6px}
 .mine-tools .chk{font-size:13px;color:var(--mute);min-height:32px;gap:6px}
 .mlist{list-style:none;margin:0;padding:0;max-width:860px;display:flex;flex-direction:column}
-.mrow{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 10px;align-items:start;padding:9px 8px;border-radius:8px;border-bottom:1px solid var(--line);cursor:pointer}
+.mrow{display:grid;grid-template-columns:22px minmax(0,1fr) fit-content(45%);gap:4px 10px;align-items:start;padding:9px 8px;border-radius:8px;border-bottom:1px solid var(--line);cursor:pointer}
 .mrow:hover{background:var(--hover)}
 .mrow.done .kt{text-decoration:line-through;color:var(--mute)}
 .mrow .kmeta{grid-column:2/-1}
