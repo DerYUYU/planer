@@ -517,6 +517,11 @@ try {
     await mk(0, "17:15", "18:00", "Trading Journal: Woche auswerten und ins Vault übertragen");
     await mk(1, "12:00", "12:30", "Telefonat mit Steuerberaterin wegen Vorauszahlung");
     await mk(1, "13:00", "13:15", "Kurzer Abgleich Kalender und Planer");
+    // Nachtrag 7: kurze Termine hintereinander und echte Überschneidungen
+    const hm = (m) => pad(Math.floor(m / 60)) + ":" + pad(m % 60);
+    for (let k = 0; k < 28; k++) await mk(2, hm(840 + 5 * k), hm(845 + 5 * k), "Fünf " + (k + 1));
+    for (let k = 0; k < 4; k++) await mk(3, hm(960 + 15 * k), hm(975 + 15 * k), "Viertel " + (k + 1));
+    await mk(3, "14:00", "15:00", "Überschneidung A"); await mk(3, "14:30", "15:30", "Überschneidung B");
     const db = await claude.use("db"); const P = "data/users/pruefer/planer/tasks/";
     const texts = ["App neu öffnen, Rechte inkl. Google Calendar erlauben", "Finanzen-Reiter öffnen und Konten prüfen", "Buchung anlegen und wieder löschen", "Monatsübersicht mit echten Zahlen vergleichen", "Export als CSV testen", "Freigabe melden"];
     await db.doc(P + "tchecklang").set({ title: "Etappe 3 (Finanzen) in der App testen und freigeben", plan: "eingang", prio: 2, done: false, createdAt: Date.now(), showChecklist: true, due: day(2), checklist: texts.map((text, i) => ({ id: "c" + i, text, done: false })) });
@@ -533,6 +538,30 @@ try {
   })`);
   ok("Lange Termine: Titel sichtbar, ab 30 Min. auch die Uhrzeit, mindestens 12 px", lang.length === 4 && lang.every((e) => e.fs >= 12 && e.titel && (e.min < 30 || e.zeit)), JSON.stringify(lang));
   ok("Lange Termine: Titel bricht ab 45 Min. um", lang.filter((e) => e.min >= 45).length === 2 && lang.filter((e) => e.min >= 45).every((e) => e.zeilen >= 2), JSON.stringify(lang));
+  // Nachtrag 7: kurze Termine untereinander in echter Höhe, nebeneinander nur bei echter Überschneidung
+  await evalJs("document.querySelector('.wk-scroll').scrollTop = 13.5 * 100"); await wait(150);
+  const rects = (re) => evalJs(`[...document.querySelectorAll('.ev:not(.prev)')].filter((x) => ${re}.test(x.title)).map((x) => { const r = x.getBoundingClientRect(), sp = x.querySelector(':scope > span').getBoundingClientRect();
+    return { t: x.title, l: +r.left.toFixed(2), w: +r.width.toFixed(2), top: +r.top.toFixed(2), bot: +r.bottom.toFixed(2), h: +r.height.toFixed(2), cls: x.className, zeit: sp.width > 20 && sp.right <= r.right + 0.5,
+      oben: document.elementFromPoint(r.left + r.width * 0.75, r.top + r.height / 2)?.closest('.ev') === x }; }).sort((a, b) => a.top - b.top)`);
+  const f5 = await rects("/^Fünf [0-9]+,/");
+  const f5ok = f5.length === 28 && f5.every((e) => e.l === f5[0].l && e.w === f5[0].w && Math.abs(e.h - (5 * 100 / 60 - 1)) < 0.5) && f5.every((e, i) => i === 0 || e.top >= f5[i - 1].bot - 0.01);
+  ok("28 × 5 Min. hintereinander: alle Kästen gleiche left/width, keine Überlappung der Rechtecke", f5ok, JSON.stringify(f5.slice(0, 3).concat(f5.slice(-1))));
+  ok("5 Min.: nur Farbe, Titel und Uhrzeit im Tooltip", f5[0]?.cls.includes("tiny") && /^Fünf 1, 14:00 – 14:05, Mein Kalender$/.test(f5[0]?.t) && f5.every((e) => e.oben), JSON.stringify(f5[0]));
+  const v15 = await rects("/^Viertel [0-9],/");
+  const colW2 = (await box(".col")).w;
+  ok("15 Min. hintereinander: volle Breite untereinander, Titel und Uhrzeit in einer Zeile", v15.length === 4 && v15.every((e) => e.l === v15[0].l && e.w === v15[0].w && e.w > colW2 - 8 && e.zeit && Math.abs(e.h - 24) < 0.5) && v15.every((e, i) => i === 0 || e.top >= v15[i - 1].bot - 0.01), JSON.stringify(v15));
+  const ub = await rects("/^Überschneidung/");
+  ok("Echte Überschneidung: nebeneinander, der rechte liegt oben und ist ganz sichtbar", ub.length === 2 && ub[1].l > ub[0].l && ub[1].oben && ub[0].w < colW2, JSON.stringify(ub));
+  const f3 = f5[2];
+  await click(f3.l + 20, f3.top + 2);
+  ok("5 Min.: Klick öffnet den Termin", (await evalJs("document.getElementById('f-title').value")) === "Fünf 3");
+  await evalJs("document.getElementById('d-close').click()"); await wait(200);
+  const f3b = (await rects("/^Fünf 3,/"))[0];
+  await drag(f3b.l + 20, f3b.bot - 2, f3b.l + 20, f3b.bot - 2 + 100 / 2);
+  const rs5 = JSON.parse(await writes()).filter((w) => w.tool === "update_event").at(-1);
+  ok("5 Min.: unterer Griff verlängert (14:10 bis 14:45)", /T14:10:00/.test(rs5?.input.startTime) && /T14:45:00/.test(rs5?.input.endTime), JSON.stringify(rs5?.input));
+  await shot("26b-woche-kurze-termine");
+  await evalJs("document.querySelector('.wk-scroll').scrollTop = 11 * 100"); await wait(150);
   const dues = await evalJs("[...document.querySelectorAll('.wk-all .chip.due')].map((n) => n.textContent)");
   ok("Fällig am Tag des Zeitblocks: keine zweite Marke in der Ganztagszeile", dues.some((t) => t.includes("Etappe 3")) && !dues.some((t) => t.includes("IQ Capital")), JSON.stringify(dues));
   const kwInfo = await evalJs(`(() => { const lab = document.querySelector('.wk-all .wk-lab'), hr = document.querySelector('.hours span'), kw = document.querySelector('.wk-head .kw');
