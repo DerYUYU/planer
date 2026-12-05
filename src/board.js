@@ -429,6 +429,7 @@ export function initPlaner(ctx) {
     top.dataset.sig = "";
     if (r.kind === "tag") P.loadDay?.(false);
     render();
+    ctx.merke?.();
   }
   P.go = go;
 
@@ -991,6 +992,9 @@ export function initPlaner(ctx) {
     blockAt: (id, ms) => { const c = P.card(id); if (c) P.createBlock(c, ms, p.planDur(c, P.settings().defDur, P.settings().buffer) / 6e4); },
     /** Einstellungen der Oberfläche im Artefakt-Speicher sichern (geräteübergreifend). */
     saveUi: (ui) => { if (T.loaded && T.store?.kind === "db") { T.meta = { ...T.meta, ui }; T.store.setMeta(T.meta).catch(() => {}); } },
+    /** Aktueller Weg im Planer (für den Verlauf) und Wiederherstellen eines Wegs. */
+    route: () => ({ ...T.route }),
+    restoreRoute: (r) => go(r),
     openSettings: () => P.openSettings(),
     openCard: (id) => P.openCard(id),
     /** Karte im Planer zeigen: zum Plan der Karte wechseln und sie öffnen (Klick auf ein Abschluss-Häkchen im Kalender). */

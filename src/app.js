@@ -3,6 +3,7 @@
 import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import { initPlaner } from "./board.js";
+import * as nv from "./navverlauf.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
 
 const SERVER = "Google Calendar";
@@ -1453,16 +1454,16 @@ function setView(v) {
   if ((S.view === "monat" || S.view === "agenda") && v !== S.view) S.scrollTop = null;
   S.view = v; pref.view = v; savePref();
   S.mini = null;
-  syncWatches(); render();
+  syncWatches(); render(); merke();
 }
 function step(dir) {
   const n = z.viewRange(S.view, S.anchor).days;
   S.anchor = S.view === "monat" ? z.addMonths(S.anchor, dir) : z.addDays(S.anchor, dir * (S.view === "agenda" ? 7 : n));
   S.mini = null;
-  syncWatches(); render();
+  syncWatches(); render(); merke();
 }
 for (const b of document.querySelectorAll("#calview .seg button")) b.onclick = () => setView(b.dataset.v);
-$("b-today").onclick = () => { S.anchor = S.today; S.mini = null; S.scrollTop = null; syncWatches(); render(); };
+$("b-today").onclick = () => { S.anchor = S.today; S.mini = null; S.scrollTop = null; syncWatches(); render(); merke(); };
 $("b-prev").onclick = () => step(-1);
 $("b-next").onclick = () => step(1);
 $("b-reload").onclick = () => { loadCals(true); refresh(); };
@@ -1486,8 +1487,55 @@ $("m-grid").addEventListener("click", (ev) => {
   if (!b?.dataset.k) return;
   S.anchor = b.dataset.k; S.mini = z.monthStart(b.dataset.k);
   if (matchMedia("(max-width: 900px)").matches) $("calview").classList.remove("sideopen");
-  syncWatches(); render();
+  syncWatches(); render(); merke();
 });
+
+// ---------- Verlauf: Maustasten Zurück/Vor, Alt+Pfeil ----------
+// Eigener Verlauf im Speicher (kein history.pushState: im iframe gehört der Browser-Verlauf der Elternseite).
+const verlauf = nv.neuerVerlauf();
+let stelleWieder = false; // beim Wiederherstellen entsteht kein neuer Eintrag
+/** Aktuellen Zustand (Bereich, Kalender-Ansicht und -Datum, Planer-Weg) im Verlauf merken. */
+function merke() {
+  if (stelleWieder || !S.area) return;
+  nv.merke(verlauf, { area: S.area, view: S.view, anchor: S.anchor, route: planer?.route?.() ?? null });
+}
+function stelleWiederHer(e) {
+  stelleWieder = true;
+  try {
+    S.view = e.view; S.anchor = e.anchor; S.mini = null; S.scrollTop = null;
+    if (e.route) planer?.restoreRoute?.(e.route);
+    setArea(e.area);
+    if (isArea("kalender")) { syncWatches(); render(); }
+  } finally { stelleWieder = false; }
+}
+/** Zurück (dir < 0) oder Vor (dir > 0). Ein offener Dialog, die Fokus-Ansicht oder die Palette schließt zuerst, wie Escape. */
+function navigiere(dir) {
+  const dlgs = document.querySelectorAll("dialog[open]");
+  if (dlgs.length) {
+    const d = dlgs[dlgs.length - 1];
+    // alle Dialoge des Planers schließen über ihr „cancel“-Ereignis (Karte, Fokus, ask, Einstellungen)
+    if (d.dispatchEvent(new Event("cancel", { cancelable: true }))) { if (isOpen()) closeDialog(); else d.close(); }
+    return;
+  }
+  if (isOpen()) { closeDialog(); return; }
+  if (palEl) { closePalette(); return; }
+  const e = dir < 0 ? nv.zurueck(verlauf) : nv.vor(verlauf);
+  if (e) stelleWiederHer(e);
+}
+const seitentaste = (ev) => ev.button === 3 || ev.button === 4;
+for (const t of ["mousedown", "pointerdown", "mouseup", "pointerup", "auxclick"]) {
+  window.addEventListener(t, (ev) => {
+    if (!seitentaste(ev)) return;
+    ev.preventDefault(); // sonst navigiert der Browser die Elternseite
+    if (t === "mouseup") navigiere(ev.button === 3 ? -1 : 1); // ausgelöst wird einmal beim Loslassen
+  }, true);
+}
+window.addEventListener("keydown", (ev) => {
+  if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
+  if (ev.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  ev.preventDefault();
+  navigiere(ev.key === "ArrowLeft" ? -1 : 1);
+}, true);
 
 // ---------- Bereiche: Kalender, Planer, Mail ----------
 function setArea(a) {
@@ -1506,6 +1554,7 @@ function setArea(a) {
     if (sc && S.scrollTop != null) sc.scrollTop = S.scrollTop;
   }
   if (a === "planer") planer?.show();
+  merke();
 }
 for (const b of document.querySelectorAll(".nv[data-area]")) b.onclick = () => setArea(b.dataset.area);
 function applyNav() { $("app").classList.toggle("navsmall", !!pref.navSmall); $("b-fold").setAttribute("aria-label", pref.navSmall ? "Navigation ausklappen" : "Navigation einklappen"); $("b-fold").title = pref.navSmall ? "Ausklappen" : "Einklappen"; }
@@ -1625,7 +1674,7 @@ function importUi(ui) {
 }
 const ctx = {
   S, el, fmtD, toast, $, pref, savePref, uiSnapshot, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
-  allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
+  merke: () => merke(), allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),
   covers: (calId, ms) => { const d = S.data.get(calId); if (!d?.sig) return false; const [from, days] = d.sig.split("/"); return ms >= z.wallToMs(from, 0) && ms < z.wallToMs(z.addDays(from, +days), 0); },
@@ -1640,7 +1689,7 @@ const ctx = {
     const { from, days } = z.viewRange(S.view, S.anchor);
     if (S.view === "monat" || S.view === "agenda" || z.diffDays(from, key) < 0 || z.diffDays(from, key) >= days) { S.anchor = key; if (S.view === "monat" || S.view === "agenda") S.view = "woche"; }
     S.scrollTop = null; S.mini = null;
-    syncWatches(); render();
+    syncWatches(); render(); merke();
     const e = evKey && findEv(evKey);
     if (e) openEvent(e);
   },
@@ -1833,7 +1882,7 @@ async function boot() {
   try { planer = initPlaner(ctx); } catch (e) { console.error(e); }
   try {
     bz = mountBefehle({ befehle: calCommands, suche: searchAll, anlegen: quickCreate,
-      springen: (key) => { setArea("kalender"); S.anchor = key; S.mini = null; if (S.view === "agenda") S.view = "woche"; syncWatches(); render(); } });
+      springen: (key) => { setArea("kalender"); S.anchor = key; S.mini = null; if (S.view === "agenda") S.view = "woche"; syncWatches(); render(); merke(); } });
   } catch (e) { console.error(e); }
   const start = S.area;
   S.area = null;
