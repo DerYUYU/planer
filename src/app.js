@@ -1495,9 +1495,12 @@ $("m-grid").addEventListener("click", (ev) => {
 const verlauf = nv.neuerVerlauf();
 let stelleWieder = false; // beim Wiederherstellen entsteht kein neuer Eintrag
 /** Aktuellen Zustand (Bereich, Kalender-Ansicht und -Datum, Planer-Weg) im Verlauf merken. */
+let merkeGeplant = false;
 function merke() {
-  if (stelleWieder || !S.area) return;
-  nv.merke(verlauf, { area: S.area, view: S.view, anchor: S.anchor, route: planer?.route?.() ?? null });
+  if (stelleWieder || !S.area || merkeGeplant) return;
+  // mehrere Änderungen im selben Schritt (etwa Bereich, dann Planer-Weg) ergeben einen Eintrag
+  merkeGeplant = true;
+  queueMicrotask(() => { merkeGeplant = false; if (!stelleWieder && S.area) nv.merke(verlauf, { area: S.area, view: S.view, anchor: S.anchor, route: planer?.route?.() ?? null }); });
 }
 function stelleWiederHer(e) {
   stelleWieder = true;
