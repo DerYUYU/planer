@@ -181,8 +181,20 @@ export function initMine(P) {
     else if (range().kind === "heute" && !free.length && T.day.key === S.today && !T.day.loading) left.append(noTimeToday(st));
     list("Überfällig", late, "late");
     list("Heute fällig", today);
-    list("Von gestern offen", missed, "", "Der Block ist vorbei, die Karte noch offen. „Automatisch einplanen“ schlägt sie wieder vor.");
-    list("Für heute vorgemerkt", mine);
+    // Karten aus Plänen ohne „Zählt als Zielarbeit“ eingeklappt darunter; überfällig und heute fällig bleiben oben
+    const plansById = new Map(P.plans().map((x) => [x.id, x]));
+    const mineSplit = k.splitSonstiges(mine, plansById, S.today);
+    const missedSplit = k.splitSonstiges(missed, plansById, S.today);
+    const sonstiges = [...missedSplit.sonstiges, ...mineSplit.sonstiges];
+    list("Von gestern offen", missedSplit.oben, "", "Der Block ist vorbei, die Karte noch offen. „Automatisch einplanen“ schlägt sie wieder vor.");
+    list("Für heute vorgemerkt", mineSplit.oben);
+    if (sonstiges.length) {
+      const open = !!ctx.pref.sonstigesOffen;
+      left.append(h("section", { class: "day-sec day-more" },
+        h("h3", {}, h("button", { type: "button", class: "btn", id: "tag-sonstiges", "aria-expanded": String(open),
+          onclick: () => { ctx.pref.sonstigesOffen = !open; ctx.savePref(true); P.render(); } }, ico(open ? "down" : "right", 16), ` Sonstiges (${sonstiges.length})`)),
+        open ? h("ul", { class: "mlist" }, sonstiges.map((c) => row(c, { myDay: true }))) : null));
+    }
     if (!left.children.length) left.append(h("p", { class: "m-empty", text: "Für heute ist nichts fällig. Karten mit dem Sonnensymbol in Meine Aufgaben merkst du für heute vor." }));
     if (!T.dayPlan) left.append(h("div", { class: "day-acts" },
       h("button", { type: "button", class: "btn", id: "tag-replan", title: "Eigene Blöcke ab jetzt neu verteilen, etwa nach einem neuen Termin", onclick: () => P.planDayNow(true) }, "Neu planen")));

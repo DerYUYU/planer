@@ -314,20 +314,25 @@ export function initPlaner(ctx) {
       let touched = typeof plan?.autoPlan === "boolean";
       const auto = h("input", { type: "checkbox", id: "plan-auto", checked: k.autoPlanOn(plan || { name: "" }), onchange: () => { touched = true; } });
       name.addEventListener("input", () => { if (!touched) auto.checked = k.autoPlanOn({ name: name.value }); });
+      let goalTouched = typeof plan?.zielarbeit === "boolean";
+      const goal = h("input", { type: "checkbox", id: "plan-goal", checked: k.zielarbeitOn(plan || { name: "" }), onchange: () => { goalTouched = true; } });
+      name.addEventListener("input", () => { if (!goalTouched) goal.checked = k.zielarbeitOn({ name: name.value }); });
       box.append(field("Name", name), h("div", { class: "fld" }, h("span", { text: "Farbe" }), sw.el),
+        h("label", { class: "chk" }, goal, "Zählt als Zielarbeit"),
+        h("p", { class: "info", text: "Karten aus Zielarbeit-Plänen stehen in Mein Tag oben. Die übrigen liegen eingeklappt unter „Sonstiges“, außer sie sind überfällig oder heute fällig." }),
         h("label", { class: "chk" }, auto, "Automatisch einplanen"),
         h("p", { class: "info", text: "Karten dieses Plans nimmt „Automatisch einplanen“ in Mein Tag. Spalten wie Erledigt, Gelesen, Später, Irgendwann und Ideen bleiben immer draußen." }));
-      return () => (name.value.trim() ? { name: name.value.trim(), color: sw.get(), ...(touched ? { autoPlan: auto.checked } : {}) } : null);
+      return () => (name.value.trim() ? { name: name.value.trim(), color: sw.get(), ...(touched ? { autoPlan: auto.checked } : {}), ...(goalTouched ? { zielarbeit: goal.checked } : {}) } : null);
     } }).then((v) => {
       if (!v) return null;
       if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
-      const made = createPlan(v.name, v.color, v.autoPlan);
+      const made = createPlan(v.name, v.color, v.autoPlan, v.zielarbeit);
       go({ kind: "plan", id: made.id, view: "board" });
       return made;
     });
   }
-  function createPlan(name, color, autoPlan) {
-    const plan = { id: p.newId().replace(/^t/, "p"), name, color: color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length], buckets: [{ id: p.newId().replace(/^t/, "b"), name: "To do" }], labels: {}, createdAt: Date.now(), ...(typeof autoPlan === "boolean" ? { autoPlan } : {}) };
+  function createPlan(name, color, autoPlan, zielarbeit) {
+    const plan = { id: p.newId().replace(/^t/, "p"), name, color: color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length], buckets: [{ id: p.newId().replace(/^t/, "b"), name: "To do" }], labels: {}, createdAt: Date.now(), ...(typeof autoPlan === "boolean" ? { autoPlan } : {}), ...(typeof zielarbeit === "boolean" ? { zielarbeit } : {}) };
     P.saveMeta({ ...T.meta, plans: [...P.plans(), plan], schema: 2 });
     return plan;
   }

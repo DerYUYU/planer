@@ -312,6 +312,22 @@ const low = (s) => String(s ?? "").normalize("NFC").trim().toLocaleLowerCase("de
 export const NO_AUTO_PLANS = ["bewerbungen", "bücher"];
 /** Schalter „Automatisch einplanen“ eines Plans; fehlt das Feld, gilt der Standard nach dem Namen. */
 export const autoPlanOn = (plan) => (typeof plan?.autoPlan === "boolean" ? plan.autoPlan : !NO_AUTO_PLANS.includes(low(plan?.name)));
+/** Pläne, die ohne eigene Einstellung nicht als Zielarbeit zählen. */
+export const NO_GOAL_PLANS = ["allgemeine to-dos"];
+/** Schalter „Zählt als Zielarbeit“ eines Plans; fehlt das Feld, gilt der Standard nach dem Namen. */
+export const zielarbeitOn = (plan) => (typeof plan?.zielarbeit === "boolean" ? plan.zielarbeit : !NO_GOAL_PLANS.includes(low(plan?.name)));
+/**
+ * Mein Tag: Karten in „oben“ (Zielarbeit, überfällig oder heute fällig) und „sonstiges“ teilen.
+ * plans ist eine Map id → Plan. Reihenfolge bleibt erhalten.
+ */
+export function splitSonstiges(cards, plans, today) {
+  const oben = [], sonstiges = [];
+  for (const c of cards) {
+    const first = isLate(c, today) || c.due === today || zielarbeitOn(plans.get(c.plan));
+    (first ? oben : sonstiges).push(c);
+  }
+  return { oben, sonstiges };
+}
 /** Spalten, deren Karten nie eingeplant werden (Anfang des Namens, Groß und klein egal). */
 export const SKIP_BUCKETS = ["erledigt", "gelesen", "später", "spaeter", "irgendwann", "ideen"];
 export const skipBucket = (name) => { const n = low(name); return SKIP_BUCKETS.some((s) => n.startsWith(s)); };

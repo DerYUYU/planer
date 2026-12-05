@@ -295,3 +295,26 @@ test("Planungszeit: Standard 08:00 bis 22:00, alter ungewählter Standard rückt
   assert.equal(k.planSettings({ autoMax: 300 }).autoMax, 300);
   assert.equal(k.planSettings({ defDur: 45 }).defDur, 45);
 });
+
+test("Zielarbeit: Standard nach Namen, eigener Wert gewinnt", async () => {
+  const k = await import("../src/karten.js");
+  const assert = (await import("node:assert/strict")).default;
+  assert.equal(k.zielarbeitOn({ name: "Bachelorarbeit" }), true);
+  assert.equal(k.zielarbeitOn({ name: " Allgemeine To-dos " }), false);
+  assert.equal(k.zielarbeitOn({ name: "Allgemeine To-dos", zielarbeit: true }), true);
+  assert.equal(k.zielarbeitOn({ name: "X", zielarbeit: false }), false);
+  assert.equal(k.zielarbeitOn(undefined), true);
+});
+
+test("Sonstiges: überfällig und heute fällig bleiben oben", async () => {
+  const k = await import("../src/karten.js");
+  const assert = (await import("node:assert/strict")).default;
+  const plans = new Map([["a", { id: "a", name: "Ziel" }], ["b", { id: "b", name: "Allgemeine To-dos" }]]);
+  const cards = [
+    { id: 1, plan: "a" }, { id: 2, plan: "b" }, { id: 3, plan: "b", due: "2026-12-05" },
+    { id: 4, plan: "b", due: "2026-12-06" }, { id: 5, plan: "b", due: "2026-12-09" },
+  ];
+  const r = k.splitSonstiges(cards, plans, "2026-12-06");
+  assert.deepEqual(r.oben.map((c) => c.id), [1, 3, 4]);
+  assert.deepEqual(r.sonstiges.map((c) => c.id), [2, 5]);
+});
