@@ -649,6 +649,16 @@ function renderWeek(v, days) {
       pv.append(el("b", null, (x.title || "(Ohne Titel)") + (one ? "," : "")), el("span", null, `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`));
       col.append(pv);
     }
+    for (const m of planer?.doneMarks?.(k, PXMIN) || []) {
+      const d = el("div", "donemark");
+      d.style.top = `${z.wallMinutes(m.ms) * PXMIN - 7}px`;
+      d.style.right = `${3 + m.lane * 14}px`;
+      d.style.setProperty("--c", m.color);
+      d.title = `${m.title}, erledigt ${z.hhmm(m.ms)}`;
+      d.dataset.id = m.id;
+      d.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/></svg>';
+      col.append(d);
+    }
     if (k === S.today) { const now = el("div", "now"); now.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`; col.append(now); }
     cols.append(col);
   });
@@ -751,7 +761,7 @@ const keyOfCol = (d, i) => d.keys?.[i] ?? z.addDays(d.from, i);
 
 view.addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0) return;
-  if (ev.target.closest("button")) return;
+  if (ev.target.closest("button, .donemark")) return;
   const { from, days } = z.viewRange(S.view, S.anchor);
   const box = ev.target.closest(".ev"), chip = ev.target.closest(".chip");
   const cols = ev.target.closest(".cols"), alls = ev.target.closest(".alls"), grid = ev.target.closest(".mo-grid");

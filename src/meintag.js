@@ -196,6 +196,20 @@ export function initMine(P) {
           onclick: () => { ctx.pref.sonstigesOffen = !open; ctx.savePref(true); P.render(); } }, ico(open ? "down" : "right", 16), ` Sonstiges (${sonstiges.length})`)),
         open ? h("ul", { class: "mlist" }, sonstiges.map((c) => row(c, { myDay: true }))) : null));
     }
+    const doneList = k.doneToday(P.cards(), S.today);
+    if (doneList.length) {
+      const open = !!ctx.pref.erledigtOffen;
+      left.append(h("section", { class: "day-sec day-more day-done", id: "tag-erledigt" },
+        h("h3", {}, h("button", { type: "button", class: "btn", id: "tag-erledigt-toggle", "aria-expanded": String(open),
+          onclick: () => { ctx.pref.erledigtOffen = !open; ctx.savePref(true); P.render(); } }, ico(open ? "down" : "right", 16), ` Heute erledigt (${doneList.length})`)),
+        open ? h("ul", { class: "mlist done-l" }, doneList.map((c) => {
+          const pl = P.plan(c.plan);
+          return h("li", { class: "mrow done dn-row", tabindex: "0", data: { id: c.id }, onclick: (ev) => { if (!ev.target.closest("button, input, label")) P.openCard(c.id); } },
+            P.checkBtn(c),
+            h("span", { class: "kt", text: c.title || "(Ohne Titel)" }),
+            h("span", { class: "where", title: pl?.name || "" }, h("i", { class: "pdot", style: { "--c": pl?.color || "var(--acc)" } }), `${z.hhmm(c.doneAt)}${pl ? " · " + pl.name : ""}`));
+        })) : null));
+    }
     const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, P.cards(), S.today) })).filter((x) => x.st);
     if (goals.length) left.append(h("section", { class: "day-sec day-goals", id: "tag-wgoals" }, h("h3", {}, "Wochenziele", h("small", { text: `KW ${z.isoWeek(S.today)}` })),
       h("ul", { class: "mlist wg-list" }, goals.map(({ plan, st }) => h("li", { class: "wgoal" + (st.reached ? " ok" : "") },

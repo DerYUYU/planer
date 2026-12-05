@@ -475,3 +475,23 @@ test("Wochenziel: Anzeige und Stand je Plan", () => {
   assert.equal(st.text, "2 von 3");
   assert.equal(k.planGoalStatus({ id: "p1" }, [], T), null);
 });
+
+test("Heute erledigt: Tagesgrenze, offene und alte Karten ohne doneAt zählen nicht", () => {
+  const at = (s) => z.wallToMs(s.slice(0, 10), +s.slice(11, 13) * 60 + +s.slice(14, 16));
+  const cs = [
+    card("a", { progress: 2, doneAt: at("2026-12-06 09:00") }),
+    card("b", { progress: 2, doneAt: at("2026-12-06 23:59") }),
+    card("c", { progress: 2, doneAt: at("2026-12-07 00:00") }),
+    card("d", { progress: 2, doneAt: at("2026-12-05 23:59") }),
+    card("e", { progress: 2 }), // alt, ohne doneAt
+    card("f", { progress: 1, doneAt: at("2026-12-06 10:00") }),
+  ];
+  assert.deepEqual(k.doneOnDay(cs, "2026-12-06").map((c) => c.id), ["a", "b"]);
+  assert.deepEqual(k.doneToday(cs, "2026-12-06").map((c) => c.id), ["b", "a"]);
+  assert.deepEqual(k.doneOnDay(null, "2026-12-06"), []);
+});
+
+test("Häkchen im Kalender: nahe Zeitpunkte bekommen eigene Spuren", () => {
+  assert.deepEqual(k.markLanes([60, 61, 62, 120, 130], 14), [0, 1, 2, 0, 1]);
+  assert.deepEqual(k.markLanes([], 14), []);
+});

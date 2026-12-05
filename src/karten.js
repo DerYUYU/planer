@@ -526,3 +526,26 @@ export function planGoalStatus(plan, cards, dayKey) {
   const pr = weekProgress(arr(cards).filter((c) => c.plan === plan.id), g.kind, dayKey);
   return { ...g, done: pr.done, ...goalText(g.kind, pr.done, g.value) };
 }
+
+/**
+ * Karten, die am Tag dayKey erledigt wurden (Tagesgrenze über z.dayKey von doneAt), älteste zuerst.
+ * Alte Karten ohne doneAt und offene Karten zählen nicht.
+ */
+export function doneOnDay(cards, dayKey) {
+  return arr(cards).filter((c) => c && c.done && Number.isFinite(c.doneAt) && z.dayKey(c.doneAt) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
+}
+/** Heute erledigt, neueste zuerst (für die Liste in Mein Tag). */
+export const doneToday = (cards, today) => doneOnDay(cards, today).reverse();
+/**
+ * Häkchen im Kalender nebeneinander legen: Eingabe aufsteigende Minuten (0 bis 1440), Ausgabe je Eintrag die
+ * Spur 0, 1, 2 …; liegen zwei Häkchen näher als gap Minuten beieinander, bekommt das spätere die nächste freie Spur.
+ */
+export function markLanes(minutes, gap = 14) {
+  const last = [];
+  return arr(minutes).map((m) => {
+    let l = last.findIndex((x) => m - x >= gap);
+    if (l < 0) l = last.length;
+    last[l] = m;
+    return l;
+  });
+}
