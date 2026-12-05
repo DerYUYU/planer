@@ -406,15 +406,15 @@ try {
   await knoepfe("Nach Mail: „Plan bearbeiten“ zeigt Abbrechen und Speichern", ["#ask-no", "#ask-ok"]);
   await klick("#ask-no");
   ok("Nach Mail: „Plan bearbeiten“ per Klick abgebrochen", (await evalJs("!document.querySelector('dialog.ask[open]')")) === true);
-  // Kartendetails und darin „Karte löschen?“
+  // Kartendetails und darin „Karte verwerfen?“
   const kd = await box(".kcard");
   await click(kd.x + 90, kd.y + 14); await wait(300);
   ok("Nach Mail: Kartendetails offen", (await evalJs("!!document.querySelector('dialog.kdlg[open]')")) === true);
   await knoepfe("Nach Mail: Kartendetails zeigen Menü und Schließen", ["#k-more", "#k-close"]);
   await evalJs("document.getElementById('k-more').click()"); await wait(200);
-  await evalJs("document.getElementById('k-del').click()"); await wait(300);
-  await knoepfe("Nach Mail: „Karte löschen?“ zeigt Abbrechen und Löschen", ["#ask-no", "#ask-ok"]);
-  await shot("20c-karte-loeschen-nach-mail");
+  await evalJs("document.getElementById('k-discard').click()"); await wait(300);
+  await knoepfe("Nach Mail: „Karte verwerfen?“ zeigt Abbrechen und Verwerfen", ["#ask-no", "#ask-ok"]);
+  await shot("20c-karte-verwerfen-nach-mail");
   await klick("#ask-no");
   ok("Nach Mail: Karte bleibt nach Abbrechen", (await evalJs("!document.querySelector('dialog.ask[open]') && !!document.querySelector('dialog.kdlg[open]')")) === true);
   await klick("#k-close");
