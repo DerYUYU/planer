@@ -104,6 +104,7 @@ export function initPlaner(ctx) {
     const c = T.cards.get(id);
     if (!c) return null;
     const n = { ...c, ...patch };
+    if (patch.progress === 2 && !c.done) Object.assign(n, k.finishPatch(c, Date.now()), patch.spentMin != null ? { spentMin: patch.spentMin } : {});
     if ("progress" in patch) { n.done = n.progress === 2; n.doneAt = n.done ? (c.done && c.doneAt) || Date.now() : null; }
     if (n.start && n.due && z.diffDays(n.start, n.due) < 0) { if ("due" in patch) n.start = n.due; else n.due = n.start; }
     if (JSON.stringify(n) === JSON.stringify(c)) return c;
@@ -119,6 +120,16 @@ export function initPlaner(ctx) {
     }
     return n;
   };
+  /** Timer der Karte starten oder stoppen; ein anderer laufender Timer wird dabei beendet. */
+  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch); };
+  P.timerBtn = (card, size = 14) => {
+    const run = k.runningCard([card]) ? card.runningSince : null;
+    if (card.done && !run) return null;
+    return h("button", { type: "button", class: "ktimer" + (run ? " on" : ""), "aria-pressed": String(!!run), data: { id: card.id }, "aria-label": run ? "Zeiterfassung stoppen" : "Zeiterfassung starten", title: run ? "Stoppen" : "Zeit erfassen",
+      onclick: (ev) => { ev.stopPropagation(); P.toggleTimer(card.id); } }, ico(run ? "stop" : "play", size), run ? h("span", { class: "tt", data: { since: String(run) }, text: k.clockText(Date.now() - run) }) : null);
+  };
+  // jede Sekunde nur die Anzeigen der laufenden Timer neu schreiben
+  setInterval(() => { const now = Date.now(); for (const e of document.querySelectorAll(".ktimer .tt[data-since]")) { const t = k.clockText(now - Number(e.dataset.since)); if (e.textContent !== t) e.textContent = t; } }, 1000);
   P.toggleDone = (card) => {
     const was = card.progress;
     const n = P.patchCard(card.id, { progress: card.done ? 0 : 2 });
@@ -564,7 +575,7 @@ export function initPlaner(ctx) {
   function cardEl(card, plan) {
     const el = h("article", { class: "kcard" + (card.done ? " done" : ""), tabindex: "0", data: { id: card.id } });
     if (card.labels.length) el.append(h("div", { class: "klabs" }, card.labels.map((i) => P.labelChip(plan, i))));
-    el.append(h("div", { class: "khead" }, P.checkBtn(card), h("span", { class: "kt", text: card.title || "(Ohne Titel)" })));
+    el.append(h("div", { class: "khead" }, P.checkBtn(card), h("span", { class: "kt", text: card.title || "(Ohne Titel)" }), P.timerBtn(card)));
     const todo = card.checklist.filter((x) => !x.done);
     if (card.showChecklist && todo.length && !card.done) {
       el.append(h("ul", { class: "kcl" }, todo.slice(0, 5).map((x) => h("li", {}, h("label", {}, h("input", { type: "checkbox", "aria-label": x.text,

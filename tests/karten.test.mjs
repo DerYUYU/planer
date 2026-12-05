@@ -335,3 +335,66 @@ test("Gebrauchte Zeit: Normalisierung, alte Karten ohne Feld, Abfrage, Zeile", (
   assert.equal(k.spentLine(card("a", { durMin: 45, spentMin: 30 })), "geplant 45 Min., gebraucht 30 Min. (−15)");
   assert.equal(k.spentLine(card("a", { durMin: 45 })), "");
 });
+
+test("Zeiterfassung: Normalisierung, Summe, kaputte Einträge", () => {
+  const c = card("a");
+  assert.deepEqual(c.timeLog, []);
+  assert.equal(c.runningSince, null);
+  const d = card("a", { timeLog: [{ start: 1000, end: 61000 }, { start: 5, end: 5 }, { start: "x", end: 9 }, null, { start: 9e3, end: 1e3 }, 7], runningSince: "kaputt" });
+  assert.deepEqual(d.timeLog, [{ start: 1000, end: 61000 }]);
+  assert.equal(d.runningSince, null);
+  assert.equal(k.loggedMs(d), 60000);
+  assert.equal(k.loggedMs(card("a", { timeLog: "nix" })), 0);
+  assert.equal(k.loggedMs(card("a", { timeLog: [{ start: 0, end: 5 }, { start: 10, end: 20 }], runningSince: 100 }), 160), 10 + 60);
+  assert.equal(k.loggedMs(null), 0);
+});
+
+test("Zeiterfassung: Start, Stopp, Wechsel", () => {
+  const a = card("a"), b = card("b");
+  assert.deepEqual(k.toggleTimer([a, b], "a", 1000), [{ id: "a", patch: { runningSince: 1000 } }]);
+  const a2 = { ...a, runningSince: 1000 };
+  // Stopp trägt den Lauf ein
+  assert.deepEqual(k.toggleTimer([a2, b], "a", 4000), [{ id: "a", patch: { timeLog: [{ start: 1000, end: 4000 }], runningSince: null } }]);
+  // Start von b beendet a zuerst
+  assert.deepEqual(k.toggleTimer([a2, b], "b", 4000), [{ id: "a", patch: { timeLog: [{ start: 1000, end: 4000 }], runningSince: null } }, { id: "b", patch: { runningSince: 4000 } }]);
+  // Lauf ohne Dauer (Uhr zurück) wird nicht eingetragen
+  assert.deepEqual(k.stopPatch(a2, 500), { timeLog: [], runningSince: null });
+  assert.deepEqual(k.toggleTimer([a, b], "zz", 1), []);
+  assert.deepEqual(k.toggleTimer([card("d", { done: true })], "d", 1), []);
+  assert.equal(k.runningCard([a, a2, b]).id, "a");
+  assert.equal(k.runningCard([a, b]), null);
+});
+
+test("Zeiterfassung: Abhaken setzt spentMin aus der Summe", () => {
+  const run = card("a", { runningSince: 0 + 1000, timeLog: [{ start: 1, end: 1 + 20 * 6e4 }] });
+  const p = k.finishPatch(run, 1000 + 10 * 6e4);
+  assert.equal(p.runningSince, null);
+  assert.equal(p.spentMin, 30);
+  assert.equal(p.timeLog.length, 2);
+  assert.equal(k.askSpent({ ...run, ...p }, true), false);
+  // vorhandenes spentMin bleibt; ohne Einträge nichts gesetzt
+  assert.equal(k.finishPatch(card("a", { spentMin: 5, timeLog: [{ start: 1, end: 6e5 }] }), 9).spentMin, undefined);
+  assert.deepEqual(k.finishPatch(card("a"), 9), {});
+  assert.equal(k.finishPatch(card("a", { runningSince: 1000 }), 1000 + 20000).spentMin, undefined);
+});
+
+test("Zeiterfassung: Anzeigetexte", () => {
+  assert.equal(k.clockText(0), "00:00");
+  assert.equal(k.clockText(65999), "01:05");
+  assert.equal(k.clockText(3725000), "1:02:05");
+  assert.equal(k.clockText(-5), "00:00");
+  assert.equal(k.loggedText(0), "");
+  assert.equal(k.loggedText(20000), "< 1 Min");
+  assert.equal(k.loggedText(65 * 6e4), "1 Std 5 Min");
+  assert.equal(k.loggedText(12 * 6e4), "12 Min");
+});
+
+test("Zeiterfassung: Sicherung nimmt timeLog und runningSince mit", async () => {
+  const p = await import("../src/planer.js");
+  const c = card("a", { timeLog: [{ start: 1000, end: 5000 }], runningSince: 9000 });
+  const r = p.parseBackup(JSON.stringify(p.buildBackup({ cards: [c], meta: { plans: [{ id: "p1" }] }, now: 1 })));
+  assert.equal(r.ok, true);
+  const back = k.normCard(r.data.cards[0]);
+  assert.deepEqual(back.timeLog, [{ start: 1000, end: 5000 }]);
+  assert.equal(back.runningSince, 9000);
+});

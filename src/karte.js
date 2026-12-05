@@ -90,7 +90,7 @@ export function initCard(P) {
       "sep",
       { label: "Karte löschen", icon: "trash", kind: "warn", id: "k-del", run: async () => { if (await P.deleteCard(card)) close(); } },
     ], { align: "right" }) }, ico("more", 20));
-    d.append(h("header", { class: "k-head" }, P.checkBtn(card, 14), title, more,
+    d.append(h("header", { class: "k-head" }, P.checkBtn(card, 14), title, P.timerBtn(card, 18), more,
       h("button", { type: "button", class: "ib k-close", id: "k-close", "aria-label": "Schließen", title: "Schließen (Esc)", onclick: close }, ico("close", 20))));
 
     const main = h("div", { class: "k-main" });
@@ -194,6 +194,7 @@ export function initCard(P) {
       card.repeat && !card.due && !card.start ? h("p", { class: "info", text: "Ohne Datum beginnt die Wiederholung beim Erledigen ab heute." }) : "",
       h("div", { class: "row2" }, field("Dauer (für das Einplanen)", durSel), field("Gebraucht (Min.)", spentIn)),
       sLine ? h("p", { class: "info", id: "k-spentline", text: sLine }) : "",
+      h("p", { class: "info", id: "k-logged", text: "Erfasste Zeit: " + (k.loggedText(k.loggedMs(card)) || "keine") + (card.runningSince ? " (Timer läuft)" : "") }),
       h("hr", {}), blockSection(card),
     );
     const src = card.source;

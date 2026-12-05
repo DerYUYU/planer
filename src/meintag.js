@@ -341,7 +341,7 @@ export function initMine(P) {
       P.checkBtn(c),
       h("span", { class: "kt", text: c.title || "(Ohne Titel)" }),
       h("span", { style: { display: "flex", gap: "8px", alignItems: "center" } },
-        where && plan ? h("span", { class: "where", title: `${plan.name} · ${bucket?.name || ""}` }, h("i", { class: "pdot", style: { "--c": plan.color } }), `${plan.name}${bucket ? " · " + bucket.name : ""}`) : null, acts),
+        P.timerBtn(c), where && plan ? h("span", { class: "where", title: `${plan.name} · ${bucket?.name || ""}` }, h("i", { class: "pdot", style: { "--c": plan.color } }), `${plan.name}${bucket ? " · " + bucket.name : ""}`) : null, acts),
       P.metaRow(c));
   }
   void T;

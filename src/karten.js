@@ -40,6 +40,7 @@ export function normCard(t) {
     comments: arr(t.comments).filter((x) => x && typeof x.id === "string"),
     showChecklist: !!t.showChecklist,
     spentMin: spentOk(t.spentMin),
+    timeLog: cleanLog(t.timeLog), runningSince: msOk(t.runningSince),
   };
 }
 
@@ -375,4 +376,64 @@ export function planSettings(raw) {
   const s = { workStart: WORK.start, workEnd: WORK.end, buffer: 0, defDur: 30, autoMax: AUTO_MAX, blockCal: "", ...(raw && typeof raw === "object" ? raw : {}) };
   if (!s.workSet && s.workStart === 480 && s.workEnd === 1080) { s.workStart = WORK.start; s.workEnd = WORK.end; }
   return s;
+}
+
+// ---------- Zeiterfassung (Timer je Karte, höchstens einer läuft) ----------
+const msOk = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+
+/** Einträge {start,end} in ms bereinigen: nur endliche Zahlen mit end > start, nach Beginn sortiert. */
+export const cleanLog = (log) => arr(log)
+  .filter((e) => e && typeof e === "object" && msOk(e.start) && msOk(e.end) && e.end > e.start)
+  .map((e) => ({ start: e.start, end: e.end })).sort((a, b) => a.start - b.start);
+
+/** Summe der erfassten Zeit in ms (kaputte Einträge zählen nicht). Mit `now` zählt eine laufende Zeit mit. */
+export function loggedMs(card, now = null) {
+  let s = cleanLog(card?.timeLog).reduce((m, e) => m + (e.end - e.start), 0);
+  const r = msOk(card?.runningSince);
+  if (now != null && r && now > r) s += now - r;
+  return s;
+}
+
+/** Änderung, die den Timer einer Karte beendet und den Lauf in timeLog einträgt (Lauf ohne Dauer fällt weg). */
+export function stopPatch(card, now) {
+  const r = msOk(card?.runningSince), log = cleanLog(card?.timeLog);
+  return { timeLog: r && now > r ? [...log, { start: r, end: now }] : log, runningSince: null };
+}
+
+/** Karte mit laufendem Timer (die erste, falls Daten mehrere zeigen). */
+export const runningCard = (cards) => [...cards].find((c) => msOk(c?.runningSince)) || null;
+
+/**
+ * Timer einer Karte umschalten. Ergebnis: Liste {id, patch}; läuft eine andere Karte, wird sie zuerst beendet.
+ * Läuft diese Karte, wird sie beendet, sonst gestartet (nicht bei erledigten Karten).
+ */
+export function toggleTimer(cards, id, now) {
+  const all = [...cards], me = all.find((c) => c.id === id);
+  if (!me) return [];
+  if (msOk(me.runningSince)) return [{ id, patch: stopPatch(me, now) }];
+  if (me.done) return [];
+  return [...all.filter((c) => c.id !== id && msOk(c.runningSince)).map((c) => ({ id: c.id, patch: stopPatch(c, now) })), { id, patch: { runningSince: now } }];
+}
+
+/** Beim Abhaken: laufenden Timer beenden; fehlt spentMin und gibt es erfasste Zeit, daraus setzen (ganze Minuten). */
+export function finishPatch(card, now) {
+  const p = msOk(card?.runningSince) ? stopPatch(card, now) : {};
+  if (spentOk(card?.spentMin) == null) {
+    const m = spentOk(Math.round(loggedMs({ timeLog: p.timeLog ?? card?.timeLog }) / 6e4));
+    if (m) p.spentMin = m;
+  }
+  return p;
+}
+
+/** Laufzeit als mm:ss (ab einer Stunde h:mm:ss). */
+export function clockText(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000)), p2 = (n) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}` : `${p2(Math.floor(s / 60))}:${p2(s % 60)}`;
+}
+
+/** Summe als „1 Std 5 Min“ / „12 Min“ / „< 1 Min“, leer bei 0. */
+export function loggedText(ms) {
+  if (!(ms > 0)) return "";
+  const m = Math.round(ms / 6e4);
+  return m < 1 ? "< 1 Min" : m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? " " + (m % 60) + " Min" : ""}` : `${m} Min`;
 }

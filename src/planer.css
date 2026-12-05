@@ -120,6 +120,10 @@
 .lab.bare{min-width:28px;min-height:6px;height:6px;padding:0;background:var(--c)}
 .khead{display:flex;gap:9px;align-items:flex-start}
 .kchk{flex:none;width:18px;height:18px;margin-top:1px;border-radius:50%;border:2px solid var(--mute);background:transparent;padding:0;display:grid;place-items:center;color:transparent;cursor:pointer}
+.ktimer{flex:none;margin-left:auto;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 5px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--mute);cursor:pointer;font:inherit;font-size:11px;font-variant-numeric:tabular-nums}
+.ktimer:hover{color:var(--acc);border-color:var(--acc)}
+.ktimer.on{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+.k-head .ktimer{height:28px;padding:0 8px;font-size:13px}
 .kchk:hover{border-color:var(--acc);color:var(--acc)}
 .kchk[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accink)}
 .kt{flex:1;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
