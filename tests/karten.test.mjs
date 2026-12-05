@@ -398,3 +398,33 @@ test("Zeiterfassung: Sicherung nimmt timeLog und runningSince mit", async () => 
   assert.deepEqual(back.timeLog, [{ start: 1000, end: 5000 }]);
   assert.equal(back.runningSince, 9000);
 });
+
+// ---------- Fokus-Warteschlange ----------
+test("Fokus: Zeitblock heute zuerst nach Startzeit, dann Überfällig, Heute fällig, vorgemerkt, Sonstiges; erledigte fehlen", () => {
+  const at = (h) => new Date(`${T}T${String(h).padStart(2, "0")}:00:00`).getTime();
+  const cards = [
+    card("sonst", { myDay: T }), card("vorg", { myDay: T }), card("heute", { due: T, order: 2 }), card("spaet", { due: "2026-12-01" }),
+    card("b2", { due: T }), card("b1"), card("fertig", { due: T, progress: 2 }), card("egal", { due: "2027-01-01" }),
+  ];
+  const plans = new Map([["p1", { ...plan, zielarbeit: true }]]);
+  const blocks = { b2: { startMs: at(14), endMs: at(15) }, b1: { startMs: at(9), endMs: at(10) } };
+  const ids = (cs, ps = plans, bl = blocks) => k.focusQueue(cs, ps, T, (c) => bl[c.id] || null, at(8)).map((c) => c.id);
+  assert.deepEqual(ids(cards), ["b1", "b2", "spaet", "heute", "sonst", "vorg"]);
+  // Plan ohne Zielarbeit: vorgemerkte Karten kommen zuletzt (Sonstiges)
+  const plans2 = new Map([["p1", { ...plan, zielarbeit: false }]]);
+  assert.deepEqual(ids([card("v", { myDay: T }), card("u", { due: "2026-12-01" })], plans2, {}), ["u", "v"]);
+  assert.deepEqual(ids([], plans), []);
+  assert.deepEqual(ids([card("x", { progress: 2, myDay: T })], plans, {}), []);
+});
+
+test("Fokus: Block von gestern zählt nicht als heute, nächste Karte ohne die aktuelle", () => {
+  const ms = new Date("2026-12-03T10:00:00").getTime();
+  const c = card("alt", { myDay: T });
+  assert.deepEqual(k.focusQueue([c], new Map([["p1", { ...plan, zielarbeit: true }]]), T, () => ({ startMs: ms, endMs: ms + 36e5 }), Date.now()).map((x) => x.id), ["alt"]);
+  const q = [card("a"), card("b"), card("c")];
+  assert.equal(k.focusNext(q, "a").id, "b");
+  assert.equal(k.focusNext(q, "c").id, "a");
+  assert.equal(k.focusNext([card("a")], "a"), null);
+  assert.equal(k.focusNext([card("a"), card("b", { progress: 2 })], "a"), null);
+  assert.equal(k.focusNext(q, "weg").id, "a");
+});

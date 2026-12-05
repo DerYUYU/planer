@@ -4,7 +4,7 @@ const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 export const KEYS = [
   ["G", "Mail und zuletzt genutzter Bereich"], ["B", "Planer und Kalender wechseln"], ["T", "Heute"], ["D W M A", "Tag, Woche, Monat, Agenda"],
   ["X, 2 bis 9", "Mehrere Tage"], ["← →", "Zurück, weiter"], ["N", "Neuer Termin, im Planer neue Karte"], ["Q", "Neue Karte"],
-  ["P", "Automatisch einplanen (gewählter Zeitraum)"], ["1 bis 4", "Im Plan: Board, Raster, Zeitplan, Diagramme"], ["/", "Im Planer suchen"],
+  ["P", "Automatisch einplanen (gewählter Zeitraum)"], ["F", "Fokus-Ansicht im Planer (Strg+Enter: Fertig)"], ["1 bis 4", "Im Plan: Board, Raster, Zeitplan, Diagramme"], ["/", "Im Planer suchen"],
   ["Entf", "Gewählten Termin löschen"], ["Esc", "Fenster schließen"], ["?", "Diese Übersicht"],
 ];
 

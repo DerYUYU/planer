@@ -49,6 +49,7 @@ export function initMine(P) {
       h("button", { type: "button", id: "tag-heute", "aria-pressed": String(rg.kind === "heute"), onclick: () => P.planFor({ kind: "heute" }) }, "Heute"),
       h("button", { type: "button", id: "tag-morgen", "aria-pressed": String(rg.kind === "morgen"), onclick: () => P.planFor({ kind: "morgen" }) }, "Morgen")),
     other,
+    h("button", { type: "button", class: "btn", id: "tag-focus", title: "Fokus: eine Karte nach der anderen (F)", onclick: () => P.openFocus() }, ico("play", 16), " Fokus"),
     h("button", { type: "button", class: "btn pri", id: "tag-plan", title: `Automatisch einplanen: ${rangeText(rg)} (P)`, onclick: () => P.planDayNow() }, ico("clock", 16), " Automatisch einplanen"));
   };
 

@@ -437,3 +437,30 @@ export function loggedText(ms) {
   const m = Math.round(ms / 6e4);
   return m < 1 ? "< 1 Min" : m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? " " + (m % 60) + " Min" : ""}` : `${m} Min`;
 }
+
+// ---------- Fokus-Ansicht: Warteschlange ----------
+/**
+ * Reihenfolge der Fokus-Warteschlange (nur offene Karten, jede einmal): zuerst Karten mit Zeitblock heute nach Startzeit,
+ * dann wie in Mein Tag: Überfällig, Heute fällig, Von gestern offen, Für heute vorgemerkt, zuletzt Sonstiges.
+ * plans: Map id → Plan; blockOf(card) → {startMs, endMs} oder null. Ergebnis: Liste von Karten.
+ */
+export function focusQueue(cards, plans, today, blockOf = () => null, now = Date.now()) {
+  const all = [...cards], open = all.filter((c) => !c.done);
+  const blk = (c) => { const b = blockOf(c); return b && Number.isFinite(b.startMs) ? b : null; };
+  const timed = open.filter((c) => { const b = blk(c); return b && z.dayKey(b.startMs) === today; }).sort((a, b) => blk(a).startMs - blk(b).startMs || byOrder(a, b));
+  const late = open.filter((c) => isLate(c, today)).sort(byOrder);
+  const due = open.filter((c) => c.due === today);
+  const missed = open.filter((c) => { const b = blk(c); return b && b.endMs <= now && z.diffDays(z.dayKey(b.startMs), today) > 0 && !late.includes(c) && !due.includes(c); });
+  const mine = all.filter((c) => c.myDay === today && c.due !== today && !isLate(c, today) && !c.done);
+  const m = splitSonstiges(mine, plans, today), ms = splitSonstiges(missed, plans, today);
+  const seen = new Set(), out = [];
+  for (const c of [...timed, ...late, ...due, ...ms.oben, ...m.oben, ...ms.sonstiges, ...m.sonstiges]) if (!seen.has(c.id)) { seen.add(c.id); out.push(c); }
+  return out;
+}
+
+/** Nächste Karte der Warteschlange nach `id` (Reihenfolge fest, am Ende wieder vorn, die Karte selbst nie); sonst null. */
+export function focusNext(queue, id) {
+  const list = queue.filter((c) => !c.done), i = list.findIndex((c) => c.id === id);
+  const next = i < 0 ? list[0] : list[(i + 1) % list.length];
+  return next && next.id !== id ? next : null;
+}

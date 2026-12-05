@@ -9,6 +9,7 @@ import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./do
 import { initViews } from "./ansichten.js";
 import { initCard } from "./karte.js";
 import { initMine } from "./meintag.js";
+import { initFocus } from "./fokus.js";
 import { initSettings } from "./einstellungen.js";
 
 const VIEWS = [["board", "Board", "board"], ["raster", "Raster", "table"], ["zeitplan", "Zeitplan", "cal"], ["diagramme", "Diagramme", "chart"]];
@@ -834,6 +835,7 @@ export function initPlaner(ctx) {
     if (kk === "/") { document.getElementById("pl-q")?.focus(); return !!document.getElementById("pl-q"); }
     if (kk === "n" || kk === "q") { focusQuick(); return true; }
     if (kk === "p") { go({ kind: "tag" }); P.planDayNow?.(); return true; }
+    if (kk === "f" && !document.querySelector(".pal, dialog[open]")) { P.openFocus(); return true; }
     if (r.kind === "plan" && /^[1-4]$/.test(kk)) { go({ ...r, view: VIEWS[+kk - 1][0] }); return true; }
     return false;
   }
@@ -936,7 +938,7 @@ export function initPlaner(ctx) {
     return c;
   }
 
-  initCard(P); initViews(P); initMine(P); initSettings(P);
+  initCard(P); initViews(P); initMine(P); initFocus(P); initSettings(P);
   start();
   render();
   return {

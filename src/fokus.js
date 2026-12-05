@@ -1,0 +1,104 @@
+// Fokus-Ansicht: Vollbild mit genau einer Karte aus der Warteschlange (Reihenfolge: karten.js focusQueue).
+// Beim Öffnen und beim Weiterschalten läuft der Timer der aktuellen Karte. Esc schließt, ohne den Timer zu stoppen.
+export function initFocus(P) {
+  const { T, k, h, ico, ctx } = P;
+  const { S, toast } = ctx;
+  let cur = null; // {id, dlg, tick}
+
+  const queue = () => k.focusQueue(P.cards(), new Map(P.plans().map((x) => [x.id, x])), S.today, (c) => P.blockOf(c));
+  const running = (id) => { const c = P.card(id); return !!c && !c.done && !!c.runningSince; };
+  const ensureRunning = (id) => { if (!running(id) && P.card(id) && !P.card(id).done) P.toggleTimer(id); };
+
+  P.closeFocus = () => {
+    if (!cur) return;
+    clearInterval(cur.tick);
+    const d = cur.dlg;
+    cur = null;
+    d.close(); d.remove();
+  };
+
+  P.openFocus = () => {
+    if (cur) return;
+    const q = queue();
+    if (!q.length) { toast("Für heute ist alles erledigt"); return; }
+    const dlg = h("dialog", { class: "fokus", "aria-label": "Fokus" });
+    dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); P.closeFocus(); });
+    dlg.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); finish(); }
+    });
+    document.body.append(dlg);
+    cur = { id: q[0].id, dlg, tick: setInterval(tickClock, 500) };
+    ensureRunning(cur.id);
+    draw();
+    dlg.showModal();
+    dlg.querySelector("#fo-done")?.focus();
+  };
+
+  function tickClock() {
+    const el = cur?.dlg.querySelector(".fo-clock");
+    const c = cur && P.card(cur.id);
+    if (el && c) el.textContent = k.clockText(k.loggedMs(c, Date.now()));
+  }
+
+  function go(next) {
+    if (!next) { cur.id = null; draw(); return; }
+    cur.id = next.id;
+    ensureRunning(next.id);
+    draw();
+    cur.dlg.querySelector("#fo-done")?.focus();
+  }
+  function finish() {
+    if (!cur?.id) return;
+    const id = cur.id, next = k.focusNext(queue(), id);
+    P.patchCard(id, { progress: 2 }); // beendet den Timer und trägt „Gebraucht“ nach
+    go(next);
+  }
+  function skip() {
+    if (!cur?.id) return;
+    const id = cur.id, next = k.focusNext(queue(), id);
+    if (!next) { toast("Keine weitere offene Karte"); return; }
+    const c = P.card(id);
+    if (c?.runningSince) P.toggleTimer(id);
+    go(next);
+  }
+
+  function draw() {
+    const d = cur.dlg;
+    d.textContent = "";
+    const card = cur.id && P.card(cur.id);
+    const closeBtn = h("button", { type: "button", class: "ib", id: "fo-close", "aria-label": "Fokus schließen (Esc)", title: "Schließen (Esc), der Timer läuft weiter", onclick: P.closeFocus }, ico("close", 20));
+    if (!card) {
+      d.append(h("div", { class: "fo" }, h("div", { class: "fo-top" }, h("span", { class: "sp" }), closeBtn),
+        h("div", { class: "fo-empty" }, h("p", { class: "fo-title", text: "Für heute ist alles erledigt" }), h("button", { type: "button", class: "btn pri", id: "fo-ok", onclick: P.closeFocus }, "Schließen"))));
+      d.querySelector("#fo-ok").focus();
+      return;
+    }
+    const plan = P.plan(card.plan);
+    const pos = queue(), n = pos.length;
+    const run = running(card.id);
+    const body = h("div", { class: "fo-body" });
+    if (card.checklist.length) {
+      body.append(h("ul", { class: "fo-cl" }, card.checklist.map((x) => h("li", {}, h("label", {},
+        h("input", { type: "checkbox", checked: x.done, "aria-label": x.text, onchange: (ev) => {
+          const c = P.card(card.id);
+          if (c) P.patchCard(c.id, { checklist: c.checklist.map((y) => (y.id === x.id ? { ...y, done: ev.target.checked } : y)) });
+          draw();
+          d.querySelector(`input[aria-label="${CSS.escape(x.text)}"]`)?.focus();
+        } }), h("span", { text: x.text }))))));
+    }
+    if (card.note) body.append(h("p", { class: "fo-note", text: card.note }));
+    d.append(h("div", { class: "fo" },
+      h("div", { class: "fo-top" },
+        plan ? h("span", { class: "fo-plan" }, h("i", { class: "pdot", style: { "--c": plan.color } }), plan.name) : null,
+        h("span", { class: "sp" }), h("small", { class: "fo-count", text: `${n} offen` }), closeBtn),
+      h("h2", { class: "fo-title", text: card.title || "(Ohne Titel)" }),
+      body,
+      h("div", { class: "fo-clock", "aria-label": "Erfasste Zeit", role: "timer", text: k.clockText(k.loggedMs(card, Date.now())) }),
+      h("div", { class: "fo-acts" },
+        h("button", { type: "button", class: "btn", id: "fo-pause", "aria-pressed": String(!run), onclick: () => { P.toggleTimer(card.id); draw(); d.querySelector("#fo-pause")?.focus(); } },
+          ico(run ? "pause" : "play", 18), run ? " Pause" : " Fortsetzen"),
+        h("button", { type: "button", class: "btn pri", id: "fo-done", title: "Abhaken und weiter (Strg+Enter)", onclick: finish }, ico("check", 18), " Fertig"),
+        h("button", { type: "button", class: "btn", id: "fo-skip", title: "Zur nächsten Karte, diese bleibt offen", disabled: !k.focusNext(pos, card.id), onclick: skip }, ico("right", 18), " Überspringen"))));
+  }
+  void T;
+}
