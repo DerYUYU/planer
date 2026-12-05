@@ -375,7 +375,9 @@ test("Zeiterfassung: Abhaken setzt spentMin aus der Summe", () => {
   // vorhandenes spentMin bleibt; ohne Einträge nichts gesetzt
   assert.equal(k.finishPatch(card("a", { spentMin: 5, timeLog: [{ start: 1, end: 6e5 }] }), 9).spentMin, undefined);
   assert.deepEqual(k.finishPatch(card("a"), 9), {});
-  assert.equal(k.finishPatch(card("a", { runningSince: 1000 }), 1000 + 20000).spentMin, undefined);
+  // kurzer Lauf (unter 30 s) wird trotzdem als 1 Min. eingetragen, damit keine Abfrage kommt
+  assert.equal(k.finishPatch(card("a", { timeLog: [{ start: 1000, end: 11000 }] }), 20000).spentMin, 1);
+  assert.equal(k.finishPatch(card("a", { runningSince: 1000 }), 6000).spentMin, 1);
 });
 
 test("Zeiterfassung: Anzeigetexte", () => {

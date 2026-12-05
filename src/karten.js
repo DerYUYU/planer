@@ -420,7 +420,8 @@ export function toggleTimer(cards, id, now) {
 export function finishPatch(card, now) {
   const p = msOk(card?.runningSince) ? stopPatch(card, now) : {};
   if (spentOk(card?.spentMin) == null) {
-    const m = spentOk(Math.round(loggedMs({ timeLog: p.timeLog ?? card?.timeLog }) / 6e4));
+    const ms = loggedMs({ timeLog: p.timeLog ?? card?.timeLog });
+    const m = ms > 0 ? spentOk(Math.min(1440, Math.max(1, Math.round(ms / 6e4)))) : null; // auch kurze Läufe zählen als 1 Min.
     if (m) p.spentMin = m;
   }
   return p;

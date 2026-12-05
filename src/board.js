@@ -134,7 +134,8 @@ export function initPlaner(ctx) {
   P.toggleDone = (card) => {
     const was = card.progress;
     const n = P.patchCard(card.id, { progress: card.done ? 0 : 2 });
-    if (n) toast(n.done ? "Erledigt" : "Wieder offen", () => P.patchCard(card.id, { progress: was }));
+    const auto = n?.done && !card.done && card.spentMin == null && n.spentMin != null; // aus der Zeiterfassung eingetragen
+    if (n) toast(n.done ? (auto ? `Erledigt · ${durText(n.spentMin)} eingetragen` : "Erledigt") : "Wieder offen", () => P.patchCard(card.id, { progress: was }));
     if (n && k.askSpent(n, n.done && !card.done)) askSpent(n);
   };
   // Kleine, nicht blockierende Abfrage unten rechts; trägt nur nach, Escape oder Überspringen lässt das Feld leer.
