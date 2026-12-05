@@ -246,29 +246,42 @@ test("Tageshöchstmenge: höchstens 3 Stunden je Tag, Rest auf den nächsten Tag
   assert.equal(p.planDays({ dayKeys: [d1], nowMs: now, busy, tasks, workStart: 480, workEnd: 1320 }).plan.length, 7);
 });
 
-test("Luft: höchstens zwei automatische Blöcke am Stück, dann 30 Minuten frei", () => {
+test("Luft: höchstens 90 Minuten am Stück, dann 30 Minuten frei", () => {
   const d1 = "2026-12-07", d2 = "2026-12-08";
   const now = z.wallToMs(d1, 7 * 60);
-  const four = ["a", "b", "c", "d", "e"].map((id, i) => ({ id, durMin: 30, prio: 3, createdAt: i }));
+  const five = ["a", "b", "c", "d", "e"].map((id, i) => ({ id, durMin: 30, prio: 3, createdAt: i }));
   const opt = { dayKeys: [d1], nowMs: now, busy: [], workStart: 480, workEnd: 1320, needDur: true, maxDay: 180, ...p.AUTO };
   const times = (r) => r.plan.map((x) => `${z.hhmm(x.startMs)}-${z.hhmm(x.endMs)}`);
-  assert.deepEqual(times(p.planDays({ ...opt, tasks: four })), ["08:00-08:30", "08:30-09:00", "09:30-10:00", "10:00-10:30", "11:00-11:30"]);
-  // die Pause gilt weiter zwischen den Blöcken, die Luft danach zählt ab Ende
-  assert.deepEqual(times(p.planDays({ ...opt, tasks: four.slice(0, 3), pause: 10 })), ["08:00-08:30", "08:40-09:10", "09:40-10:10"]);
-  // ein Block, der nicht mehr in die Lücke vor einem Termin passt, wandert dahinter; die Lücke davor bleibt für Kürzeres
-  const busy = [{ startMs: z.wallToMs(d1, 10 * 60), endMs: z.wallToMs(d1, 12 * 60) }];
-  const r = p.planDays({ ...opt, busy, tasks: [{ id: "x", durMin: 60, prio: 4 }, { id: "y", durMin: 30, prio: 4 }, { id: "w", durMin: 30, prio: 3 }] });
-  assert.deepEqual(times(r), ["08:00-09:00", "09:00-09:30", "12:00-12:30"]);
-  // keine drei am Stück, auch nicht über Lücken hinweg nachträglich gefüllt
+  assert.equal(p.AUTO.maxRunMin, 90);
+  // drei 30-Minuten-Karten passen am Stück, danach Luft
+  assert.deepEqual(times(p.planDays({ ...opt, tasks: five.slice(0, 3) })), ["08:00-08:30", "08:30-09:00", "09:00-09:30"]);
+  assert.deepEqual(times(p.planDays({ ...opt, tasks: five })), ["08:00-08:30", "08:30-09:00", "09:00-09:30", "10:00-10:30", "10:30-11:00"]);
+  // zwei 60-Minuten-Karten nicht direkt hintereinander
+  const zwei = [{ id: "x", durMin: 60, prio: 4 }, { id: "y", durMin: 60, prio: 3 }];
+  assert.deepEqual(times(p.planDays({ ...opt, tasks: zwei })), ["08:00-09:00", "09:30-10:30"]);
+  // 120 Minuten: in Teile bis 90 Minuten mit Pause dazwischen
+  const lang = p.planDays({ ...opt, tasks: [{ id: "l", durMin: 120, prio: 4 }], split: true, minChunk: 30 });
+  assert.deepEqual(times(lang), ["08:00-09:30", "10:00-10:30"]);
+  // ohne Teilen bleibt sie liegen; mit minChunk 120 (keine Teilung möglich) ebenso
+  assert.deepEqual(p.planDays({ ...opt, tasks: [{ id: "l", durMin: 120, prio: 4 }] }).rest, ["l"]);
+  assert.deepEqual(p.planDays({ ...opt, tasks: [{ id: "l", durMin: 120, prio: 4 }], split: true, minChunk: 120 }).rest, ["l"]);
+  // Tagesgrenze 3 Stunden gilt weiter
+  const tag = p.planDays({ ...opt, tasks: [{ id: "l", durMin: 240, prio: 4 }], split: true, minChunk: 30, dayKeys: [d1, d2] });
+  const sum = (k) => tag.plan.filter((x) => x.dayKey === k).reduce((n, x) => n + (x.endMs - x.startMs) / 6e4, 0);
+  assert.deepEqual([sum(d1), sum(d2)], [180, 60]);
+  // nie mehr als 90 Minuten am Stück, auch mit Pause und Termin
   const many = Array.from({ length: 6 }, (_, i) => ({ id: "m" + i, durMin: [60, 30, 45, 15, 30, 15][i], prio: 4 - (i % 2), createdAt: i }));
   const all = p.planDays({ ...opt, dayKeys: [d1, d2], tasks: many, pause: 5, busy: [{ startMs: z.wallToMs(d1, 9 * 60 + 40), endMs: z.wallToMs(d1, 11 * 60) }] });
   for (const key of [d1, d2]) {
     const xs = all.plan.filter((x) => x.dayKey === key);
-    let n = 1;
-    for (let i = 1; i < xs.length; i++) { n = xs[i].startMs - xs[i - 1].endMs < 30 * 6e4 ? n + 1 : 1; assert.ok(n <= 2, `drei am Stück am ${key}: ${times({ plan: xs })}`); }
+    let from = 0;
+    for (let i = 0; i < xs.length; i++) {
+      if (!i || xs[i].startMs - xs[i - 1].endMs >= 30 * 6e4) from = xs[i].startMs;
+      assert.ok(xs[i].endMs - from <= 90 * 6e4, `über 90 Minuten am ${key}: ${times({ plan: xs })}`);
+    }
     assert.ok(xs.every((x, i) => !i || x.startMs >= xs[i - 1].endMs + 5 * 6e4), "Pause zwischen allen Blöcken");
   }
   assert.equal(all.plan.length + all.rest.length, 6);
-  // ohne maxRun wie bisher dicht an dicht
-  assert.deepEqual(times(p.planDays({ ...opt, maxRun: 0, tasks: four.slice(0, 3) })), ["08:00-08:30", "08:30-09:00", "09:00-09:30"]);
+  // ohne Grenze wie bisher dicht an dicht
+  assert.deepEqual(times(p.planDays({ ...opt, maxRunMin: 0, tasks: five.slice(0, 3) })), ["08:00-08:30", "08:30-09:00", "09:00-09:30"]);
 });

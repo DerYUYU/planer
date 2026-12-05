@@ -165,8 +165,8 @@ export function planDay({ dayKey, ...rest }) {
 }
 
 /** Planlänge einer Aufgabe in Millisekunden: Schätzung mal Aufschlag, auf das Raster aufgerundet. Der Block wird so lang angelegt. */
-/** Luft beim automatischen Einplanen: höchstens maxRun Blöcke am Stück, danach runGap Minuten frei. */
-export const AUTO = { maxRun: 2, runGap: 30 };
+/** Luft beim automatischen Einplanen: höchstens maxRunMin Minuten am Stück (Standard 90), danach mindestens runGap Minuten frei. */
+export const AUTO = { maxRunMin: 90, runGap: 30 };
 
 export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(((t.durMin || defaultMin) * (1 + buffer)) / step) * step * 6e4;
 
@@ -179,12 +179,14 @@ export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(
  * needDur: nur Aufgaben mit eigener Dauer (durMin > 0), die anderen stehen in noDur.
  * maxDay: höchstens so viele Minuten plant der Vorschlag je Tag ein (0 = ohne
  * Grenze); vorhandene Termine zählen nicht mit. Was nicht mehr darunter passt,
- * kommt am nächsten Tag dran. maxRun: höchstens so viele Blöcke des Vorschlags
- * direkt hintereinander (0 = ohne Grenze); als hintereinander gilt ein Abstand unter
- * runGap Minuten, die Pause zählt also mit hinein.
+ * kommt am nächsten Tag dran. maxRunMin: höchstens so viele Minuten
+ * Blöcke des Vorschlags am Stück (0 = ohne Grenze), gemessen vom Anfang des ersten bis
+ * zum Ende des letzten Blocks; als am Stück gilt ein Abstand unter runGap Minuten, die
+ * Pause zählt also mit hinein. Längere Aufgaben werden mit split in Teile bis zu dieser
+ * Länge zerlegt (Teile mindestens minChunk Minuten).
  * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId], noDur: [taskId]}.
  */
-export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0, maxRun = 0, runGap = 30 }) {
+export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0, maxRunMin = 0, runGap = 30 }) {
   const last = dayKeys[dayKeys.length - 1];
   const left = new Map();
   const seen = new Set();
@@ -193,11 +195,15 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
   const hasDur = (t) => t.durMin > 0;
   const pool = needDur ? open.filter(hasDur) : open;
   const gap = pause * 6e4, minMs = Math.max(step, minChunk) * 6e4, stepMs = step * 6e4;
-  /** Hält der neue Block [a, b) die Grenze für Blöcke am Stück ein? */
+  /** Hält der neue Block [a, b) die Grenze in Minuten am Stück ein? */
   const runOk = (a, b) => {
-    if (!maxRun) return true;
+    if (!maxRunMin) return true;
     const xs = [...plan.map((x) => [x.startMs, x.endMs]), [a, b]].sort((u, v) => u[0] - v[0]);
-    for (let i = 1, n = 1; i < xs.length; i++) if ((n = xs[i][0] - xs[i - 1][1] < runGap * 6e4 ? n + 1 : 1) > maxRun) return false;
+    let from = xs[0][0];
+    for (let i = 0; i < xs.length; i++) {
+      if (i && xs[i][0] - xs[i - 1][1] >= runGap * 6e4) from = xs[i][0];
+      if (xs[i][1] - from > maxRunMin * 6e4) return false;
+    }
     return true;
   };
   /** Nächster Startpunkt zum Probieren: ein Raster weiter oder genau dann, wenn die Luft nach einem Block reicht. */
@@ -236,10 +242,13 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
       if (need <= cap()) for (const s of order()) { const f = fit(s, need, need); if (f) { spot = { s, ...f }; break; } }
       if (spot) put(spot.s, spot.a, spot.len);
       else if (split && need >= 2 * minMs) {
-        for (const s of order()) {
-          if (need <= 0 || cap() < minMs) break;
-          const f = fit(s, Math.min(need, cap()), minMs); // kein winziger Rest
-          if (f) put(s, f.a, f.len);
+        // mehrmals durch die Lücken: derselbe Tag kann nach der Pause einen weiteren Teil aufnehmen
+        for (let again = true; again && need > 0 && cap() >= minMs;) {
+          again = false;
+          for (const s of order()) {
+            const f = fit(s, Math.min(need, cap()), minMs); // kein winziger Rest
+            if (f) { put(s, f.a, f.len); again = true; break; }
+          }
         }
       }
       left.set(t.id, need);

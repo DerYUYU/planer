@@ -322,14 +322,14 @@ try {
     return evalJs(`(() => { const dur = Object.fromEntries(Object.values(window.__db.docs).filter((d) => d.title).map((d) => [d.title, d.durMin || 0]));
       const min = (t) => { const [a, b] = t.split(' – ').map((x) => { const [h, m] = x.split(':'); return +h * 60 + +m; }); return [a, b]; };
       const xs = [...document.querySelectorAll('.day-sec .tl li.prev')].map((li) => ({ title: li.querySelector('.nm').firstChild.textContent, t: min(li.querySelector('.t').textContent) }));
-      let run = 1, maxRun = xs.length ? 1 : 0;
-      for (let i = 1; i < xs.length; i++) { run = xs[i].t[0] - xs[i - 1].t[1] < 30 ? run + 1 : 1; maxRun = Math.max(maxRun, run); }
+      let from = xs.length ? xs[0].t[0] : 0, maxRun = 0;
+      for (let i = 0; i < xs.length; i++) { if (i && xs[i].t[0] - xs[i - 1].t[1] >= 30) from = xs[i].t[0]; maxRun = Math.max(maxRun, xs[i].t[1] - from); }
       return { n: xs.length, sum: xs.reduce((s, x) => s + x.t[1] - x.t[0], 0), maxRun, ohneDauer: xs.filter((x) => !dur[x.title]).map((x) => x.title), titel: xs.map((x) => x.title + ' ' + x.t.join('-')) }; })()`);
   };
   const m3 = await morgenPlan();
   ok("Vorschlag: nur Karten mit Dauer", m3.n >= 1 && m3.ohneDauer.length === 0 && !m3.titel.some((t) => t.startsWith("Gewicht")), JSON.stringify(m3));
   ok("Vorschlag: höchstens 3 Stunden am Tag", m3.sum > 0 && m3.sum <= 180, JSON.stringify(m3));
-  ok("Vorschlag: höchstens zwei Blöcke am Stück, dann 30 Minuten Luft", m3.maxRun <= 2 && m3.n >= 3, JSON.stringify(m3));
+  ok("Vorschlag: höchstens 90 Minuten am Stück, dann 30 Minuten Luft", m3.maxRun <= 90 && m3.n >= 3, JSON.stringify(m3));
   const nd = await evalJs("document.getElementById('tag-nodur-toggle')?.textContent || ''");
   ok("Hinweis: Karten ohne Dauer als eine ruhige Zeile", /^(1 Karte|\d+ Karten) ohne Dauer nicht eingeplant$/.test(nd) && !(await evalJs("!!document.getElementById('tag-nodur')")), nd);
   await evalJs("document.getElementById('tag-nodur-toggle').click()"); await wait(200);
