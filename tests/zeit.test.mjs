@@ -157,3 +157,16 @@ test("Sichtbereich je Ansicht", () => {
   assert.deepEqual(z.viewRange("agenda", "2026-12-04"), { from: "2026-12-04", days: 14 });
   assert.deepEqual(z.viewRange("monat", "2027-02-10"), { from: "2027-02-01", days: 42 });
 });
+
+test("Zoomstufen: nächste, vorige, Grenzen, Wiederherstellen", () => {
+  assert.equal(z.zoomStufe(100, 1), 130);
+  assert.equal(z.zoomStufe(100, -1), 80);
+  assert.equal(z.zoomStufe(160, 1), 160);
+  assert.equal(z.zoomStufe(40, -1), 40);
+  assert.equal(z.zoomStufe(100, 0), 100);
+  assert.equal(z.zoomStufe(77, 1), 130); // unbekannt: vom Standard aus
+  assert.equal(z.zoomAusPref({ zoom: 60 }), 60);
+  assert.equal(z.zoomAusPref({ zoom: 75 }), 100);
+  assert.equal(z.zoomAusPref({}), 100);
+  assert.equal(z.zoomAusPref(undefined), 100);
+});

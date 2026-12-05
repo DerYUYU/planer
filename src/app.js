@@ -6,8 +6,9 @@ import { initPlaner } from "./board.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
 
 const SERVER = "Google Calendar";
-const HOUR = 100, PXMIN = HOUR / 60, STEP = 15; // Stundenhöhe in px, Raster beim Ziehen 15 Minuten
-document.documentElement.style.setProperty("--hour", `${HOUR}px`);
+let HOUR = 100, PXMIN = HOUR / 60; // Stundenhöhe in px (Strg + Mausrad ändert sie, siehe setZoom)
+const STEP = 15; // Raster beim Ziehen: 15 Minuten
+function applyZoom(h) { HOUR = h; PXMIN = h / 60; document.documentElement.style.setProperty("--hour", `${h}px`); }
 const PALETTE = [
   ["#039be5", "Pfau"], ["#0b8043", "Basilikum"], ["#7986cb", "Lavendel"], ["#f4511e", "Mandarine"],
   ["#8e24aa", "Weintraube"], ["#e67c73", "Flamingo"], ["#f6bf26", "Banane"], ["#33b679", "Salbei"],
@@ -44,6 +45,7 @@ function cleanPref() {
   delete pref.planDays; // feste Tageszahl gibt es nicht mehr, Zeitraum wird in Mein Tag gewählt
 }
 cleanPref();
+applyZoom(z.zoomAusPref(pref));
 const THEME = { dunkel: "dark", hell: "light", system: "system" };
 function applyTheme() {
   const r = document.documentElement;
@@ -591,6 +593,7 @@ function renderWeek(v, days) {
   const sc = el("div", "wk-scroll");
   const body = el("div", "wk-body");
   const hours = el("div", "hours");
+  hours.title = "Strg + Mausrad: zoomen";
   for (let h = 1; h < 24; h++) { const s = el("span", null, z.minToHhmm(h * 60)); s.style.top = `${h * HOUR}px`; hours.append(s); }
   const cols = el("div", "cols");
   cols.style.setProperty("--n", n);
@@ -656,6 +659,28 @@ function renderWeek(v, days) {
   sc.scrollTop = S.scrollTop ?? 7 * HOUR - 8; // beim Öffnen steht etwa 7 Uhr oben
   sc.onscroll = () => { if (sc.clientHeight) S.scrollTop = sc.scrollTop; };
 }
+
+/** Strg + Mausrad im Zeitraster: Stundenhöhe stufenweise ändern, die Uhrzeit unter dem Zeiger bleibt stehen. */
+function setZoom(ev, sc) {
+  const next = z.zoomStufe(HOUR, ev.deltaY < 0 ? 1 : -1);
+  if (next === HOUR) return;
+  const off = ev.clientY - sc.getBoundingClientRect().top;
+  const min = (sc.scrollTop + off) / PXMIN;
+  applyZoom(next);
+  pref.zoom = next; savePref(true);
+  S.scrollTop = Math.max(0, min * PXMIN - off);
+  const keepTop = S.scrollTop;
+  render();
+  const n = document.querySelector(".wk-scroll");
+  if (n) { n.scrollTop = keepTop; S.scrollTop = n.scrollTop; }
+}
+document.addEventListener("wheel", (ev) => {
+  if (!ev.ctrlKey || S.drag) return;
+  const sc = ev.target.closest?.(".wk-scroll");
+  if (!sc || !ev.deltaY) return; // außerhalb des Kalenders zoomt der Browser wie gewohnt
+  ev.preventDefault();
+  setZoom(ev, sc);
+}, { passive: false });
 
 function renderMonth(v, from) {
   const mo = el("div", "mo");
@@ -1577,7 +1602,7 @@ function addLocalEvent(calId, raw) {
   return n;
 }
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, setArea, schedule, render, writable, editable, PXMIN, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  S, el, fmtD, toast, $, pref, savePref, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),

@@ -200,3 +200,15 @@ export function allDayInput(startKey, endKey) {
 
 export const hhmm = (ms) => { const p = partsAt(ms); return `${pad(p.h)}:${pad(p.mi)}`; };
 export const minToHhmm = (min) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`;
+
+// ---------- Zoom der Kalenderansicht (Stundenhöhe in px) ----------
+export const ZOOM_STUFEN = [40, 60, 80, 100, 130, 160];
+export const ZOOM_STANDARD = 100;
+/** Gemerkte Stufe aus den Vorlieben; ungültige Werte ergeben den Standard. */
+export const zoomAusPref = (pref) => (ZOOM_STUFEN.includes(pref?.zoom) ? pref.zoom : ZOOM_STANDARD);
+/** Nächste Stufe: dir > 0 größer, dir < 0 kleiner; an den Grenzen bleibt es stehen. Unbekannte Werte starten beim Standard. */
+export function zoomStufe(aktuell, dir) {
+  let i = ZOOM_STUFEN.indexOf(aktuell);
+  if (i < 0) i = ZOOM_STUFEN.indexOf(ZOOM_STANDARD);
+  return ZOOM_STUFEN[Math.min(ZOOM_STUFEN.length - 1, Math.max(0, i + (dir > 0 ? 1 : dir < 0 ? -1 : 0)))];
+}
