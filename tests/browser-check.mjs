@@ -63,15 +63,16 @@ try {
   const DAY = await evalJs("(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); })()");
   await shot("01-kalender-woche");
   const H = await evalJs("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour'))");
-  ok("Stundenhöhe 80 px", H === 80 && Math.round((await box(".wk-body")).h) === 24 * 80, String(H));
+  ok("Stundenhöhe 100 px", H === 100 && Math.round((await box(".wk-body")).h) === 24 * 100, String(H));
   const st = await evalJs("document.querySelector('.wk-scroll').scrollTop");
-  ok("Beim Öffnen steht 7 Uhr oben", Math.abs(st - (7 * 80 - 8)) <= 1, String(st));
+  ok("Beim Öffnen steht 7 Uhr oben", Math.abs(st - (7 * 100 - 8)) <= 1, String(st));
   const look = await evalJs("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, detail: getComputedStyle(document.getElementById('dlg')).display, main: Math.round(document.querySelector('.main').getBoundingClientRect().right), w: innerWidth, h: innerHeight, logo: document.querySelector('.brand img').naturalWidth, nav: [...document.querySelectorAll('#nav .nv')].map((b) => b.textContent.trim()), input: document.querySelectorAll('#nav input').length })");
   ok("Dunkel und Violett als Standard", (hell ? look.theme === "light" : look.theme === "dark") && look.accent === "violett", JSON.stringify(look));
   ok("Kalender bis zum rechten Rand", look.detail === "none" && look.main === look.w, JSON.stringify(look));
   ok("Navigation: Logo, Kalender, Planer, Mail, Einstellungen, ohne Eingabe", look.logo > 0 && look.nav.join(",") === "Kalender,Planer,Mail,Einstellungen,Einklappen" && look.input === 0, JSON.stringify(look.nav));
   ok("Fällige Karte als Marke im Kalender (nach Umzug)", (await evalJs("[...document.querySelectorAll('.chip.due')].map((n) => n.textContent).join()")).includes("Steuer prüfen"));
 
+  await evalJs(`document.querySelector(".wk-scroll").scrollTop = 10 * ${H}`); // 14 Uhr liegt bei 100 px je Stunde unter dem Bild
   const b = await evBox("Zahnarzt");
   await click(b.x + 10, b.y + 10);
   ok("Klick öffnet Termin", (await evalJs("document.getElementById('f-title').value")) === "Zahnarzt");
@@ -99,7 +100,7 @@ try {
 
   // Neuer Termin: Ziehen in freie Zeit, Enter im Titel speichert (Befund 7)
   const cols = await box(".cols");
-  await drag(cols.x + colW * 5 + 30, cols.y + 13 * H + 2, cols.x + colW * 5 + 30, cols.y + 14 * H + 22);
+  await drag(cols.x + colW * 5 + 30, cols.y + 13 * H + 2, cols.x + colW * 5 + 30, cols.y + 14 * H + H * 0.275);
   const nv = await evalJs("[document.getElementById('f-stime').value, document.getElementById('f-etime').value, document.getElementById('d-headtext').textContent].join(' ')");
   ok("Ziehen in freie Zeit öffnet neuen Termin", /13:00 14:30 Neuer Termin/.test(nv), nv);
   await type("#f-title", "Test aus der Prüfung");
@@ -420,6 +421,7 @@ try {
   ok("Nach Mail: Kartendetails per Klick geschlossen", (await evalJs("!document.querySelector('dialog.kdlg[open]')")) === true);
   // Terminfenster
   await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  await evalJs("([...document.querySelectorAll('.ev')].find((n) => n.textContent.includes('Zahnarzt')) || document.querySelector('.ev:not(.blk)'))?.scrollIntoView({ block: 'center' })"); await wait(150);
   const te = (await evBox("Zahnarzt")) || (await box(".ev:not(.blk)"));
   await click(te.x + 10, te.y + 10); await wait(300);
   const dActs = await evalJs("[...document.querySelectorAll('#d-acts .btn')].map((b) => '#' + b.id)");
@@ -523,10 +525,10 @@ try {
   await wait(500);
   await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
   await key("w"); await wait(200); await key("k"); await wait(800);
-  await evalJs("document.querySelector('.wk-scroll').scrollTop = 11 * 80"); await wait(150);
+  await evalJs("document.querySelector('.wk-scroll').scrollTop = 11 * 100"); await wait(150);
   const lang = await evalJs(`[...document.querySelectorAll('.ev:not(.prev)')].filter((x) => /IQ Capital: Regeln|Trading Journal|Telefonat mit Steuer|Kurzer Abgleich/.test(x.textContent)).map((x) => {
     const r = x.getBoundingClientRect(), b = x.querySelector('b').getBoundingClientRect(), sp = x.querySelector(':scope > span').getBoundingClientRect(), lh = parseFloat(getComputedStyle(x).lineHeight);
-    return { t: x.querySelector('b').textContent.slice(0, 14), min: Math.round((r.height + 2) * 60 / 80), fs: parseFloat(getComputedStyle(x).fontSize),
+    return { t: x.querySelector('b').textContent.slice(0, 14), min: Math.round((r.height + 1) * 60 / 100), fs: parseFloat(getComputedStyle(x).fontSize),
       titel: b.height >= lh - 1 && b.bottom <= r.bottom + 0.5, zeit: sp.width > 20 && sp.top >= r.top - 0.5 && sp.bottom <= r.bottom + 0.5 && sp.right <= r.right + 0.5, zeilen: Math.round(b.height / lh) };
   })`);
   ok("Lange Termine: Titel sichtbar, ab 30 Min. auch die Uhrzeit, mindestens 12 px", lang.length === 4 && lang.every((e) => e.fs >= 12 && e.titel && (e.min < 30 || e.zeit)), JSON.stringify(lang));
