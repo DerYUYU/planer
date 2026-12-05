@@ -196,6 +196,12 @@ export function initMine(P) {
           onclick: () => { ctx.pref.sonstigesOffen = !open; ctx.savePref(true); P.render(); } }, ico(open ? "down" : "right", 16), ` Sonstiges (${sonstiges.length})`)),
         open ? h("ul", { class: "mlist" }, sonstiges.map((c) => row(c, { myDay: true }))) : null));
     }
+    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, P.cards(), S.today) })).filter((x) => x.st);
+    if (goals.length) left.append(h("section", { class: "day-sec day-goals", id: "tag-wgoals" }, h("h3", {}, "Wochenziele", h("small", { text: `KW ${z.isoWeek(S.today)}` })),
+      h("ul", { class: "mlist wg-list" }, goals.map(({ plan, st }) => h("li", { class: "wgoal" + (st.reached ? " ok" : "") },
+        h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name }),
+        h("span", { class: "wg-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(st.frac * 100)) }, h("i", { style: { width: `${Math.round(st.frac * 100)}%` } })),
+        h("span", { class: "wg-txt", text: st.text }))))));
     if (!left.children.length) left.append(h("p", { class: "m-empty", text: "Für heute ist nichts fällig. Karten mit dem Sonnensymbol in Meine Aufgaben merkst du für heute vor." }));
     if (!T.dayPlan) left.append(h("div", { class: "day-acts" },
       h("button", { type: "button", class: "btn", id: "tag-replan", title: "Eigene Blöcke ab jetzt neu verteilen, etwa nach einem neuen Termin", onclick: () => P.planDayNow(true) }, "Neu planen")));

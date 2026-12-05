@@ -464,3 +464,65 @@ export function focusNext(queue, id) {
   const next = i < 0 ? list[0] : list[(i + 1) % list.length];
   return next && next.id !== id ? next : null;
 }
+
+// ---------- Wochenziel je Plan (Stunden oder Anzahl, je Woche überschreibbar) ----------
+/** Schlüssel der ISO-Woche zu einem Tag, zum Beispiel „2026-W49“ (das Jahr ist das des Donnerstags der Woche). */
+export function weekKey(dayKey) {
+  const thu = z.addDays(dayKey, 3 - z.weekday(dayKey));
+  return `${thu.slice(0, 4)}-W${String(z.isoWeek(dayKey)).padStart(2, "0")}`;
+}
+
+const goalNum = (v) => { const n = typeof v === "string" ? Number(v.replace(",", ".")) : Number(v); return v !== "" && v != null && Number.isFinite(n) && n > 0 && n <= 1000 ? Math.round(n * 100) / 100 : null; };
+export { goalNum as goalValue };
+
+/** Wochenziel eines Plans für die Woche des Tages: {kind, value, override} oder null. Die Überschreibung ersetzt nur den Wert. */
+export function weekGoalFor(plan, dayKey) {
+  const g = plan?.weekGoal;
+  if (!g || (g.kind !== "stunden" && g.kind !== "anzahl")) return null;
+  const base = goalNum(g.value), ov = goalNum(plan?.weekGoalOverrides?.[weekKey(dayKey)]);
+  const value = ov ?? base;
+  return value == null ? null : { kind: g.kind, value, override: ov != null };
+}
+
+/** Überschreibungen bereinigen und die dieser Woche setzen oder (leerer Wert) entfernen. */
+export function withWeekOverride(overrides, dayKey, value) {
+  const o = { ...(overrides && typeof overrides === "object" ? overrides : {}) }, v = goalNum(value);
+  if (v == null) delete o[weekKey(dayKey)]; else o[weekKey(dayKey)] = v;
+  return o;
+}
+
+/**
+ * Fortschritt der Woche (Montag bis Sonntag, Berliner Zeit) für Karten eines Plans.
+ * Stunden: Einträge aus timeLog, auf die Woche zugeschnitten; Karten ohne Einträge, die diese Woche erledigt wurden, zählen mit spentMin.
+ * Anzahl: in dieser Woche erledigte Karten. Ergebnis {kind, done}: done in Minuten (Stunden) oder Stück.
+ */
+export function weekProgress(cards, kind, dayKey) {
+  const from = z.wallToMs(z.weekStart(dayKey), 0), to = z.wallToMs(z.addDays(z.weekStart(dayKey), 7), 0);
+  const inWeek = (ms) => Number.isFinite(ms) && ms >= from && ms < to;
+  let ms = 0, n = 0;
+  for (const c of arr(cards)) {
+    const doneNow = !!c.done && inWeek(c.doneAt);
+    if (kind === "anzahl") { if (doneNow) n++; continue; }
+    const log = cleanLog(c.timeLog);
+    if (log.length) for (const e of log) ms += Math.max(0, Math.min(e.end, to) - Math.max(e.start, from));
+    else if (doneNow && spentOk(c.spentMin)) ms += spentOk(c.spentMin) * 6e4;
+  }
+  return { kind, done: kind === "anzahl" ? n : Math.round(ms / 6e4) };
+}
+
+/** Zahl deutsch ohne überflüssige Nullen (4,5). */
+const deNum = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+
+/** Anzeige „4,5 von 6 Std.“ bzw. „2 von 3“ plus Anteil 0 bis 1 für den Balken. */
+export function goalText(kind, done, value) {
+  const d = kind === "stunden" ? done / 60 : done;
+  return { text: kind === "stunden" ? `${deNum(d)} von ${deNum(value)} Std.` : `${deNum(d)} von ${deNum(value)}`, frac: value > 0 ? Math.min(1, d / value) : 0, reached: d >= value };
+}
+
+/** Stand des Wochenziels eines Plans oder null ohne Ziel: {kind, value, override, done, text, frac, reached}. */
+export function planGoalStatus(plan, cards, dayKey) {
+  const g = weekGoalFor(plan, dayKey);
+  if (!g) return null;
+  const pr = weekProgress(arr(cards).filter((c) => c.plan === plan.id), g.kind, dayKey);
+  return { ...g, done: pr.done, ...goalText(g.kind, pr.done, g.value) };
+}

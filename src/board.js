@@ -348,16 +348,29 @@ export function initPlaner(ctx) {
       let goalTouched = typeof plan?.zielarbeit === "boolean";
       const goal = h("input", { type: "checkbox", id: "plan-goal", checked: k.zielarbeitOn(plan || { name: "" }), onchange: () => { goalTouched = true; } });
       name.addEventListener("input", () => { if (!goalTouched) goal.checked = k.zielarbeitOn({ name: name.value }); });
+      const wg = plan?.weekGoal, thisWeek = k.weekKey(S.today);
+      const gKind = select({ id: "plan-wgkind", "aria-label": "Art des Wochenziels" }, [["", "kein Wochenziel"], ["stunden", "Stunden pro Woche"], ["anzahl", "Karten pro Woche"]], wg?.kind || "");
+      const gVal = h("input", { type: "text", inputmode: "decimal", id: "plan-wgval", maxlength: "6", placeholder: "Wert", "aria-label": "Wert des Wochenziels", value: wg && k.goalValue(wg.value) != null ? String(k.goalValue(wg.value)).replace(".", ",") : "" });
+      const gOv = h("input", { type: "text", inputmode: "decimal", id: "plan-wgover", maxlength: "6", placeholder: "wie sonst", "aria-label": "Wert nur für diese Woche", value: plan?.weekGoalOverrides?.[thisWeek] != null ? String(plan.weekGoalOverrides[thisWeek]).replace(".", ",") : "" });
       box.append(field("Name", name), h("div", { class: "fld" }, h("span", { text: "Farbe" }), sw.el),
+        h("div", { class: "fld" }, h("span", { text: "Wochenziel" }), h("div", { class: "acts" }, gKind, gVal)),
+        field(`Nur diese Woche (${thisWeek.replace("-W", ", KW ")})`, gOv),
+        h("p", { class: "info", text: "Stunden zählen die erfasste Zeit der Woche (Montag bis Sonntag), „Karten“ die in dieser Woche erledigten. Der Wert für diese Woche gilt nur für sie; leer lassen heißt Standardwert." }),
         h("label", { class: "chk" }, goal, "Zählt als Zielarbeit"),
         h("p", { class: "info", text: "Karten aus Zielarbeit-Plänen stehen in Mein Tag oben. Die übrigen liegen eingeklappt unter „Sonstiges“, außer sie sind überfällig oder heute fällig." }),
         h("label", { class: "chk" }, auto, "Automatisch einplanen"),
         h("p", { class: "info", text: "Karten dieses Plans nimmt „Automatisch einplanen“ in Mein Tag. Spalten wie Erledigt, Gelesen, Später, Irgendwann und Ideen bleiben immer draußen." }));
-      return () => (name.value.trim() ? { name: name.value.trim(), color: sw.get(), ...(touched ? { autoPlan: auto.checked } : {}), ...(goalTouched ? { zielarbeit: goal.checked } : {}) } : null);
+      return () => {
+        if (!name.value.trim()) return null;
+        const val = k.goalValue(gVal.value), kind = gKind.value && val != null ? gKind.value : "";
+        const over = k.withWeekOverride(plan?.weekGoalOverrides, S.today, kind ? gOv.value : "");
+        return { name: name.value.trim(), color: sw.get(), weekGoal: kind ? { kind, value: val } : null, weekGoalOverrides: over, ...(touched ? { autoPlan: auto.checked } : {}), ...(goalTouched ? { zielarbeit: goal.checked } : {}) };
+      };
     } }).then((v) => {
       if (!v) return null;
       if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
       const made = createPlan(v.name, v.color, v.autoPlan, v.zielarbeit);
+      if (v.weekGoal) P.savePlan({ ...made, weekGoal: v.weekGoal, weekGoalOverrides: v.weekGoalOverrides });
       go({ kind: "plan", id: made.id, view: "board" });
       return made;
     });
@@ -493,11 +506,19 @@ export function initPlaner(ctx) {
         "sep",
         { label: "Plan löschen", icon: "trash", kind: "warn", id: "pm-del", run: () => deletePlan(plan) },
       ]) }, ico("more", 20));
-      top.append(h("h1", { class: "pl-title" }, h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name })), more,
+      top.append(h("h1", { class: "pl-title" }, h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name })), more, goalBar(k.planGoalStatus(plan, P.cards(), S.today)),
         h("div", { class: "seg", role: "group", "aria-label": "Ansicht" }, VIEWS.map(([v, name, icon]) => h("button", { type: "button", id: "pv-" + v, "aria-pressed": String(r.view === v), onclick: () => go({ ...r, view: v }) }, ico(icon, 16), name))),
         h("span", { class: "sp" }), searchBox(), filterBtn(true));
       if (r.view === "board") top.append(h("label", { class: "tb" }, "Gruppieren:", select({ id: "pl-group", "aria-label": "Gruppieren nach", onchange: (ev) => { T.group = ev.target.value; ctx.pref.planGroup = T.group; ctx.savePref(); render(); } }, k.GROUPS, T.group)));
     }
+  }
+
+  /** Schmaler Wochenziel-Balken mit Text, leer ohne Ziel. */
+  function goalBar(st) {
+    if (!st) return "";
+    return h("div", { class: "wgoal" + (st.reached ? " ok" : ""), id: "pl-wgoal", title: `Wochenziel${st.override ? " (nur diese Woche angepasst)" : ""}` },
+      h("span", { class: "wg-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(st.frac * 100)) }, h("i", { style: { width: `${Math.round(st.frac * 100)}%` } })),
+      h("span", { class: "wg-txt", text: st.text }));
   }
 
   function renderBody() {

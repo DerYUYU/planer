@@ -428,3 +428,50 @@ test("Fokus: Block von gestern zählt nicht als heute, nächste Karte ohne die a
   assert.equal(k.focusNext([card("a"), card("b", { progress: 2 })], "a"), null);
   assert.equal(k.focusNext(q, "weg").id, "a");
 });
+
+// ---------- Wochenziel ----------
+const ms = (key, h = 12) => z.wallToMs(key, h * 60);
+import * as z from "../src/zeit.js";
+
+test("Wochenschlüssel nach ISO, auch über den Jahreswechsel", () => {
+  assert.equal(k.weekKey("2026-12-06"), "2026-W49"); // Sonntag
+  assert.equal(k.weekKey("2026-11-30"), "2026-W49"); // Montag
+  assert.equal(k.weekKey("2027-01-01"), "2026-W53");
+  assert.equal(k.weekKey("2027-01-04"), "2027-W01");
+  assert.equal(k.weekKey("2024-12-30"), "2025-W01");
+});
+
+test("Wochenziel: Überschreibung ersetzt nur den Wert dieser Woche", () => {
+  const pl = { id: "p1", weekGoal: { kind: "stunden", value: 6 }, weekGoalOverrides: { "2026-W49": 3 } };
+  assert.deepEqual(k.weekGoalFor(pl, "2026-12-04"), { kind: "stunden", value: 3, override: true });
+  assert.deepEqual(k.weekGoalFor(pl, "2026-12-08"), { kind: "stunden", value: 6, override: false });
+  assert.equal(k.weekGoalFor({ id: "p1" }, T), null);
+  assert.equal(k.weekGoalFor({ weekGoal: { kind: "x", value: 3 } }, T), null);
+  assert.equal(k.weekGoalFor({ weekGoal: { kind: "anzahl", value: 0 } }, T), null);
+  assert.deepEqual(k.withWeekOverride({ "2026-W48": 2 }, T, "4,5"), { "2026-W48": 2, "2026-W49": 4.5 });
+  assert.deepEqual(k.withWeekOverride({ "2026-W49": 2 }, T, ""), {});
+});
+
+test("Wochenfortschritt: Stunden aus timeLog der Woche, ersatzweise spentMin erledigter Karten", () => {
+  const H = 36e5;
+  const cards = [
+    // Eintrag halb vor der Woche (Sonntag 23:00 bis Montag 01:00): nur die Stunde in der Woche zählt
+    card("a", { timeLog: [{ start: z.wallToMs("2026-11-30", 0) - H, end: z.wallToMs("2026-11-30", 0) + H }, { start: ms("2026-12-02"), end: ms("2026-12-02") + 30 * 6e4 }] }),
+    card("b", { progress: 2, doneAt: ms("2026-12-03"), spentMin: 60 }),
+    card("c", { progress: 2, doneAt: ms("2026-11-27"), spentMin: 90 }), // letzte Woche
+    card("d", { progress: 2, doneAt: ms("2026-12-04"), spentMin: 45, timeLog: [{ start: ms("2026-12-04"), end: ms("2026-12-04") + 15 * 6e4 }] }), // Einträge gehen vor
+    card("e", { spentMin: 30 }), // nicht erledigt
+  ];
+  assert.deepEqual(k.weekProgress(cards, "stunden", "2026-12-06"), { kind: "stunden", done: 60 + 30 + 60 + 15 });
+  assert.deepEqual(k.weekProgress(cards, "anzahl", "2026-12-06"), { kind: "anzahl", done: 2 });
+  assert.equal(k.weekProgress(cards, "anzahl", "2026-12-07").done, 0); // nächste Woche
+});
+
+test("Wochenziel: Anzeige und Stand je Plan", () => {
+  assert.deepEqual(k.goalText("stunden", 270, 6), { text: "4,5 von 6 Std.", frac: 0.75, reached: false });
+  assert.deepEqual(k.goalText("anzahl", 4, 3), { text: "4 von 3", frac: 1, reached: true });
+  const pl = { id: "p1", weekGoal: { kind: "anzahl", value: 3 } };
+  const st = k.planGoalStatus(pl, [card("a", { progress: 2, doneAt: ms("2026-12-02") }), card("b", { plan: "p2", progress: 2, doneAt: ms("2026-12-02") }), card("c", { progress: 2, doneAt: ms("2026-12-03") })], T);
+  assert.equal(st.text, "2 von 3");
+  assert.equal(k.planGoalStatus({ id: "p1" }, [], T), null);
+});
