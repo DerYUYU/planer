@@ -593,7 +593,8 @@ function renderWeek(v, days) {
     for (const e of events) {
       if (e.top) continue;
       const s = z.daySegment(e, k);
-      if (s) segs.push({ e, id: e.key, from: s.from, to: s.to, seg: s });
+      // Termine ohne Dauer (Beginn = Ende) zeigt das Raster wie 15 Minuten, sonst wären sie unsichtbar
+      if (s) segs.push({ e, id: e.key, from: s.from, to: s.to > s.from ? s.to : Math.min(1440, s.from + 15), seg: s });
     }
     const lay = z.layoutColumns(segs);
     for (const s of segs) {

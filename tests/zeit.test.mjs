@@ -98,9 +98,26 @@ test("Überlappungen: Spalten wie in Google Kalender", () => {
   ]);
   assert.equal(t.get("u").cols, 3);
   assert.equal(t.get("u").span, 2);
-  // sehr kurze Termine überlappen sichtbar und bekommen eigene Spalten
-  const k = z.layoutColumns([{ id: "k1", from: 600, to: 605 }, { id: "k2", from: 610, to: 615 }]);
-  assert.equal(k.get("k2").col, 1);
+});
+
+test("Kurze Termine hintereinander stehen untereinander in einer Spalte", () => {
+  const all1 = (r) => [...r.values()].every((v) => v.col === 0 && v.cols === 1 && v.span === 1);
+  const fuenf = Array.from({ length: 28 }, (_, i) => ({ id: "f" + i, from: 840 + 5 * i, to: 845 + 5 * i }));
+  assert.ok(all1(z.layoutColumns(fuenf)), "28 × 5 Minuten");
+  const fuenfzehn = Array.from({ length: 28 }, (_, i) => ({ id: "q" + i, from: 840 + 15 * i, to: 855 + 15 * i }));
+  assert.ok(all1(z.layoutColumns(fuenfzehn)), "28 × 15 Minuten");
+  assert.ok(all1(z.layoutColumns([{ id: "k1", from: 600, to: 605 }, { id: "k2", from: 610, to: 615 }])), "mit Lücke");
+  // echte Überschneidung: zwei Spalten
+  const u = z.layoutColumns([{ id: "a", from: 600, to: 615 }, { id: "b", from: 610, to: 625 }]);
+  assert.deepEqual([u.get("a"), u.get("b")], [{ col: 0, cols: 2, span: 1 }, { col: 1, cols: 2, span: 1 }]);
+  // Mischfall: langer Termin links, kurze hintereinander alle in der zweiten Spalte, danach wieder volle Breite
+  const m = z.layoutColumns([
+    { id: "lang", from: 840, to: 900 }, { id: "s1", from: 840, to: 845 }, { id: "s2", from: 845, to: 850 }, { id: "s3", from: 850, to: 865 },
+    { id: "s4", from: 865, to: 880 }, { id: "nach", from: 900, to: 905 }, { id: "nach2", from: 905, to: 920 },
+  ]);
+  assert.deepEqual(m.get("lang"), { col: 0, cols: 2, span: 1 });
+  for (const id of ["s1", "s2", "s3", "s4"]) assert.deepEqual(m.get(id), { col: 1, cols: 2, span: 1 }, id);
+  for (const id of ["nach", "nach2"]) assert.deepEqual(m.get(id), { col: 0, cols: 1, span: 1 }, id);
 });
 
 test("Bahnen für mehrtägige Balken", () => {

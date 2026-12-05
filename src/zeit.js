@@ -120,11 +120,12 @@ export function daySegment(e, key) {
 
 /**
  * Spalten für überlappende Termine eines Tages, wie in Google Kalender.
- * items: [{id, from, to}] in Minuten. Kurze Termine zählen mindestens minLen.
+ * items: [{id, from, to}] in Minuten. Es zählt die echte Länge: Termine direkt hintereinander
+ * stehen untereinander in einer Spalte, egal wie kurz; nebeneinander nur bei echter Überschneidung.
  * Ergebnis: Map id -> {col, cols, span}.
  */
-export function layoutColumns(items, minLen = 20) {
-  const list = items.map((x) => ({ ...x, end: Math.max(x.to, x.from + minLen) }))
+export function layoutColumns(items) {
+  const list = items.map((x) => ({ ...x, end: x.to }))
     .sort((p, q) => p.from - q.from || q.end - p.end);
   const out = new Map();
   let cluster = [], cols = [], clusterEnd = -1;
