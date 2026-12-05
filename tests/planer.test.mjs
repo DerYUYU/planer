@@ -310,3 +310,9 @@ test("Datensicherung: Dateiname, Aufbau, Prüfung und Einspielen", () => {
   // alte Daten ohne Felder
   assert.equal(p.mergeBackup(r.data, {}).meta.plans.length, 2);
 });
+
+test("Datensicherung nimmt Verworfen-Felder mit", () => {
+  const c = { id: "t1", title: "x", done: true, doneAt: 5, discarded: true, discardReason: "doppelt" };
+  const r = p.parseBackup(JSON.stringify(p.buildBackup({ cards: [c], meta: { plans: [] } })));
+  assert.deepEqual(r.data.cards[0], c);
+});

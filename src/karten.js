@@ -41,6 +41,7 @@ export function normCard(t) {
     showChecklist: !!t.showChecklist,
     spentMin: spentOk(t.spentMin),
     timeLog: cleanLog(t.timeLog), runningSince: msOk(t.runningSince),
+    discarded: progress === 2 && t.discarded === true, discardReason: progress === 2 && t.discarded === true ? String(t.discardReason ?? "").slice(0, 300) : "",
   };
 }
 
@@ -501,6 +502,7 @@ export function weekProgress(cards, kind, dayKey) {
   const inWeek = (ms) => Number.isFinite(ms) && ms >= from && ms < to;
   let ms = 0, n = 0;
   for (const c of arr(cards)) {
+    if (c.discarded) continue; // verworfene Karten zählen nicht
     const doneNow = !!c.done && inWeek(c.doneAt);
     if (kind === "anzahl") { if (doneNow) n++; continue; }
     const log = cleanLog(c.timeLog);
@@ -532,7 +534,7 @@ export function planGoalStatus(plan, cards, dayKey) {
  * Alte Karten ohne doneAt und offene Karten zählen nicht.
  */
 export function doneOnDay(cards, dayKey) {
-  return arr(cards).filter((c) => c && c.done && Number.isFinite(c.doneAt) && z.dayKey(c.doneAt) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
+  return arr(cards).filter((c) => c && c.done && !c.discarded && Number.isFinite(c.doneAt) && z.dayKey(c.doneAt) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
 }
 /** Heute erledigt, neueste zuerst (für die Liste in Mein Tag). */
 export const doneToday = (cards, today) => doneOnDay(cards, today).reverse();
@@ -548,4 +550,32 @@ export function markLanes(minutes, gap = 14) {
     last[l] = m;
     return l;
   });
+}
+
+// ---------- Verwerfen statt Löschen ----------
+/** Ist die Karte leer (nichts, was verloren ginge)? Nur dann darf sie endgültig gelöscht werden. */
+export function isEmptyCard(card) {
+  const c = card || {};
+  return !String(c.note ?? "").trim() && !arr(c.checklist).length && !arr(c.comments).length && !arr(c.links).length
+    && !arr(c.timeLog).length && !msOk(c.runningSince) && spentOk(c.spentMin) == null;
+}
+
+/** Spalte „Erledigt“ des Plans (Name ohne Groß/Klein verglichen) oder null. */
+export const doneBucketId = (plan) => arr(plan?.buckets).find((b) => low(b?.name) === "erledigt")?.id ?? null;
+
+/** Ziel-Spalte beim Verwerfen: „Erledigt“, falls es sie gibt, sonst bleibt die Karte, wo sie ist. */
+export const discardBucket = (card, plan) => doneBucketId(plan) ?? card.bucket;
+
+/**
+ * Änderung für „Verwerfen“: erledigt (done, doneAt, progress 2), discarded, Grund (gekürzt, leer erlaubt),
+ * Spalte „Erledigt“ ans Ende, falls vorhanden. cards: alle Karten (für die Reihenfolge).
+ */
+export function discardPatch(card, reason, plan, cards, now) {
+  const bucket = discardBucket(card, plan);
+  const patch = { progress: 2, done: true, doneAt: now, discarded: true, discardReason: String(reason ?? "").trim().slice(0, 300) };
+  if (bucket !== card.bucket) {
+    patch.bucket = bucket;
+    patch.order = arr(cards).filter((x) => x.plan === card.plan && x.bucket === bucket && x.id !== card.id).reduce((m, x) => Math.max(m, x.order), 0) + ORDER_STEP;
+  }
+  return patch;
 }

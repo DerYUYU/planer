@@ -495,3 +495,54 @@ test("Häkchen im Kalender: nahe Zeitpunkte bekommen eigene Spuren", () => {
   assert.deepEqual(k.markLanes([60, 61, 62, 120, 130], 14), [0, 1, 2, 0, 1]);
   assert.deepEqual(k.markLanes([], 14), []);
 });
+
+// ---------- Verwerfen statt Löschen ----------
+test("isEmptyCard: nur wirklich leere Karten", () => {
+  assert.equal(k.isEmptyCard(card("a")), true);
+  assert.equal(k.isEmptyCard(card("a", { note: "  \n " })), true);
+  assert.equal(k.isEmptyCard(card("a", { note: "x" })), false);
+  assert.equal(k.isEmptyCard(card("a", { checklist: [{ id: "1", text: "", done: false }] })), false);
+  assert.equal(k.isEmptyCard(card("a", { comments: [{ id: "1", text: "t" }] })), false);
+  assert.equal(k.isEmptyCard(card("a", { links: [{ id: "1", url: "https://x.de" }] })), false);
+  assert.equal(k.isEmptyCard(card("a", { timeLog: [{ start: 1000, end: 2000 }] })), false);
+  assert.equal(k.isEmptyCard(card("a", { runningSince: 5000 })), false);
+  assert.equal(k.isEmptyCard(card("a", { spentMin: 20 })), false);
+  assert.equal(k.isEmptyCard(null), true);
+});
+
+test("discardBucket: Spalte Erledigt ohne Groß/Klein, sonst bleibt die Karte", () => {
+  const withDone = { ...plan, buckets: [...plan.buckets, { id: "b9", name: " ERLEDIGT " }] };
+  assert.equal(k.doneBucketId(withDone), "b9");
+  assert.equal(k.doneBucketId(plan), null);
+  assert.equal(k.discardBucket(card("a", { bucket: "b2" }), withDone), "b9");
+  assert.equal(k.discardBucket(card("a", { bucket: "b2" }), plan), "b2");
+});
+
+test("discardPatch: erledigt und verworfen, Grund gekürzt, ans Ende der Spalte Erledigt", () => {
+  const withDone = { ...plan, buckets: [...plan.buckets, { id: "b9", name: "Erledigt" }] };
+  const c = card("a", { bucket: "b2" }), other = card("o", { bucket: "b9", order: 3000 }), elsewhere = card("e", { bucket: "b9", plan: "p2", order: 9e6 });
+  const pt = k.discardPatch(c, "  nicht mehr nötig ", withDone, [c, other, elsewhere], 777);
+  assert.deepEqual(pt, { progress: 2, done: true, doneAt: 777, discarded: true, discardReason: "nicht mehr nötig", bucket: "b9", order: 3000 + k.ORDER_STEP });
+  const stay = k.discardPatch(c, undefined, plan, [c], 1);
+  assert.equal("bucket" in stay, false);
+  assert.equal(stay.discardReason, "");
+  assert.equal(k.discardPatch(c, "x".repeat(500), plan, [c], 1).discardReason.length, 300);
+});
+
+test("normCard: alte Karten ohne Felder, Verworfen nur bei erledigten Karten", () => {
+  const old = card("a");
+  assert.equal(old.discarded, false);
+  assert.equal(old.discardReason, "");
+  const d = card("b", { progress: 2, discarded: true, discardReason: "Grund" });
+  assert.equal(d.discarded, true);
+  assert.equal(d.discardReason, "Grund");
+  assert.equal(card("c", { progress: 0, discarded: true, discardReason: "x" }).discarded, false);
+});
+
+test("Verworfene Karten zählen nicht im Wochenziel und nicht in Heute erledigt", () => {
+  const at = Date.parse("2026-12-03T10:00:00Z");
+  const ok = card("a", { progress: 2, doneAt: at, spentMin: 30 }), no = card("b", { progress: 2, doneAt: at, spentMin: 60, discarded: true });
+  assert.equal(k.weekProgress([ok, no], "anzahl", T).done, 1);
+  assert.equal(k.weekProgress([ok, no], "stunden", T).done, 30);
+  assert.deepEqual(k.doneOnDay([ok, no], "2026-12-03").map((c) => c.id), ["a"]);
+});

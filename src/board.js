@@ -106,7 +106,7 @@ export function initPlaner(ctx) {
     if (!c) return null;
     const n = { ...c, ...patch };
     if (patch.progress === 2 && !c.done) Object.assign(n, k.finishPatch(c, Date.now()), patch.spentMin != null ? { spentMin: patch.spentMin } : {});
-    if ("progress" in patch) { n.done = n.progress === 2; n.doneAt = n.done ? (c.done && c.doneAt) || Date.now() : null; }
+    if ("progress" in patch) { n.done = n.progress === 2; n.doneAt = n.done ? (patch.doneAt ?? ((c.done && c.doneAt) || Date.now())) : null; if (!n.done) { n.discarded = false; n.discardReason = ""; } }
     if (n.start && n.due && z.diffDays(n.start, n.due) < 0) { if ("due" in patch) n.start = n.due; else n.due = n.start; }
     if (JSON.stringify(n) === JSON.stringify(c)) return c;
     putCard(n);
@@ -169,7 +169,23 @@ export function initPlaner(ctx) {
     putCard(c);
     return c;
   };
+  /** Karte verwerfen: bleibt mit Zeit und Inhalt erhalten, gilt als erledigt und wandert (falls vorhanden) nach „Erledigt“. */
+  P.discardCard = async (card) => {
+    const plan = P.plan(card.plan), to = plan && k.discardBucket(card, plan), name = plan?.buckets.find((x) => x.id === to)?.name;
+    const v = await ask({ title: "Karte verwerfen?", text: `„${card.title}“ bleibt erhalten und gilt als erledigt${to && to !== card.bucket ? `, sie wandert in die Spalte „${name}“` : ""}. Wieder öffnen ist jederzeit möglich.`, ok: "Verwerfen", kind: "warn", build: (box) => {
+      const inp = h("input", { type: "text", id: "kd-reason", maxlength: "300", placeholder: "Grund (optional)", "aria-label": "Grund" });
+      box.append(inp);
+      return () => ({ reason: inp.value });
+    } });
+    if (!v) return false;
+    const c = P.card(card.id) || card;
+    const was = { progress: c.progress, bucket: c.bucket, order: c.order };
+    const n = P.patchCard(c.id, k.discardPatch(c, v.reason, plan, P.cards(), Date.now()));
+    if (n) toast("Karte verworfen", () => P.patchCard(c.id, was));
+    return !!n;
+  };
   P.deleteCard = async (card) => {
+    if (!k.isEmptyCard(P.card(card.id) || card)) { toast("Nur leere Karten lassen sich löschen. Bitte verwerfen."); return false; }
     const b = P.blockOf(card);
     const v = await ask({ title: "Karte löschen?", text: `„${card.title}“ wird gelöscht. Das lässt sich nicht rückgängig machen.`, ok: "Löschen", kind: "warn", build: b?.eventId ? (box) => {
       const cb = h("input", { type: "checkbox", id: "kd-delblock", checked: true });
@@ -583,6 +599,7 @@ export function initPlaner(ctx) {
     const m = h("div", { class: "kmeta" });
     const bit = (cls, icon, text, title) => m.append(h("span", { class: cls, title }, icon ? ico(icon, 14) : null, text));
     if (card.prio !== 2) bit("p" + card.prio, PRIO_ICON[card.prio], k.PRIOS[card.prio], "Priorität: " + k.PRIOS[card.prio]);
+    if (card.discarded) bit("disc", "close", "verworfen", card.discardReason ? "Verworfen: " + card.discardReason : "Verworfen");
     if (card.progress === 1) bit("prog", "half", "In Arbeit");
     if (card.due) bit("due" + (k.isLate(card, S.today) ? " late" : card.due === S.today && !card.done ? " today" : ""), "cal", dueText(card.due), "Fällig: " + fmtD(card.due, { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
     const [cd, ct] = k.checkCount(card);
@@ -896,8 +913,9 @@ export function initPlaner(ctx) {
       { titel: "In Plan verschieben", symbol: "planer", untermenue: () => P.plans().map((pl) => ({ titel: pl.name, haken: c.plan === pl.id, deaktiviert: !pl.buckets.length,
         ausfuehren: () => { if (pl.id !== c.plan) P.patchCard(c.id, { plan: pl.id, bucket: pl.buckets[0].id, labels: [] }); } })) },
       { titel: "Kopie anlegen", symbol: "kopieren", ausfuehren: () => { const n = P.createCard({ ...c, title: c.title + " (Kopie)" }); if (n) P.patchCard(n.id, { checklist: c.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), labels: c.labels, links: c.links, showChecklist: c.showChecklist }); } },
-      "-",
-      { titel: "Löschen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.deleteCard(c) },
+      ...(c.discarded && k.isEmptyCard(c) ? [] : ["-"]),
+      ...(c.discarded ? [] : [{ titel: "Verwerfen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.discardCard(c) }]),
+      ...(k.isEmptyCard(c) ? [{ titel: "Löschen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.deleteCard(c) }] : []),
     ];
   }
   function bucketMenu(colEl) {

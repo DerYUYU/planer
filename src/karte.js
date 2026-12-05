@@ -87,12 +87,14 @@ export function initCard(P) {
     const more = h("button", { type: "button", class: "ib", id: "k-more", "aria-label": "Weitere Aktionen", title: "Weitere Aktionen", onclick: () => menu(more, [
       { label: "Kopie anlegen", icon: "plus", id: "k-copy", run: () => { const c = P.createCard({ ...card, title: card.title + " (Kopie)", checklist: undefined }); if (c) { P.patchCard(c.id, { checklist: card.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), labels: card.labels, links: card.links, showChecklist: card.showChecklist }); P.openCard(c.id); } } },
       { label: card.myDay === S.today ? "Aus Mein Tag nehmen" : "Zu Mein Tag", icon: "sun", id: "k-myday", run: () => patch({ myDay: card.myDay === S.today ? null : S.today }) },
-      "sep",
-      { label: "Karte löschen", icon: "trash", kind: "warn", id: "k-del", run: async () => { if (await P.deleteCard(card)) close(); } },
+      ...(card.discarded && !k.isEmptyCard(card) ? [] : ["sep"]),
+      ...(card.discarded ? [] : [{ label: "Karte verwerfen", icon: "trash", kind: "warn", id: "k-discard", run: async () => { if (await P.discardCard(card)) draw(false); } }]),
+      ...(k.isEmptyCard(card) ? [{ label: "Karte löschen", icon: "trash", kind: "warn", id: "k-del", run: async () => { if (await P.deleteCard(card)) close(); } }] : []),
     ], { align: "right" }) }, ico("more", 20));
     d.append(h("header", { class: "k-head" }, P.checkBtn(card, 14), title, P.timerBtn(card, 18), more,
       h("button", { type: "button", class: "ib k-close", id: "k-close", "aria-label": "Schließen", title: "Schließen (Esc)", onclick: close }, ico("close", 20))));
 
+    if (card.discarded) d.append(h("p", { class: "k-disc", id: "k-disc" }, h("b", { text: "Verworfen" }), card.discardReason ? ": " + card.discardReason : ". Zum Wieder öffnen den Haken oben links setzen."));
     const main = h("div", { class: "k-main" });
     const side = h("aside", { class: "k-side" });
     d.append(h("div", { class: "k-cols", data: { sk: "k" } }, main, side));

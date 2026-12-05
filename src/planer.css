@@ -136,6 +136,10 @@
 .kmeta span{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .kmeta .due.late{color:var(--bad);font-weight:600}
 .kmeta .due.today{color:var(--acc);font-weight:600}
+.kmeta .disc{color:var(--warn,var(--mute));font-weight:600;border:1px solid currentColor;border-radius:8px;padding:0 6px;font-size:11px}
+.k-disc{margin:0;padding:8px 20px;font-size:13px;color:var(--mute);background:var(--elev);border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.k-disc b{color:var(--text,inherit)}
+#ask-h~.ask-body input[type=text]{width:100%;box-sizing:border-box}
 .kmeta .p4,.kmeta .p3{color:var(--bad);font-weight:600}
 .kmeta .p1{color:var(--mute)}
 .kmeta .blk{color:#33b679;font-weight:600}
