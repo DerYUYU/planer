@@ -516,10 +516,18 @@ function dueChip(c, cls) {
 }
 const dueCards = (from, days) => (pref.showDue === false ? [] : planer?.dueCards(from, days) || []);
 
+/** Höhe eines Terminblocks: so hoch wie die Dauer, 1 px Abstand zum nächsten, keine Mindesthöhe. */
+const evH = (from, to) => Math.max(1, (to - from) * PXMIN - 1);
 /** Terminblock nach Höhe einrichten (12 px Schrift, 14 px Zeile, 1 px Rahmen): ab zwei Zeilen
- *  (30 Minuten) bricht der Titel um und die Uhrzeit steht in der letzten Zeile, was übrig bleibt
- *  (höchstens 3 px) wird Abstand oben. Darunter Titel und Uhrzeit in einer Zeile, der Titel zuerst. */
+ *  bricht der Titel um und die Uhrzeit steht in der letzten Zeile, was übrig bleibt
+ *  (höchstens 3 px) wird Abstand oben. Darunter Titel und Uhrzeit in einer Zeile, der Titel zuerst
+ *  (Rückgabe true). Unter 16 px nur der Titel in kleiner Schrift, unter 12 px nur die Farbe;
+ *  Titel und Uhrzeit stehen dann im Tooltip. */
 function fitEv(box, h) {
+  box.classList.remove("short", "mini", "tiny");
+  box.style.paddingTop = "";
+  if (h < 12) { box.classList.add("tiny"); return false; }
+  if (h < 16) { box.classList.add("short", "mini"); return false; }
   const lines = Math.floor((h - 2) / 14);
   if (lines < 2) { box.classList.add("short"); return true; }
   box.style.setProperty("--tl", lines - 1);
@@ -601,7 +609,8 @@ function renderWeek(v, days) {
       const L = lay.get(s.id);
       const box = el("div", "ev");
       paintEv(box, s.e);
-      const h = Math.max((s.to - s.from) * PXMIN, 18) - 2;
+      box.title = `${s.e.title || "(Ohne Titel)"}, ${evTimeText(s.e, s.seg, k)}, ${calName(s.e.calId)}`;
+      const h = evH(s.from, s.to);
       // breiter als die eigene Spalte, wie in Google Kalender: spätere Spalten liegen darüber
       const span = L.col + L.span < L.cols ? Math.min(L.cols - L.col, L.span * 1.7) : L.span;
       box.style.top = `${s.from * PXMIN + 1}px`;
@@ -630,7 +639,7 @@ function renderWeek(v, days) {
       if (!sg) continue;
       const pv = el("div", "ev prev");
       pv.style.top = `${sg.from * PXMIN + 1}px`;
-      const ph = Math.max((sg.to - sg.from) * PXMIN, 18) - 2;
+      const ph = evH(sg.from, sg.to > sg.from ? sg.to : Math.min(1440, sg.from + 15));
       pv.style.height = `${ph}px`;
       pv.style.left = "1px"; pv.style.width = "calc(100% - 6px)";
       const one = fitEv(pv, ph);
@@ -825,7 +834,10 @@ function drawMoveGhost(d, next) {
   d.ghost.style.left = "1px";
   d.ghost.style.width = "calc(100% - 6px)";
   d.ghost.style.top = `${seg.from * PXMIN + 1}px`;
-  d.ghost.style.height = `${Math.max((seg.to - seg.from) * PXMIN, 18) - 2}px`;
+  const gh = evH(seg.from, seg.to);
+  d.ghost.style.height = `${gh}px`;
+  const one = fitEv(d.ghost, gh), b = d.ghost.querySelector("b");
+  if (b) b.textContent = b.textContent.replace(/,$/, "") + (one ? "," : "");
   const t = d.ghost.querySelector("span");
   if (t) t.textContent = `${z.hhmm(next.startMs)} – ${z.hhmm(next.endMs)}`;
   if (d.ghost.parentNode !== col) col.append(d.ghost);

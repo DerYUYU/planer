@@ -280,6 +280,15 @@ button{cursor:pointer}
 .ag-row.due .dot{background:transparent;border:2px solid var(--c)}
 .ag-row.due.late .ag-title{color:var(--bad)}
 .ev .grip.gtop{top:0;bottom:auto;height:6px}
+/* kurze Termine in echter Höhe: unter 16 px nur der Titel klein, unter 12 px nur die Farbe; Griffe schmaler, damit Ziehen bleibt */
+.ev.mini{font-size:10px;line-height:10px;padding:0 4px;border-radius:4px}
+.ev.mini>span{display:none}
+.ev.tiny{padding:0;border-radius:3px}
+.ev.tiny>b,.ev.tiny>span{display:none}
+.ev.mini .grip{height:4px}
+.ev.mini .grip.gtop{height:3px}
+.ev.tiny .grip{height:3px}
+.ev.tiny .grip.gtop{display:none}
 .toast{inset:auto auto 20px 50%;margin:0;border:0;overflow:visible}
 .toast:not(:popover-open){display:none}
 #d-rsvp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px}
