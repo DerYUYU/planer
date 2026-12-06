@@ -11,11 +11,14 @@ export function initMine(P) {
   const { S, fmtD, toast } = ctx;
   // T.day: {key, events, loading, error}; T.dayPlan: {keys, plan, rest, at, range, pool, freeMin}
   // T.range: {kind: heute|morgen|tage, from, to}, nur für diese Sitzung
-  const range = () => p.resolveRange(T.range, S.today);
+  // „Heute“ in Mein Tag: mit Tagesgrenze aus den Einstellungen (Tag beginnt um …), Sitzungen nach Mitternacht zählen zum Vortag
+  const dayStart = () => P.settings().dayStart || 0;
+  const heute = () => z.planDayKey(Date.now(), dayStart());
+  const range = () => p.resolveRange(T.range, heute());
   const short = (key) => fmtD(key, { day: "numeric", month: "short" });
   /** Zeitraum lesbar: „Heute“, „Morgen“, „Mo., 7. Dez.“, „7.–12. Dez.“ */
   const rangeText = (rg) => {
-    if (rg.from === rg.to) return rg.from === S.today ? "Heute" : rg.from === z.addDays(S.today, 1) ? "Morgen" : fmtD(rg.from, { weekday: "short", day: "numeric", month: "short" });
+    if (rg.from === rg.to) return rg.from === heute() ? "Heute" : rg.from === z.addDays(heute(), 1) ? "Morgen" : fmtD(rg.from, { weekday: "short", day: "numeric", month: "short" });
     return rg.from.slice(0, 7) === rg.to.slice(0, 7) ? `${+rg.from.slice(8)}.–${short(rg.to)}` : `${short(rg.from)} – ${short(rg.to)}`;
   };
   const dayCount = (rg) => p.rangeKeys(rg.from, rg.to).length;
@@ -32,7 +35,7 @@ export function initMine(P) {
   let loadSeq = 0;
   P.loadDay = (force) => {
     if (!S.mcp || !ctx.isArea("planer") || T.route.kind !== "tag") return;
-    const n = 1;
+    const n = dayStart() ? 2 : 1; // mit späterer Tagesgrenze reicht der Tag in den nächsten Kalendertag
     const key = range().from; // der gezeigte Tag im Zeitstrahl
     if (!force && T.day.key === key && T.day.n === n && Date.now() - (T.day.at || 0) < 60000) return;
     const seq = ++loadSeq;
@@ -64,7 +67,7 @@ export function initMine(P) {
   function pickDays(anchor) {
     const cur = range();
     let sel = cur.kind === "tage" ? { from: cur.from, to: cur.to } : null;
-    let month = z.monthStart(sel?.from || S.today);
+    let month = z.monthStart(sel?.from || heute());
     popover(anchor, (box, close) => {
       box.classList.add("rng-pop");
       const title = h("b", { class: "rng-m" });
@@ -78,17 +81,17 @@ export function initMine(P) {
         const start = z.weekStart(month);
         for (let i = 0; i < 42; i++) {
           const key = z.addDays(start, i);
-          const past = z.diffDays(S.today, key) < 0;
+          const past = z.diffDays(heute(), key) < 0;
           const inSel = sel && z.diffDays(sel.from, key) >= 0 && z.diffDays(key, sel.to) >= 0;
           const end = sel && (key === sel.from || key === sel.to);
           grid.append(h("button", { type: "button", data: { k: key }, disabled: past,
-            class: [key.slice(0, 7) !== month.slice(0, 7) ? "out" : "", inSel ? "inrange" : "", end ? "sel" : "", key === S.today ? "rng-today" : ""].join(" "),
+            class: [key.slice(0, 7) !== month.slice(0, 7) ? "out" : "", inSel ? "inrange" : "", end ? "sel" : "", key === heute() ? "rng-today" : ""].join(" "),
             "aria-pressed": String(!!inSel), "aria-label": fmtD(key, { weekday: "long", day: "numeric", month: "long" }),
             onclick: () => { sel = p.pickRange(sel, key); draw(); } }, String(+key.slice(8))));
         }
         said.textContent = sel ? `${rangeText(sel)}${sel.from !== sel.to ? `, ${dayCount(sel)} Tage` : ""}. ${sel.from === sel.to ? "Ein späterer Tag macht daraus einen Zeitraum." : ""}` : "Tag wählen. Ein zweiter, späterer Tag wählt den Zeitraum bis dahin.";
         okBtn.disabled = !sel;
-        prev.disabled = month <= z.monthStart(S.today);
+        prev.disabled = month <= z.monthStart(heute());
       };
       const step = (n) => h("button", { type: "button", class: "ib sm", id: n < 0 ? "rng-prev" : "rng-next", "aria-label": n < 0 ? "Voriger Monat" : "Nächster Monat",
         onclick: () => { month = z.addMonths(month, n); draw(); } }, ico(n < 0 ? "left" : "right", 18));
@@ -140,7 +143,7 @@ export function initMine(P) {
       tier: (t, key) => k.planTier(t, P.plans(), key) }); // Wichtigste, dann Zielarbeit-Pläne in Rangfolge
     const cap = capKeys.length ? { ...k.weekCapacity({ freeByDay: capKeys.map(dayFree), maxDay, plans: P.plans(), cards: P.cards(), dayKey: rg.from }), from: capKeys[0], days: capKeys.length } : null;
     T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin, cap };
-    T.day = { key: rg.from, n: 1, events: r.events.filter((e) => e.endMs > z.wallToMs(rg.from, 0) && e.startMs < z.wallToMs(z.addDays(rg.from, 1), 0)), failed: false, loading: false, at: Date.now() };
+    T.day = { key: rg.from, n: 1, events: r.events.filter((e) => { const bd = z.planDayBounds(rg.from, dayStart()); return e.endMs > bd.startMs && e.startMs < bd.endMs; }), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
   };
@@ -224,16 +227,19 @@ export function initMine(P) {
   const PXMIN = 1.2; // Pixel je Minute im Zeitstrahl (72 je Stunde)
   let tlSeen = null; // Route und Tag des zuletzt gezeichneten Zeitstrahls: nur beim Öffnen zu „jetzt“ scrollen
   // große Uhr in „Jetzt dran“ jede Sekunde nachführen
+  // an der eigenen Tagesgrenze (etwa 04:00) neu zeichnen; Mitternacht übernimmt schon app.js
+  let shownDay = null;
+  setInterval(() => { const d = heute(); if (shownDay && d !== shownDay && T.route?.kind === "tag") P.render(); shownDay = d; }, 30000);
   setInterval(() => { const now = Date.now(); for (const e of document.querySelectorAll(".hero-clock[data-since]")) { const t = k.clockText(now - Number(e.dataset.since)); if (e.textContent !== t) e.textContent = t; } }, 1000);
   const openOn = (id) => ({ onclick: (ev) => { if (!ev.target.closest("button, input, label")) P.openCard(id); }, onkeydown: (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) { ev.preventDefault(); P.openCard(id); } }, tabindex: "0", data: { id } });
 
   P.views.tag = (body) => {
     const rg = range();
     const dk = rg.from; // gezeigter Tag: heute, morgen oder der erste Tag des Zeitraums
-    const isToday = dk === S.today;
+    const isToday = dk === heute();
     if (T.day.key !== dk) P.loadDay(false);
     const now = Date.now();
-    const dayStartMs = z.wallToMs(dk, 0), dayEndMs = z.wallToMs(z.addDays(dk, 1), 0);
+    const { startMs: dayStartMs, endMs: dayEndMs } = z.planDayBounds(dk, dayStart());
     const all = P.cards();
     const open = all.filter((c) => !c.done);
     const plansById = new Map(P.plans().map((x) => [x.id, x]));
@@ -254,7 +260,7 @@ export function initMine(P) {
     const cardBlocks = items.filter((x) => x.card && !x.prev).map((x) => ({ id: x.card.id, startMs: x.startMs, endMs: x.endMs, done: x.done }));
     const inLine = new Set(cardBlocks.filter((b) => !b.done).map((b) => b.id));
 
-    const queue = k.focusQueue(all, plansById, S.today, (c) => P.blockOf(c));
+    const queue = k.focusQueue(all, plansById, heute(), (c) => P.blockOf(c));
     const box = h("div", { class: "day", data: { sk: "day-outer" } });
     const main = h("div", { class: "day-main", data: { sk: "day" } });
     const logs = lg.dayEntries(all, { fromMs: dayStartMs, toMs: dayEndMs, nowMs: now }).filter((x) => P.card(x.id));
@@ -265,7 +271,7 @@ export function initMine(P) {
     if (T.dayPlan?.tagOnly) main.append(tagPreviewBox());
     else if (T.dayPlan?.plan) main.append(previewBox());
     else if (T.dayPlan?.busy) main.append(h("p", { class: "info", text: "Termine werden geladen und der Vorschlag berechnet." }));
-    else if (rg.kind === "heute" && !free.length && T.day.key === S.today && !T.day.loading) main.append(noTimeToday(st));
+    else if (rg.kind === "heute" && !free.length && T.day.key === heute() && !T.day.loading) main.append(noTimeToday(st));
 
     // Jetzt dran
     const heroList = ts.heroQueue({ blocks: cardBlocks, runningId: k.runningCard(open)?.id || null, queueIds: queue.map((c) => c.id), nowMs: now, isToday, isOpen: (id) => !!P.card(id) && !P.card(id).done });
@@ -285,26 +291,26 @@ export function initMine(P) {
       }))));
 
     // Zahlen: erledigt, frei, überfällig, Wochenziele
-    const late = open.filter((c) => k.isLate(c, S.today)).sort(k.byOrder);
-    const doneList = k.doneToday(all, S.today);
+    const late = open.filter((c) => k.isLate(c, heute())).sort(k.byOrder);
+    const doneList = k.doneToday(all, heute(), dayStart());
     const total = doneList.length + queue.length;
     const bar = (frac, color) => h("div", { class: "fact-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)), style: color ? { "--c": color } : null }, h("i", { style: { width: `${Math.round(frac * 100)}%` } }));
     const fact = (v, label, extra, cls = "") => h("div", { class: "fact " + cls }, h("b", { text: v }), h("span", { text: label }), extra || null);
-    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, all, S.today) })).filter((x) => x.st);
+    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, all, heute()) })).filter((x) => x.st);
     main.append(h("div", { class: "day-facts" },
       fact(`${doneList.length} / ${total}`, "heute erledigt", bar(total ? doneList.length / total : 0), "f-done"),
       fact(durText(Math.round(freeMin)), `${isToday ? "noch " : ""}frei bis ${z.minToHhmm(st.workEnd)}`, null, "f-free"),
       late.length ? fact(String(late.length), "überfällig", null, "bad") : null,
-      goals.length ? goals.map(({ plan, st: g }) => fact(g.text, `${plan.name} · KW ${z.isoWeek(S.today)}`, bar(g.frac, plan.color), "wgoal" + (g.reached ? " ok" : ""))) : null));
+      goals.length ? goals.map(({ plan, st: g }) => fact(g.text, `${plan.name} · KW ${z.isoWeek(heute())}`, bar(g.frac, plan.color), "wgoal" + (g.reached ? " ok" : ""))) : null));
 
     // Listen ohne Uhrzeit; Karten mit Block im Zeitstrahl stehen dort und nicht noch einmal hier
     const lists = h("div", { class: "day-lists" });
     const notInLine = (c) => !inLine.has(c.id);
-    const today = open.filter((c) => c.due === S.today);
-    const mine = open.filter((c) => c.myDay === S.today && c.due !== S.today && !k.isLate(c, S.today));
+    const today = open.filter((c) => c.due === heute());
+    const mine = open.filter((c) => c.myDay === heute() && c.due !== heute() && !k.isLate(c, heute()));
     // Unerledigtes von gestern: Block ist vorbei, Karte noch offen
     // dazu Karten, deren geplanter Tag (myDay) vorbei ist: sie rücken von selbst hierher
-    const missed = open.filter((c) => { const b = P.blockOf(c); return ((b && b.endMs <= now && z.diffDays(z.dayKey(b.startMs), S.today) > 0) || zb.carriedOver(c, S.today)) && c.myDay !== S.today && !late.includes(c) && !today.includes(c); });
+    const missed = open.filter((c) => { const b = P.blockOf(c); return ((b && b.endMs <= now && z.diffDays(z.planDayKey(b.startMs, dayStart()), heute()) > 0) || zb.carriedOver(c, heute())) && c.myDay !== heute() && !late.includes(c) && !today.includes(c); });
     // die Wichtigste des Tages ganz oben, auch wenn sie schon einen Block im Zeitstrahl hat
     const top = k.topCard(open, S.today);
     if (top) lists.append(h("section", { class: "day-sec day-top", id: "tag-wichtigste" },
@@ -319,8 +325,8 @@ export function initMine(P) {
     list("Überfällig", late, "late");
     list("Heute fällig", today);
     // Karten aus Plänen ohne „Zählt als Zielarbeit“ eingeklappt darunter; überfällig und heute fällig bleiben oben
-    const mineSplit = k.splitSonstiges(mine, plansById, S.today);
-    const missedSplit = k.splitSonstiges(missed, plansById, S.today);
+    const mineSplit = k.splitSonstiges(mine, plansById, heute());
+    const missedSplit = k.splitSonstiges(missed, plansById, heute());
     const sonstiges = [...missedSplit.sonstiges, ...mineSplit.sonstiges].filter((c) => notInLine(c) && c !== top);
     list("Von gestern offen", missedSplit.oben, "", "Block oder geplanter Tag ist vorbei, die Karte noch offen. „Automatisch einplanen“ schlägt sie wieder vor.", (cards) => allToToday(cards));
     list("Für heute vorgemerkt", mineSplit.oben);
@@ -375,7 +381,7 @@ export function initMine(P) {
     const { fromMs, toMs } = ts.dayWindow([...items, ...logs.map((x) => ({ startMs: x.start, endMs: x.end }))], { dayStartMs, dayEndMs, workStartMs, workEndMs });
     const px = (ms) => Math.round((ms - fromMs) / 6e4 * PXMIN);
     const grid = h("div", { class: "tg-grid lg-on", style: { height: `${px(toMs)}px` } });
-    grid.append(logLane({ logs, fromMs, toMs, px, now, past: isToday ? now : dk < S.today ? toMs : fromMs }));
+    grid.append(logLane({ logs, fromMs, toMs, px, now, past: isToday ? now : dk < heute() ? toMs : fromMs }));
     for (const m of ts.hourMarks(fromMs, toMs, dayStartMs)) grid.append(h("span", { class: "tg-h", style: { top: `${px(m)}px` }, text: z.hhmm(m) }), h("i", { class: "tg-hl", style: { top: `${px(m)}px` } }));
     const gapFrom = Math.max(fromMs, workStartMs, isToday ? now : -Infinity), gapTo = Math.min(toMs, workEndMs);
     if (gapTo > gapFrom) for (const g of ts.freeGaps(items, { fromMs: gapFrom, toMs: gapTo })) {
@@ -390,7 +396,7 @@ export function initMine(P) {
       h("span", { class: "nm" }, x.title, x.prev ? h("small", { text: "Vorschlag" }) : null), tall ? h("span", { class: "tm", text: when }) : null));
     }
     if (isToday && now >= fromMs && now <= toMs) grid.append(h("div", { class: "tg-now", style: { top: `${px(now)}px` }, title: `jetzt ${z.hhmm(now)}` }));
-    const head = isToday ? "Heute" : dk === z.addDays(S.today, 1) ? "Morgen" : fmtD(dk, { weekday: "long", day: "numeric", month: "short" });
+    const head = isToday ? "Heute" : dk === z.addDays(heute(), 1) ? "Morgen" : fmtD(dk, { weekday: "long", day: "numeric", month: "short" });
     return h("section", { class: "day-tl", id: "tag-zeitstrahl", "aria-label": `Zeitstrahl ${head}`, data: { sk: "day-tl" } },
       h("h3", {}, head, h("small", { text: T.day.loading ? "lädt" : T.day.failed ? "nicht alle Kalender geladen" : "" })),
       allDay.length ? h("div", { class: "tg-allday" }, allDay.map((x) => h("span", { class: "tg-pill" + (x.card ? " card" : ""), style: { "--c": x.color }, title: x.title, ...(x.card ? openOn(x.card.id) : {}) }, h("i", { class: "pdot" }), x.title))) : null,
@@ -414,7 +420,7 @@ export function initMine(P) {
       const hits = (q) => {
         const s = q.trim().toLowerCase();
         return P.cards().filter((c) => c.id !== exclude && (!s || (c.title || "").toLowerCase().includes(s)))
-          .sort((a, b) => a.done - b.done || (b.myDay === S.today) - (a.myDay === S.today) || k.byOrder(a, b)).slice(0, 8);
+          .sort((a, b) => a.done - b.done || (b.myDay === heute()) - (a.myDay === heute()) || k.byOrder(a, b)).slice(0, 8);
       };
       const choose = (c) => { picked = true; close(); onPick(c); };
       const draw = () => {
@@ -597,7 +603,7 @@ export function initMine(P) {
       if (today && d.freeMin <= 0) sec.append(h("div", { class: "day-acts" }, h("button", { type: "button", class: "btn", id: "tag-to-morgen", onclick: () => P.planFor({ kind: "morgen" }, true) }, "Morgen planen")));
     }
     for (const [key, xs] of byDay) {
-      sec.append(h("p", { class: "info", style: { margin: "8px 0 2px", fontWeight: "600" }, text: key === S.today ? "Heute" : fmtD(key, { weekday: "long", day: "numeric", month: "short" }) }),
+      sec.append(h("p", { class: "info", style: { margin: "8px 0 2px", fontWeight: "600" }, text: key === heute() ? "Heute" : fmtD(key, { weekday: "long", day: "numeric", month: "short" }) }),
         h("ul", { class: "tl" }, xs.map((x) => {
           const c = P.card(x.taskId);
           const fr = x.frameId && P.frames().find((f) => f.id === x.frameId);
@@ -634,10 +640,10 @@ export function initMine(P) {
     const setView = (v) => { if (v === view) return; ctx.pref.mineView = v; ctx.savePref(true); P.renderBody(); };
     box.append(h("div", { class: "mine-bar" }, h("form", { class: "mine-add", onsubmit: (ev) => {
       ev.preventDefault();
-      const q = p.parseQuick(quick.value, S.today);
+      const q = p.parseQuick(quick.value, heute());
       quick.value = "";
       if (!q.title) return;
-      const due = q.due || (board ? null : ({ heute: S.today, morgen: z.addDays(S.today, 1) }[my.list] ?? null));
+      const due = q.due || (board ? null : ({ heute: heute(), morgen: z.addDays(heute(), 1) }[my.list] ?? null));
       P.createCard({ ...q, due, prio: q.prio || 2, plan: target });
     } }, quick, select({ id: "mine-plan", "aria-label": "Plan für neue Karten", onchange: (ev) => { my.plan = ev.target.value; } }, plans.map((x) => [x.id, x.name]), target)),
     h("div", { class: "seg", id: "mine-view", role: "group", "aria-label": "Ansicht" },
@@ -646,17 +652,17 @@ export function initMine(P) {
       h("button", { type: "button", id: "mv-woche", "aria-pressed": String(week), title: "Eine Spalte je Tag, ohne Uhrzeit", onclick: () => setView("woche") }, "Woche"))));
     box.append(h("div", { class: "mine-tools" + (board ? " wide" : "") },
       board ? null : LISTS.map(([v, n]) => h("button", { type: "button", class: "pill", "aria-selected": String(my.list === v), id: "ml-" + v, onclick: () => { my.list = v; P.renderBody(); } }, n,
-        v !== "*" ? h("span", { class: "pn", text: String(P.cards().filter((c) => !c.done && p.inList(c, v, S.today)).length) }) : null)),
+        v !== "*" ? h("span", { class: "pn", text: String(P.cards().filter((c) => !c.done && p.inList(c, v, heute())).length) }) : null)),
       h("span", { class: "sp" }),
       board ? null : select({ id: "mine-sort", "aria-label": "Sortieren", onchange: (ev) => { my.sort = ev.target.value; P.renderBody(); } }, [["faellig", "nach Fälligkeit"], ["prio", "nach Priorität"], ["neu", "neueste zuerst"], ["titel", "nach Titel"]], my.sort),
       h("label", { class: "chk" }, h("input", { type: "checkbox", id: "mine-done", checked: my.done, onchange: (ev) => { my.done = ev.target.checked; P.renderBody(); } }), "Erledigte")));
-    const cards = P.cards().filter((c) => k.matchFilter(c, T.filter, S.today));
+    const cards = P.cards().filter((c) => k.matchFilter(c, T.filter, heute()));
     if (week) { weekBoard(box, my.done ? cards : cards.filter((c) => !c.done)); body.append(box); return; }
     if (board) { timeBoard(box, my.done ? cards : cards.filter((c) => !c.done)); body.append(box); return; }
-    const sorted = p.sortTasks(cards, { by: my.sort, dayKey: S.today, showDone: my.done, list: my.list === "*" ? null : my.list });
+    const sorted = p.sortTasks(cards, { by: my.sort, dayKey: heute(), showDone: my.done, list: my.list === "*" ? null : my.list });
     if (my.list === "*" && my.sort === "faellig") {
       for (const [v, n] of LISTS.slice(1)) {
-        const part = sorted.filter((c) => (c.done ? v === "ohne" && !c.due || p.inList({ ...c, done: false }, v, S.today) : p.inList(c, v, S.today)));
+        const part = sorted.filter((c) => (c.done ? v === "ohne" && !c.due || p.inList({ ...c, done: false }, v, heute()) : p.inList(c, v, heute())));
         if (!part.length) continue;
         box.append(h("h3", { class: "day-h", style: { margin: "10px 0 0", fontSize: "13px", color: v === "ueberfaellig" ? "var(--bad)" : "var(--mute)" }, text: `${n} · ${part.length}` }),
           h("ul", { class: "mlist" }, part.map((c) => row(c, { where: true, sun: true }))));
@@ -673,7 +679,7 @@ export function initMine(P) {
     const b = P.blockOf(c);
     const time = b && z.dayKey(b.startMs) === c.due ? z.hhmm(b.startMs) : "";
     const dur = c.durMin > 0 ? durText(c.durMin) : "";
-    const day = !c.due ? "" : col === "week" ? fmtD(c.due, { weekday: "short" }).replace(".", "") : col === "late" || col === "later" ? fmtD(c.due, { day: "2-digit", month: "2-digit", ...(c.due.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "2-digit" }) }) : "";
+    const day = !c.due ? "" : col === "week" ? fmtD(c.due, { weekday: "short" }).replace(".", "") : col === "late" || col === "later" ? fmtD(c.due, { day: "2-digit", month: "2-digit", ...(c.due.slice(0, 4) === heute().slice(0, 4) ? {} : { year: "2-digit" }) }) : "";
     const text = [day, time, dur].filter(Boolean).join(" · ");
     return text ? h("span", { class: "hpill" + (col === "late" && !c.done ? " bad" : ""), text }) : null;
   }
@@ -684,11 +690,11 @@ export function initMine(P) {
       h("div", { class: "trow" }, tcardPill(c, col), h("span", { class: "sp" }), P.timerBtn(c)));
   }
   function timeBoard(box, cards) {
-    const g = zb.timeBoard(cards, S.today);
+    const g = zb.timeBoard(cards, heute());
     const cols = h("div", { class: "tboard", id: "mine-board", data: { sk: "tboard" } });
     for (const [key, name] of zb.TIME_COLS) {
       const n = g[key].filter((c) => !c.done).length;
-      const accepts = !!zb.dropDue(key, S.today);
+      const accepts = !!zb.dropDue(key, heute());
       cols.append(h("section", { class: "tcol" + (key === "late" ? " late" : "") + (accepts ? "" : " closed"), data: { tcol: key }, "aria-label": name },
         h("h4", {}, h("span", { "aria-hidden": "true", text: COL_ICON[key] }), name, h("span", { class: "hpill" + (key === "late" && n ? " bad" : ""), text: String(n) })),
         h("div", { class: "tcol-list", data: { sk: "tcol:" + key } }, g[key].map((c) => tcard(c, key)),
@@ -754,9 +760,9 @@ export function initMine(P) {
     const bucket = plan?.buckets.find((b) => b.id === c.bucket);
     const acts = h("span", { class: "side-act" });
     if (sun || myDay) {
-      const on = c.myDay === S.today;
+      const on = c.myDay === heute();
       acts.append(h("button", { type: "button", class: "ib sm", "aria-pressed": String(on), "aria-label": on ? "Aus Mein Tag nehmen" : "Für heute vormerken", title: on ? "Aus Mein Tag nehmen" : "Für heute vormerken",
-        style: on ? { color: "var(--acc)" } : null, onclick: (ev) => { ev.stopPropagation(); P.patchCard(c.id, { myDay: on ? null : S.today }); } }, ico("sun", 16)));
+        style: on ? { color: "var(--acc)" } : null, onclick: (ev) => { ev.stopPropagation(); P.patchCard(c.id, { myDay: on ? null : heute() }); } }, ico("sun", 16)));
     }
     if (myDay && !c.done) {
       const on = c.wichtig === S.today;

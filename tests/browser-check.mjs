@@ -272,6 +272,18 @@ try {
     await evalJs(`(() => { const s = document.getElementById('st-start'), e = document.getElementById('st-end'); s.value = '${a}'; e.value = '${b}'; s.dispatchEvent(new Event('change')); })()`); await wait(300);
     await evalJs("document.getElementById('st-close').click()"); await wait(300); };
   ok("Planungszeit: Standard 08:00 bis 22:00", (await evalJs("document.getElementById('b-settings').click(), [document.getElementById('st-start').value, document.getElementById('st-end').value].join('-')")) === "08:00-22:00");
+  // Tagesgrenze für Nachtarbeit: Standard Mitternacht, 04:00 wählbar und gespeichert, Mein Tag zeichnet weiter
+  const ds0 = await evalJs("[document.getElementById('st-daystart')?.value, document.getElementById('st-daystart')?.selectedOptions[0]?.textContent, [...(document.getElementById('st-daystart')?.options || [])].find((o) => o.value === '240')?.textContent]");
+  await evalJs("(() => { const s = document.getElementById('st-daystart'); s.value = '240'; s.dispatchEvent(new Event('change')); })()"); await wait(300);
+  await evalJs("document.getElementById('st-close').click()"); await wait(200);
+  const ds1 = await evalJs("document.getElementById('b-settings').click(), document.getElementById('st-daystart').value");
+  await evalJs("document.getElementById('st-close').click()"); await wait(200);
+  await evalJs("document.getElementById('tag-heute').click()"); await wait(400);
+  const dsTag = await evalJs("[!!document.getElementById('tag-zeitstrahl'), !!document.getElementById('tag-hero'), document.querySelector('#tag-zeitstrahl h3')?.textContent || '']");
+  ok("Tagesgrenze: „Tag beginnt um“ Standard Mitternacht, 04:00 als Vorschlag, wird gespeichert, Mein Tag zeigt weiter Heute", JSON.stringify(ds0) === JSON.stringify(["0", "Mitternacht", "04:00 Uhr (Vorschlag)"]) && ds1 === "240" && dsTag[0] && dsTag[1] && dsTag[2].startsWith("Heute"), JSON.stringify({ ds0, ds1, dsTag }));
+  await shot("14d-tagesgrenze");
+  await evalJs("document.getElementById('b-settings').click()"); await wait(300);
+  await evalJs("(() => { const s = document.getElementById('st-daystart'); s.value = '0'; s.dispatchEvent(new Event('change')); })()"); await wait(300);
   await evalJs("document.getElementById('st-close').click()"); await wait(200);
   await evalJs("document.getElementById('tag-heute').click()"); await wait(200);
   await zeiten("08:00", "08:30");

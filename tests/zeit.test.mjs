@@ -170,3 +170,20 @@ test("Zoomstufen: nächste, vorige, Grenzen, Wiederherstellen", () => {
   assert.equal(z.zoomAusPref({}), 100);
   assert.equal(z.zoomAusPref(undefined), 100);
 });
+
+test("Tagesgrenze für Nachtarbeit: vor dem Tagesbeginn zählt der Vortag", () => {
+  const at = (key, hhmm) => { const [h, m] = hhmm.split(":").map(Number); return z.wallToMs(key, h * 60 + m); };
+  assert.equal(z.planDayKey(at("2026-12-06", "01:30")), "2026-12-06"); // Standard Mitternacht
+  assert.equal(z.planDayKey(at("2026-12-06", "01:30"), 240), "2026-12-05");
+  assert.equal(z.planDayKey(at("2026-12-06", "03:59"), 240), "2026-12-05");
+  assert.equal(z.planDayKey(at("2026-12-06", "04:00"), 240), "2026-12-06");
+  assert.equal(z.planDayKey(at("2027-01-01", "02:00"), 240), "2026-12-31"); // über die Jahresgrenze
+  assert.equal(z.planDayKey(at("2026-12-06", "01:30"), 9999), "2026-12-05"); // höchstens 06:00
+  assert.equal(z.planDayKey(at("2026-12-06", "07:00"), 9999), "2026-12-06");
+  const b = z.planDayBounds("2026-12-05", 240);
+  assert.equal(z.isoLocal(b.startMs), "2026-12-05T04:00:00");
+  assert.equal(z.isoLocal(b.endMs), "2026-12-06T04:00:00");
+  assert.equal(z.planDayBounds("2026-12-05").startMs, z.wallToMs("2026-12-05", 0));
+  const s = z.planDayBounds("2026-03-28", 240); // Umstellung auf Sommerzeit in der Nacht: 23 Stunden
+  assert.equal((s.endMs - s.startMs) / 36e5, 23);
+});

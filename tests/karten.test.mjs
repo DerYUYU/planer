@@ -630,3 +630,17 @@ test("Einplan-Stufe: Wichtigste, dann Zielarbeit-Pläne in Rangfolge, dann der R
   assert.equal(k.planTier(card("a", { plan: "p2" }), pl, T), 3);
   assert.equal(k.planTier(card("a", { plan: "p1", wichtig: "2026-12-03" }), pl, T), 1);
 });
+
+test("Heute erledigt mit Tagesgrenze: nach Mitternacht Erledigtes zählt zum Vortag", () => {
+  const at = (key, min) => z.wallToMs(key, min);
+  const cs = [
+    { id: "abend", done: true, doneAt: at("2026-12-05", 22 * 60) },
+    { id: "nacht", done: true, doneAt: at("2026-12-06", 90) },
+    { id: "frueh", done: true, doneAt: at("2026-12-06", 5 * 60) },
+  ];
+  assert.deepEqual(k.doneOnDay(cs, "2026-12-05").map((c) => c.id), ["abend"]);
+  assert.deepEqual(k.doneOnDay(cs, "2026-12-05", 240).map((c) => c.id), ["abend", "nacht"]);
+  assert.deepEqual(k.doneToday(cs, "2026-12-06", 240).map((c) => c.id), ["frueh"]);
+  assert.equal(k.planSettings({}).dayStart, 0);
+  assert.equal(k.planSettings({ dayStart: 240 }).dayStart, 240);
+});

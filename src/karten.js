@@ -400,7 +400,7 @@ export const AUTO_MAX = 180;
  * neue Standard. Bewusst gesetzte Zeiten (workSet oder andere Werte) bleiben.
  */
 export function planSettings(raw) {
-  const s = { workStart: WORK.start, workEnd: WORK.end, buffer: 0, defDur: 30, autoMax: AUTO_MAX, blockCal: "", ...(raw && typeof raw === "object" ? raw : {}) };
+  const s = { workStart: WORK.start, workEnd: WORK.end, buffer: 0, defDur: 30, autoMax: AUTO_MAX, blockCal: "", dayStart: 0, ...(raw && typeof raw === "object" ? raw : {}) };
   if (!s.workSet && s.workStart === 480 && s.workEnd === 1080) { s.workStart = WORK.start; s.workEnd = WORK.end; }
   return s;
 }
@@ -622,14 +622,14 @@ export function capacityText(cap, label = "Diese Woche") {
 }
 
 /**
- * Karten, die am Tag dayKey erledigt wurden (Tagesgrenze über z.dayKey von doneAt), älteste zuerst.
- * Alte Karten ohne doneAt und offene Karten zählen nicht.
+ * Karten, die am Tag dayKey erledigt wurden (Tagesgrenze über z.planDayKey von doneAt, Tag beginnt um
+ * dayStartMin, Standard Mitternacht), älteste zuerst. Alte Karten ohne doneAt und offene Karten zählen nicht.
  */
-export function doneOnDay(cards, dayKey) {
-  return arr(cards).filter((c) => c && c.done && !c.discarded && Number.isFinite(c.doneAt) && z.dayKey(c.doneAt) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
+export function doneOnDay(cards, dayKey, dayStartMin = 0) {
+  return arr(cards).filter((c) => c && c.done && !c.discarded && Number.isFinite(c.doneAt) && z.planDayKey(c.doneAt, dayStartMin) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
 }
 /** Heute erledigt, neueste zuerst (für die Liste in Mein Tag). */
-export const doneToday = (cards, today) => doneOnDay(cards, today).reverse();
+export const doneToday = (cards, today, dayStartMin = 0) => doneOnDay(cards, today, dayStartMin).reverse();
 /**
  * Häkchen im Kalender nebeneinander legen: Eingabe aufsteigende Minuten (0 bis 1440), Ausgabe je Eintrag die
  * Spur 0, 1, 2 …; liegen zwei Häkchen näher als gap Minuten beieinander, bekommt das spätere die nächste freie Spur.
