@@ -340,6 +340,41 @@ export const autoPlanOn = (plan) => (typeof plan?.autoPlan === "boolean" ? plan.
 export const NO_GOAL_PLANS = ["allgemeine to-dos"];
 /** Schalter „Zählt als Zielarbeit“ eines Plans; fehlt das Feld, gilt der Standard nach dem Namen. */
 export const zielarbeitOn = (plan) => (typeof plan?.zielarbeit === "boolean" ? plan.zielarbeit : !NO_GOAL_PLANS.includes(low(plan?.name)));
+
+// ---------- Eingang (Schnell-Eingabe, Braindump) ----------
+/** Name des Plans und der Spalte, in die die Schnell-Eingabe schreibt. */
+export const EINGANG_PLAN = "Allgemeine To-dos";
+export const EINGANG_SPALTE = "Eingang";
+/**
+ * Ziel der Schnell-Eingabe: Plan „Allgemeine To-dos“, sonst der Plan „Eingang“.
+ * Darin die Spalte „Eingang“; fehlt sie, kommt sie als erste Spalte dazu.
+ * Ergebnis: {plan, bucket, buckets (neue Spaltenliste oder null)} oder null ohne passenden Plan.
+ */
+export function eingangZiel(plans, newBucketId = "b-eingang") {
+  const list = arr(plans).filter((p) => p && typeof p.id === "string");
+  const plan = list.find((p) => low(p.name) === low(EINGANG_PLAN)) || list.find((p) => p.id === EINGANG) || list.find((p) => low(p.name) === low(EINGANG_SPALTE));
+  if (!plan) return null;
+  const buckets = arr(plan.buckets);
+  const hit = buckets.find((b) => low(b?.name) === low(EINGANG_SPALTE));
+  if (hit) return { plan, bucket: hit.id, buckets: null };
+  let id = newBucketId;
+  while (buckets.some((b) => b?.id === id)) id += "x";
+  return { plan, bucket: id, buckets: [{ id, name: EINGANG_SPALTE }, ...buckets] };
+}
+/**
+ * Braindump: jede nicht leere Zeile wird eine Karte. Aufzählungszeichen („-“, „*“, „•“,
+ * „1.“, „[ ]“) fallen weg, doppelte Zeilen zählen einmal, höchstens max Einträge.
+ */
+export function braindump(text, max = 50) {
+  const out = [], seen = new Set();
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const t = raw.replace(/^\s*(?:[-*•–]\s+|\d+[.)]\s+|\[[ xX]?\]\s*)*/, "").replace(/\s+/g, " ").trim().slice(0, 500);
+    if (!t || seen.has(low(t))) continue;
+    seen.add(low(t)); out.push(t);
+    if (out.length >= max) break;
+  }
+  return out;
+}
 /**
  * Mein Tag: Karten in „oben“ (Zielarbeit, überfällig oder heute fällig) und „sonstiges“ teilen.
  * plans ist eine Map id → Plan. Reihenfolge bleibt erhalten.

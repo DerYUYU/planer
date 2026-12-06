@@ -158,6 +158,48 @@ export function initPlaner(ctx) {
     document.body.append(spentBox);
     document.addEventListener("keydown", spentKey, true);
   };
+  // ---------- Eingang: Schnell-Eingabe (Strg+Umschalt+Leertaste), jede Zeile wird eine Karte ----------
+  let inBox = null, inBack = null;
+  const closeEingang = () => { if (!inBox) return; inBox.remove(); inBox = null; if (inBack?.isConnected) inBack.focus?.(); inBack = null; };
+  P.openEingang = () => {
+    if (inBox) { inBox.querySelector("textarea").focus(); return; }
+    const ziel = k.eingangZiel(P.plans());
+    inBack = document.activeElement;
+    const ta = h("textarea", { id: "eg-text", rows: "3", maxlength: "20000", placeholder: "Einfall notieren …", "aria-label": "Einfälle, eine Karte je Zeile",
+      onkeydown: (ev) => {
+        if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeEingang(); }
+        else if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); save(); }
+      } });
+    const save = () => {
+      const titles = k.braindump(ta.value);
+      if (!titles.length) { closeEingang(); return; }
+      const z = k.eingangZiel(P.plans(), p.newId().replace(/^t/, "b"));
+      if (!z) { toast(`Kein Plan „${k.EINGANG_PLAN}“ gefunden. Bitte erst anlegen.`); return; }
+      if (z.buckets) P.savePlan({ ...z.plan, buckets: z.buckets });
+      const keep = ctx.pref.lastPlan; // die Schnell-Eingabe soll den zuletzt genutzten Plan nicht verstellen
+      const made = titles.map((title) => P.createCard({ title, plan: z.plan.id, bucket: z.bucket })).filter(Boolean);
+      ctx.pref.lastPlan = keep; ctx.savePref();
+      closeEingang();
+      toast(made.length === 1 ? `Im Eingang notiert: „${made[0].title}“` : `${made.length} Einfälle im Eingang notiert`);
+    };
+    inBox = h("div", { class: "spent-ask eingang", id: "eingang-box", role: "dialog", "aria-label": "In den Eingang" },
+      h("div", { class: "sa-t" }, ico("plus", 14), " In den Eingang",
+        h("span", { class: "eg-ziel", text: ziel ? `${ziel.plan.name} · ${k.EINGANG_SPALTE}` : `Plan „${k.EINGANG_PLAN}“ fehlt` })),
+      ta,
+      h("div", { class: "sa-r" },
+        h("span", { class: "eg-hint", text: "Enter speichert, Umschalt+Enter neue Zeile" }),
+        h("button", { type: "button", class: "sa-skip", onclick: closeEingang, text: "Schließen" }),
+        h("button", { type: "button", id: "eg-save", class: "eg-save", onclick: save, text: "Notieren" })));
+    document.body.append(inBox);
+    ta.focus();
+  };
+  // gilt in allen Bereichen, auch in Eingabefeldern; offene Fenster (Dialoge) haben Vorrang
+  window.addEventListener("keydown", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || (ev.code !== "Space" && ev.key !== " ")) return;
+    if (document.querySelector("dialog[open]")) return;
+    ev.preventDefault(); ev.stopPropagation();
+    if (inBox) closeEingang(); else P.openEingang();
+  }, true);
   P.createCard = (init) => {
     const plan = P.plan(init.plan);
     if (!plan || !plan.buckets.length) return null;
@@ -1011,6 +1053,7 @@ export function initPlaner(ctx) {
       { id: "p-meine", titel: "Meine Aufgaben", gruppe: "Navigation", symbol: "aufgabe", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "meine" }); } },
       ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
       { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
+      { id: "p-eingang", titel: "In den Eingang notieren", gruppe: "Planer", kuerzel: "Strg+Umschalt+Leertaste", symbol: "plus", stichworte: ["eingang", "braindump", "einfall", "notiz", "inbox"], ausfuehren: () => P.openEingang() },
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
       { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
       { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },
