@@ -448,3 +448,48 @@ test("beschreibe: Vorschauzeile für Termin und Aufgabe", () => {
   assert.equal(L.dauerText(90), "1 Std. 30 Min.");
   assert.equal(L.dauerText(120), "2 Std.");
 });
+
+// ---------- Quest-Idee 18: „#plan“ im Titel, tolerante Uhrzeit ----------
+
+const PLAENE = [
+  { id: "p1", name: "Trading" },
+  { id: "p2", name: "Masterarbeit" },
+  { id: "p3", name: "Haus & Garten" },
+  { id: "p4", name: "Training" },
+];
+
+test("leseProjekt: #plan am Anfang oder Ende, sonst bleibt der Text", () => {
+  assert.deepEqual(L.leseProjekt("#trading Journal auswerten 45m morgen", PLAENE), { projekt: PLAENE[0], text: "Journal auswerten 45m morgen" });
+  assert.deepEqual(L.leseProjekt("Kapitel 2 lesen #Masterarbeit", PLAENE), { projekt: PLAENE[1], text: "Kapitel 2 lesen" });
+  assert.equal(L.leseProjekt("#haus-garten Rasen mähen", PLAENE).projekt.id, "p3");
+  assert.equal(L.leseProjekt("#master Kapitel", PLAENE).projekt.id, "p2", "eindeutiger Anfang reicht");
+  assert.equal(L.leseProjekt("#tra Kapitel", PLAENE).projekt, null, "Trading oder Training: nicht eindeutig");
+  assert.deepEqual(L.leseProjekt("Mitte #trading bleibt", PLAENE), { projekt: null, text: "Mitte #trading bleibt" });
+  assert.deepEqual(L.leseProjekt("#unbekannt Text", PLAENE), { projekt: null, text: "#unbekannt Text" });
+  assert.deepEqual(L.leseProjekt("#trading", PLAENE), { projekt: PLAENE[0], text: "" });
+});
+
+test("projektVorschlaege: beim Tippen von #…, Anfang vor Enthalten, ergänzter Text", () => {
+  const v = (t) => L.projektVorschlaege(t, PLAENE).map((x) => [x.projekt.id, x.text]);
+  assert.deepEqual(v("#tr"), [["p1", "#trading "], ["p4", "#training "]]);
+  assert.deepEqual(v("Journal #mas"), [["p2", "Journal #masterarbeit "]]);
+  assert.deepEqual(v("Journal #ar").map((x) => x[0]), ["p2", "p3"], "enthalten reicht auch");
+  assert.deepEqual(v("#ga Rasen mähen"), [["p3", "#haus-garten Rasen mähen"]]);
+  assert.equal(v("#").length, 4, "nur # zeigt alle");
+  assert.deepEqual(v("#trading Journal"), [], "schon genau ein Plan");
+  assert.deepEqual(v("Journal auswerten"), []);
+  assert.deepEqual(v("#xyz"), []);
+  assert.equal(L.projektKurz("Haus & Garten"), "haus-garten");
+});
+
+test("Uhrzeit tolerant: 9.30, 9:30, um 930, 930 Uhr und 0930", () => {
+  const start = (t) => lese(t).start;
+  for (const t of ["morgen 9.30 Arzt", "morgen 9:30 Arzt", "morgen um 930 Arzt", "morgen 930 Uhr Arzt", "morgen 0930 Arzt"]) {
+    assert.equal(start(t), "2026-12-05T09:30:00", t);
+    assert.equal(lese(t).titel, "Arzt", t);
+  }
+  assert.equal(start("Fr 1745 Uhr Sport"), "2026-12-04T17:45:00");
+  assert.equal(lese("Raum 930 putzen").start, null, "nackte Zahl bleibt Text");
+  assert.equal(lese("Raum 930 putzen").titel, "Raum 930 putzen");
+  assert.equal(lese("um 2460 Test").start, null, "ungültige Zeit");
+});

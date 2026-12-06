@@ -15,6 +15,8 @@
 //     anlegen   (objekt) => void, optional. Natürliche Eingabe: objekt aus leseEingabe (logik.js),
 //               { art: "termin"|"aufgabe", titel, start, ende, dauer, prio, faellig, ganztags, startMs, endeMs }.
 //               Ohne anlegen gibt es keine Zeilen „Neuer Termin: …“.
+//     projekte  () => [{ id, name }], optional. „#plan“ am Anfang oder Ende der Eingabe wählt den Plan
+//               (objekt.projekt), beim Tippen von „#…“ stehen passende Pläne zum Ergänzen oben.
 //     springen  (tag "JJJJ-MM-TT") => void, optional. „morgen“, „12.12.“, „KW 51“, „gehe zu Fr“.
 //   Rückgabe: { oeffnen(text?), schliessen(), istOffen(), setzeBefehle(liste), setzeTheme(theme), destroy() }
 //
@@ -130,7 +132,7 @@ let menueTheme = null;
 
 // ---------- Befehlszeile ----------
 
-export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen = null, springen = null } = {}) {
+export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen = null, springen = null, projekte = null } = {}) {
   ladeCss();
   let quelle = befehle;
   let thema = theme;
@@ -153,7 +155,7 @@ export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen
       h("span", {}, h("kbd", { text: "↑" }), h("kbd", { text: "↓" }), " wählen"),
       h("span", {}, h("kbd", { text: "Enter" }), " ausführen"),
       h("span", {}, h("kbd", { text: "Esc" }), " schließen"),
-      anlegen ? h("span", { class: "pb-tipp", text: "Neu: „Fr 10:30 Telefonat 30m“, „Aufgabe Bericht !2 morgen“" }) : null),
+      anlegen ? h("span", { class: "pb-tipp", text: projekte ? "Neu: „Fr 10:30 Telefonat 30m“, „#plan Bericht 45m morgen“" : "Neu: „Fr 10:30 Telefonat 30m“, „Aufgabe Bericht !2 morgen“" }) : null),
     status);
   const schicht = h("div", { class: "pb-schicht", hidden: true }, fenster);
   document.body.append(schicht);
@@ -179,13 +181,24 @@ export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen
       const sp = L.leseSprung(t);
       if (sp) { vorn.push({ gruppe: "Springen", zeilen: [{ art: "sprung", tag: sp.tag, titel: `Gehe zu ${L.tagText(sp.tag, L.tagVon(Date.now()))}`, symbol: "springen" }] }); erkannt = true; }
     }
+    let plaene = [];
+    if (t && anlegen && projekte && t.includes("#")) {
+      try { plaene = (projekte() || []).filter((x) => x && x.id && x.name); } catch (e) { console.error(e); }
+      const v = L.projektVorschlaege(text, plaene);
+      if (v.length) vorn.push({ gruppe: "Pläne", zeilen: v.map((x) => ({ art: "ergaenze", text: x.text, titel: "#" + L.projektKurz(x.projekt.name), untertitel: `Plan „${x.projekt.name}“ · Enter ergänzt`, symbol: "planer" })) });
+    }
     if (t && anlegen && !erkannt) {
-      const o = L.leseEingabe(t);
+      const pr = L.leseProjekt(t, plaene);
+      const o = L.leseEingabe(pr.text);
       if (o?.titel) {
-        const andere = L.leseEingabe(t, { art: o.art === "termin" ? "aufgabe" : "termin" });
-        const zeile = (x) => ({ art: "neu", objekt: x, titel: `${x.art === "termin" ? "Neuer Termin" : "Neue Aufgabe"}: ${x.titel}`, untertitel: L.beschreibe(x), symbol: x.art === "termin" ? "termin" : "aufgabe", kuerzel: "" });
-        const zeilen = [zeile(o), zeile(andere)];
-        if (o.erkannt.length) vorn.push({ gruppe: "Anlegen", zeilen });
+        const andere = L.leseEingabe(pr.text, { art: o.art === "termin" ? "aufgabe" : "termin" });
+        const plan = pr.projekt ? { id: pr.projekt.id, name: pr.projekt.name } : null;
+        const zeile = (x) => {
+          if (plan && x.art !== "termin") x.projekt = plan;
+          return { art: "neu", objekt: x, titel: `${x.art === "termin" ? "Neuer Termin" : "Neue Aufgabe"}: ${x.titel}`, untertitel: (x.projekt ? `Plan „${plan.name}“ · ` : "") + L.beschreibe(x), symbol: x.art === "termin" ? "termin" : "aufgabe", kuerzel: "" };
+        };
+        const zeilen = plan && o.art === "termin" ? [zeile(andere), zeile(o)] : [zeile(o), zeile(andere)]; // mit #plan zuerst die Karte
+        if (o.erkannt.length || plan) vorn.push({ gruppe: "Anlegen", zeilen });
         else hinten.push({ gruppe: "Anlegen", zeilen });
       }
     }
@@ -256,6 +269,7 @@ export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen
   function waehle(i) {
     const z = S.zeilen[i];
     if (!z) return;
+    if (z.art === "ergaenze") { eingabe.value = z.text; eingabe.focus(); eingabe.dispatchEvent(new Event("input")); return; }
     schliessen();
     if (z.art === "befehl") {
       S.zuletzt = L.merkeZuletzt(S.zuletzt, z.befehl.id);

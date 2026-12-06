@@ -384,6 +384,8 @@ const R = {
   zeitUhr: re(`${VOR}(?:um |ab |gegen )?(\\d{1,2})(?:\\.(\\d{2}))? ?uhr${NACH}`),
   zeitUm: re(`${VOR}um (\\d{1,2})${NACH}`),
   zeitPunkt: re(`${VOR}(\\d{1,2})\\.(\\d{2})${NACH}`),
+  // "um 930", "930 Uhr", "0930": ohne Trenner nur mit um/ab/gegen, mit Uhr oder mit führender Null
+  zeitKompakt: re(`${VOR}(?:(um|ab|gegen) )?(\\d{3,4})( ?uhr)?${NACH}`),
 };
 
 const minuten = (h, mi = 0) => (+h <= 23 && +mi <= 59 ? +h * 60 + +mi : null);
@@ -502,6 +504,7 @@ export function leseEingabe(text, { jetzt = Date.now(), art = null } = {}) {
       erster(R.zeitUhr, (x) => minuten(x[1], x[2] ?? 0)),
       erster(R.zeitUm, (x) => minuten(x[1])),
       erster(R.zeitPunkt, (x) => (gueltig(2024, +x[2], +x[1]) ? null : minuten(x[1], x[2]))), // "15.30", aber nicht "10.12"
+      erster(R.zeitKompakt, (x) => (x[1] || x[3] || /^0\d{3}$/.test(x[2]) ? minuten(x[2].slice(0, -2), x[2].slice(-2)) : null)),
     ].filter(Boolean).sort((a, b) => a.m.index - b.m.index)[0];
     if (f) f = { m: f.m, w: { von: f.w, bis: null } };
   }
@@ -554,7 +557,66 @@ export function leseEingabe(text, { jetzt = Date.now(), art = null } = {}) {
   return o;
 }
 
-const R_SPRUNG = /^(?:(?:gehe?|springe?) (?:zu|zum|auf) |zum? |datum |zeige )/i;
+// ---------- „#plan“ am Anfang oder Ende ----------
+
+const planSchluessel = (name) => falte(name).n.replace(/[^a-z0-9]+/g, "");
+/** Kurzname eines Plans hinter „#“: "Trading Journal" -> "trading-journal". */
+export const projektKurz = (name) => falte(name).n.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+/** Plan zu einem Wort hinter „#“: gleicher Name (ohne Groß, Leerzeichen, Umlautpunkte), sonst ein eindeutiger Anfang. */
+export function findeProjekt(wort, projekte = []) {
+  const k = planSchluessel(wort);
+  if (!k) return null;
+  const gleich = projekte.find((p) => planSchluessel(p.name) === k);
+  if (gleich) return gleich;
+  const anfang = projekte.filter((p) => planSchluessel(p.name).startsWith(k));
+  return anfang.length === 1 ? anfang[0] : null;
+}
+
+const hashWoerter = (t) => {
+  const w = t.split(" ");
+  return [w[0]?.startsWith("#") ? { i: 0, wort: w[0].slice(1) } : null, w.length > 1 && w.at(-1).startsWith("#") ? { i: w.length - 1, wort: w.at(-1).slice(1) } : null].filter(Boolean);
+};
+
+/**
+ * „#trading Journal auswerten 45m morgen“ -> { projekt: Plan „Trading“, text: "Journal auswerten 45m morgen" }.
+ * Nur das erste oder letzte Wort zählt; ohne passenden Plan bleibt der Text, wie er ist (projekt null).
+ * projekte: [{ id, name }].
+ */
+export function leseProjekt(text, projekte = []) {
+  const t = String(text ?? "").replace(/\s+/g, " ").trim();
+  for (const x of hashWoerter(t)) {
+    const projekt = findeProjekt(x.wort, projekte);
+    if (projekt) { const w = t.split(" "); w.splice(x.i, 1); return { projekt, text: w.join(" ") }; }
+  }
+  return { projekt: null, text: t };
+}
+
+/**
+ * Vorschläge, während „#…“ getippt wird: das letzte Wort (solange kein Leerzeichen folgt),
+ * sonst das erste. Pläne, deren Name so anfängt, vor denen, die es nur enthalten.
+ * Ergebnis [{ projekt, text }]; text ist die Eingabe mit dem ergänzten Kurznamen.
+ * Leer, wenn kein „#“-Wort da ist oder es schon genau einen Plan nennt.
+ */
+export function projektVorschlaege(text, projekte = [], max = 5) {
+  const roh = String(text ?? "");
+  const t = roh.replace(/\s+/g, " ").trimStart();
+  const w = t.split(" ");
+  const kand = hashWoerter(t.trimEnd());
+  const x = (!/\s$/.test(roh) && kand.find((c) => c.i === w.length - 1)) || kand.find((c) => c.i === 0);
+  if (!x) return [];
+  const k = planSchluessel(x.wort);
+  if (k && projekte.some((p) => planSchluessel(p.name) === k)) return [];
+  const rang = (p) => { const s = planSchluessel(p.name); return !k || s.startsWith(k) ? 0 : s.includes(k) ? 1 : 2; };
+  return projekte.filter((p) => rang(p) < 2).sort((a, b) => rang(a) - rang(b)).slice(0, max).map((projekt) => {
+    const neu = [...w];
+    neu[x.i] = "#" + projektKurz(projekt.name);
+    const ende = x.i === t.trimEnd().split(" ").length - 1;
+    return { projekt, text: neu.join(" ").trimEnd() + (ende ? " " : "") };
+  });
+}
+
+const R_SPRUNG =/^(?:(?:gehe?|springe?) (?:zu|zum|auf) |zum? |datum |zeige )/i;
 const R_KW = /^kw ?(\d{1,2})(?: (20\d{2}))?$/i;
 const R_MONAT = new RegExp(`^(${MON})\\.?(?: (20\\d{2}))?$`, "i");
 

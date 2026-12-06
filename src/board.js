@@ -8,6 +8,7 @@ import * as zb from "./zeitboard.js";
 import * as lb from "./logbuch.js";
 import * as lg from "./logbuch.js";
 import { navClock } from "./tagstrahl.js";
+import * as L from "./befehle/logik.js";
 import { openStore } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
@@ -798,12 +799,18 @@ export function initPlaner(ctx) {
     const blank = k.normCard({ id: "-" });
     const patch = byBucket ? { bucket: g.key } : (g.key === "none" && T.group === "label" ? {} : k.dropPatch(blank, T.group, "none", g.key, S.today));
     if (patch && !(T.group === "progress" && g.key === "2")) {
-      const input = h("input", { type: "text", maxlength: "500", placeholder: "Karte hinzufügen", "aria-label": `Karte in ${g.title} hinzufügen`, autocomplete: "off", data: { fk: "add:" + g.key } });
+      const input = h("input", { type: "text", maxlength: "500", placeholder: "Karte hinzufügen", title: "Mit „#plan“ am Anfang oder Ende in einen anderen Plan", "aria-label": `Karte in ${g.title} hinzufügen`, autocomplete: "off", data: { fk: "add:" + g.key } });
+      hashHilfe(input);
       col.append(h("form", { class: "bcol-add", onsubmit: (ev) => {
         ev.preventDefault();
-        const q = p.parseQuick(input.value, S.today);
+        const pr = L.leseProjekt(input.value, P.plans());
+        const q = p.parseQuick(pr.text, S.today);
         input.value = "";
         if (!q.title) return;
+        if (pr.projekt && pr.projekt.id !== plan.id) { // „#anderer-plan“: Karte dort, erste Spalte
+          if (P.createCard({ ...q, plan: pr.projekt.id, prio: q.prio || 2 })) toast(`Karte in „${pr.projekt.name}“ angelegt`);
+          return;
+        }
         P.createCard({ ...q, plan: plan.id, ...patch, due: patch.due !== undefined ? patch.due : q.due, prio: patch.prio || q.prio });
         requestAnimationFrame(() => { const l = body.querySelector(`[data-sk="${CSS.escape("col:" + g.key)}"]`); if (l) l.scrollTop = l.scrollHeight; });
       } }, input));
@@ -815,6 +822,33 @@ export function initPlaner(ctx) {
       col.append(box);
     }
     return col;
+  }
+
+  /** Vorschläge unter dem Schnellfeld, solange „#…“ getippt wird: Pfeile wählen, Tab oder Enter ergänzt, Esc schließt. */
+  function hashHilfe(input) {
+    let box = null, i = 0, v = [];
+    const zu = () => { box?.remove(); box = null; v = []; input.removeAttribute("aria-activedescendant"); };
+    const nimm = (x) => { input.value = x.text; zu(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); };
+    const zeig = () => {
+      v = L.projektVorschlaege(input.value, P.plans());
+      if (!v.length) return zu();
+      i = Math.max(0, Math.min(i, v.length - 1));
+      if (!box) { box = h("div", { class: "hash-list", role: "listbox", "aria-label": "Pläne" }); input.after(box); }
+      box.replaceChildren(...v.map((x, j) => h("div", { class: "hash-opt", role: "option", id: "hash-o-" + j, "aria-selected": String(j === i),
+        onpointerdown: (ev) => { ev.preventDefault(); nimm(x); } },
+        h("span", { class: "hash-dot", style: { background: x.projekt.color || "var(--acc)" } }), h("b", { text: "#" + L.projektKurz(x.projekt.name) }), h("small", { text: x.projekt.name }))));
+      input.setAttribute("aria-activedescendant", "hash-o-" + i);
+    };
+    input.addEventListener("input", () => { i = 0; zeig(); });
+    input.addEventListener("blur", zu);
+    input.addEventListener("keydown", (ev) => {
+      if (!box) return;
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { i = (i + (ev.key === "ArrowDown" ? 1 : -1) + v.length) % v.length; zeig(); }
+      else if (ev.key === "Tab" || ev.key === "Enter") nimm(v[i]);
+      else if (ev.key === "Escape") zu();
+      else return;
+      ev.preventDefault(); ev.stopPropagation();
+    });
   }
 
   function renameBucket(plan, bucket, head) {
@@ -1136,10 +1170,10 @@ export function initPlaner(ctx) {
   const searchCards = (text, filtere) => filtere(P.cards(), text, (c) => c.title || "", { max: 8 }).map((c) => ({
     titel: c.title || "(Ohne Titel)", untertitel: [P.plan(c.plan)?.name, c.due ? "fällig " + dueText(c.due) : "", c.done ? "erledigt" : ""].filter(Boolean).join(" · "),
     gruppe: "Karten", ausfuehren: () => P.openCard(c.id) }));
-  /** Karte aus der Befehlszeile: im offenen Plan, sonst im zuletzt genutzten oder „Eingang“. */
+  /** Karte aus der Befehlszeile: im Plan aus „#plan“, sonst im offenen, im zuletzt genutzten oder „Eingang“. */
   function quickCard(o) {
     const plans = P.plans();
-    const plan = (T.route.kind === "plan" && P.plan(T.route.id)) || P.plan(ctx.pref.lastPlan) || P.plan(k.EINGANG) || plans[0];
+    const plan = (o.projekt && P.plan(o.projekt.id)) || (T.route.kind === "plan" && P.plan(T.route.id)) || P.plan(ctx.pref.lastPlan) || P.plan(k.EINGANG) || plans[0];
     if (!plan) { toast("Erst einen Plan anlegen."); ctx.setArea("planer"); editPlan(null); return null; }
     const c = P.createCard({ title: o.titel, due: o.faellig || null, durMin: o.dauer || null, prio: o.prio || 2, plan: plan.id });
     if (!c) return null;
@@ -1168,6 +1202,8 @@ export function initPlaner(ctx) {
       return lb.blockState(e, lb.calendarEntries([c], { dayStartMs: e.startMs, dayEndMs: e.endMs, now }), now);
     },
     onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick, menuAt, commands, searchCards, quickCard,
+    /** Pläne für „#plan“ in der Befehlszeile: [{id, name}]. */
+    projekte: () => P.plans().map((x) => ({ id: x.id, name: x.name })),
     openCards: () => P.cards().filter((c) => !c.done && !P.blockOf(c)).sort(k.byOrder).slice(0, 15).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)" })),
     quickDue: (id, key) => { P.patchCard(id, { due: key }); toast("Fälligkeit gesetzt"); },
     blockAt: (id, ms) => { const c = P.card(id); if (c) P.createBlock(c, ms, p.planDur(c, P.settings().defDur, P.settings().buffer) / 6e4); },
