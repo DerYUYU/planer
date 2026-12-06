@@ -135,7 +135,13 @@
 .bcol-head input{flex:1;min-height:32px;border:1px solid var(--acc);border-radius:8px;background:var(--bg);padding:0 8px;font-size:14px;font-weight:600}
 .bcol-list{display:flex;flex-direction:column;gap:8px;padding:6px 8px 4px;overflow-y:auto;min-height:12px;scrollbar-width:thin}
 .bcol-empty{margin:0;padding:6px 6px 8px;font-size:13px;color:var(--mute)}
-.bcol-add{padding:4px 8px 8px}
+.bcol-add{padding:4px 8px 8px;position:relative}
+.hash-list{position:absolute;left:8px;right:8px;bottom:calc(100% - 2px);z-index:20;background:var(--elev);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:4px;display:flex;flex-direction:column;gap:2px}
+.hash-opt{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 8px;border-radius:8px;font-size:14px;cursor:pointer}
+.hash-opt[aria-selected="true"],.hash-opt:hover{background:color-mix(in srgb,var(--acc) 16%,transparent)}
+.hash-opt b{font-weight:600}
+.hash-opt small{margin-left:auto;color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hash-dot{flex:none;width:10px;height:10px;border-radius:50%}
 .bcol-add input{width:100%;min-height:38px;padding:0 10px;border:1px dashed var(--line);border-radius:10px;background:transparent;font-size:14px}
 .bcol-add input::placeholder{color:var(--mute)}
 .bcol-add input:focus{border:1px solid var(--acc);background:var(--bg);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}

@@ -1930,7 +1930,7 @@ document.addEventListener("contextmenu", (ev) => {
 async function boot() {
   try { planer = initPlaner(ctx); } catch (e) { console.error(e); }
   try {
-    bz = mountBefehle({ befehle: calCommands, suche: searchAll, anlegen: quickCreate,
+    bz = mountBefehle({ befehle: calCommands, suche: searchAll, anlegen: quickCreate, projekte: () => planer?.projekte?.() || [],
       springen: (key) => { setArea("kalender"); S.anchor = key; S.mini = null; if (S.view === "agenda") S.view = "woche"; syncWatches(); render(); merke(); } });
   } catch (e) { console.error(e); }
   const start = S.area;

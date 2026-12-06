@@ -621,6 +621,25 @@ try {
   ok("Suche findet Karten", (await evalJs("[...document.querySelectorAll('.pb-gruppe')].some((g) => g.textContent.includes('Karten') && g.textContent.includes('Steuer prüfen'))")) === true);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(250);
   ok("Esc schließt die Befehlszeile", (await evalJs("!document.querySelector('.pb-eingabe') || !document.querySelector('.pb-eingabe').getClientRects().length")) === true);
+  // Quest-Idee 18: „#plan“ in Strg+K mit Vorschlag, tolerante Uhrzeit
+  const task = (t) => evalJs(`JSON.stringify(Object.entries(window.__db.docs).filter(([k]) => k.includes('/tasks/')).map(([, d]) => d).find((d) => d.title === ${JSON.stringify(t)}) || null)`).then((x) => JSON.parse(x || "null"));
+  const strgK = async () => { await evalJs("document.activeElement?.blur()"); await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 }); await wait(250); };
+  await strgK();
+  await send("Input.insertText", { text: "#ein" }); await wait(250);
+  ok("Strg+K: „#ein“ schlägt den Plan vor", (await evalJs("[...document.querySelectorAll('.pb-gruppe')][0]?.textContent || ''")).includes("#eingang"));
+  await shot("23b-befehlszeile-plan");
+  await enter(); await wait(250);
+  ok("Strg+K: Enter ergänzt „#eingang “", (await evalJs("document.querySelector('.pb-eingabe').value")) === "#eingang ");
+  await send("Input.insertText", { text: "Journal auswerten 45m morgen" }); await wait(250);
+  ok("Strg+K: Vorschau nennt den Plan", (await evalJs("document.querySelector('.pb-zeile[aria-selected=true]')?.textContent || ''")).includes("Plan „Eingang“"));
+  await enter(); await wait(500);
+  const jt = await task("Journal auswerten");
+  ok("Strg+K: Karte ohne #… im Plan, 45 Min., morgen", jt?.plan === "eingang" && jt?.durMin === 45 && !!jt?.due, JSON.stringify(jt));
+  await strgK();
+  await send("Input.insertText", { text: "morgen um 930 Arzt" }); await wait(250);
+  const uz = await evalJs("[...document.querySelectorAll('.pb-zeile')].map((n) => n.textContent).find((t) => t.includes('Arzt')) || ''");
+  ok("Strg+K: „um 930“ wird 09:30", uz.includes("09:30") && uz.includes(": Arzt"), uz);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(250);
   const rc = await evalJs("(() => { const n = document.querySelector('.mrow, .tcard'); const r = n.getBoundingClientRect(); return { x: r.left + 40, y: r.top + 10 }; })()");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: rc.x, y: rc.y, button: "right", buttons: 2, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rc.x, y: rc.y, button: "right", buttons: 0, clickCount: 1 });
@@ -638,6 +657,19 @@ try {
   ok("Rechtsklick auf Termin zeigt das Terminmenü", Array.isArray(tm) && tm.includes("Verschieben") && tm.includes("Löschen"), JSON.stringify(tm));
   await shot("25-rechtsklick-termin");
   await key("Escape"); await wait(200);
+  // Quest-Idee 18: „#plan“ im Schnellfeld der Spalte
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()"); await wait(300);
+  await type("[data-fk^='add:']", "#ein"); await wait(200);
+  ok("Spalte: „#ein“ zeigt den Vorschlag", (await evalJs("document.querySelector('.hash-list')?.textContent || ''")).includes("#eingang"));
+  await shot("25b-spalte-plan");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }); await wait(150);
+  ok("Spalte: Tab ergänzt", (await evalJs("document.querySelector(\"[data-fk^='add:']\").value")) === "#eingang " && (await evalJs("!document.querySelector('.hash-list')")));
+  await send("Input.insertText", { text: "Hashkarte 30m" }); await enter(); await wait(400);
+  const hk = await task("Hashkarte");
+  ok("Spalte: Karte ohne #… angelegt", hk?.plan === "eingang" && hk?.durMin === 30, JSON.stringify(hk));
+  await key("Escape"); await wait(150);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
 
   // ---------- Lange Texte und kleine Felder (Befund 04.12.2026) ----------
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
