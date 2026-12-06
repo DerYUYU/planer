@@ -303,7 +303,33 @@ try {
   if (canApply) { await evalJs("document.getElementById('tag-apply').click()"); await wait(800); }
   const nC2 = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;
   ok("Übernehmen schreibt Blöcke", nC2 > nC, `${nC} -> ${nC2}`);
-  ok("Mein Tag: keine „Kalenderwoche“ in der Zeitleiste", (await evalJs("document.querySelectorAll('.day .tl li').length >= 1 && ![...document.querySelectorAll('.day .tl li')].some((n) => n.textContent.includes('Kalenderwoche'))")) === true);
+  ok("Mein Tag: keine „Kalenderwoche“ im Zeitstrahl", (await evalJs("document.querySelectorAll('#tag-zeitstrahl .tg-blk').length >= 1 && !document.getElementById('tag-zeitstrahl').textContent.includes('Kalenderwoche')")) === true);
+  // Zeitstrahl nach Entwurf A: Raster mit Stunden, Blöcke nach Dauer, Jetzt-Linie, rechts „Jetzt dran“ und Zahlen
+  const zs = await evalJs(`(() => { const g = document.querySelector('#tag-zeitstrahl .tg-grid'); const b = [...g.querySelectorAll('.tg-blk')];
+    const px = (s) => { const [a, e] = s.split(' – ').map((x) => { const [h, m] = x.split(':'); return +h * 60 + +m; }); return e - a; };
+    return { stunden: g.querySelectorAll('.tg-h').length, proportional: b.filter((x) => x.querySelector('.tm') && x.offsetHeight > 40).every((x) => Math.abs(x.offsetHeight + 2 - px(x.querySelector('.tm').textContent) * 1.2) <= 3),
+      jetzt: !!g.querySelector('.tg-now'), hero: document.getElementById('tag-hero')?.textContent || '', facts: [...document.querySelectorAll('.day-facts .fact span')].map((s) => s.textContent),
+      tlLinks: document.getElementById('tag-zeitstrahl').getBoundingClientRect().left < document.getElementById('tag-hero').getBoundingClientRect().left }; })()`);
+  ok("Mein Tag: Zeitstrahl links mit Stundenraster und Blöcken nach Dauer", zs.stunden >= 8 && zs.proportional && zs.tlLinks, JSON.stringify(zs));
+  ok("Mein Tag: Jetzt-Linie nur heute, „Jetzt dran“ rechts, Zahlenreihe mit Erledigt und Frei", (zs.jetzt || !(new Date().getHours() >= 8 && new Date().getHours() < 22)) && /^(Jetzt dran|Als Nächstes)|alles erledigt/.test(zs.hero)
+    && zs.facts.includes("heute erledigt") && zs.facts.some((f) => /frei bis 22:00$/.test(f)), JSON.stringify(zs));
+  const hero1 = await evalJs("document.getElementById('tag-hero')?.dataset.id || ''");
+  if (await evalJs("!!document.getElementById('tag-hero-skip')")) {
+    await evalJs("document.getElementById('tag-hero-skip').click()"); await wait(200);
+    const hero2 = await evalJs("document.getElementById('tag-hero')?.dataset.id || ''");
+    ok("Jetzt dran: „Später“ zeigt die nächste Karte, ohne die Karte zu ändern", hero1 && hero2 && hero1 !== hero2 && !(await evalJs(`window.__db.docs[Object.keys(window.__db.docs).find((k) => k.endsWith('/${hero1}'))]?.done`)), `${hero1} -> ${hero2}`);
+  }
+  await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(1300);
+  ok("Jetzt dran: Start lässt die große Uhr laufen", /^\d\d:\d\d$/.test(await evalJs("document.querySelector('#tag-hero .hero-clock.on')?.textContent || ''")) && (await evalJs("document.getElementById('tag-hero-timer').getAttribute('aria-pressed')")) === "true");
+  await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(200);
+  await shot("15b-mein-tag-zeitstrahl");
+  await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 900, deviceScaleFactor: 1, mobile: false }); await wait(300);
+  ok("Mein Tag schmal: eine Spalte, „Jetzt dran“ vor dem Zeitstrahl", (await evalJs("document.getElementById('tag-hero').getBoundingClientRect().top < document.getElementById('tag-zeitstrahl').getBoundingClientRect().top")) === true);
+  await shot("15c-mein-tag-schmal");
+  await send("Emulation.clearDeviceMetricsOverride"); await wait(300);
+  await evalJs("document.getElementById('tag-morgen').click()"); await wait(500);
+  ok("Mein Tag Morgen: keine Jetzt-Linie, „Als Erstes“ statt „Jetzt dran“", !(await evalJs("!!document.querySelector('#tag-zeitstrahl .tg-now')")) && /^Als Erstes|alles erledigt/.test(await evalJs("document.getElementById('tag-hero').textContent")) && (await evalJs("document.querySelector('#tag-zeitstrahl h3').textContent")).startsWith("Morgen"));
+  await evalJs("document.getElementById('tag-heute').click()"); await wait(300);
 
   // Maßvoll einplanen (ohne Fälligkeit, damit der Kalender unten gleich bleibt): nur Karten mit Dauer, höchstens 3 Stunden je Tag, höchstens zwei Blöcke am Stück
   await evalJs("document.getElementById('ps-meine').click()"); await wait(400);

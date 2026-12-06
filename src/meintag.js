@@ -2,6 +2,8 @@
 // für heute, morgen oder einen Zeitraum aus dem Monatskalender.
 // Geplant wird mit den Terminen, die für die Zieltage gezielt geladen werden,
 // nicht mit dem, was der Kalender gerade zeigt (Befund 5).
+import * as ts from "./tagstrahl.js";
+
 export function initMine(P) {
   const { T, z, p, k, h, ico, select, popover, durText, ctx } = P;
   const { S, fmtD, toast } = ctx;
@@ -29,14 +31,15 @@ export function initMine(P) {
   P.loadDay = (force) => {
     if (!S.mcp || !ctx.isArea("planer") || T.route.kind !== "tag") return;
     const n = 1;
-    if (!force && T.day.key === S.today && T.day.n === n && Date.now() - (T.day.at || 0) < 60000) return;
+    const key = range().from; // der gezeigte Tag im Zeitstrahl
+    if (!force && T.day.key === key && T.day.n === n && Date.now() - (T.day.at || 0) < 60000) return;
     const seq = ++loadSeq;
     T.day.loading = true;
-    ctx.rangeEvents(S.today, n).then((r) => {
+    ctx.rangeEvents(key, n).then((r) => {
       if (seq !== loadSeq) return;
-      T.day = { key: S.today, n, events: r.events, failed: r.failed, loading: false, at: Date.now() };
+      T.day = { key, n, events: r.events, failed: r.failed, loading: false, at: Date.now() };
       P.render();
-    }, () => { if (seq === loadSeq) { T.day = { key: S.today, n, events: [], failed: true, loading: false, at: Date.now() }; P.render(); } });
+    }, () => { if (seq === loadSeq) { T.day = { key, n, events: [], failed: true, loading: false, at: Date.now() }; P.render(); } });
   };
   P.views.tagSig = () => JSON.stringify(range()) + (T.dayPlan ? "p" : "");
 
@@ -124,7 +127,7 @@ export function initMine(P) {
       .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0), 0);
     const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay: st.autoMax || k.AUTO_MAX, ...p.AUTO });
     T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin };
-    if (rg.from === S.today) T.day = { key: S.today, n: 1, events: r.events.filter((e) => e.startMs < z.wallToMs(z.addDays(S.today, 1), 0)), failed: false, loading: false, at: Date.now() };
+    T.day = { key: rg.from, n: 1, events: r.events.filter((e) => e.startMs < z.wallToMs(z.addDays(rg.from, 1), 0)), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
   };
@@ -150,59 +153,115 @@ export function initMine(P) {
   }
 
   // ---------- Mein Tag ----------
+  // Links der Tag als Zeitstrahl, rechts „Jetzt dran“, „Als Nächstes“, Zahlen und die Listen ohne Uhrzeit.
+  const PXMIN = 1.2; // Pixel je Minute im Zeitstrahl (72 je Stunde)
+  let tlSeen = null; // Route und Tag des zuletzt gezeichneten Zeitstrahls: nur beim Öffnen zu „jetzt“ scrollen
+  // große Uhr in „Jetzt dran“ jede Sekunde nachführen
+  setInterval(() => { const now = Date.now(); for (const e of document.querySelectorAll(".hero-clock[data-since]")) { const t = k.clockText(now - Number(e.dataset.since)); if (e.textContent !== t) e.textContent = t; } }, 1000);
+  const openOn = (id) => ({ onclick: (ev) => { if (!ev.target.closest("button, input, label")) P.openCard(id); }, onkeydown: (ev) => { if (ev.key === "Enter" && ev.target === ev.currentTarget) { ev.preventDefault(); P.openCard(id); } }, tabindex: "0", data: { id } });
+
   P.views.tag = (body) => {
-    if (T.day.key !== S.today) P.loadDay(false);
+    const rg = range();
+    const dk = rg.from; // gezeigter Tag: heute, morgen oder der erste Tag des Zeitraums
+    const isToday = dk === S.today;
+    if (T.day.key !== dk) P.loadDay(false);
+    const now = Date.now();
+    const dayStartMs = z.wallToMs(dk, 0), dayEndMs = z.wallToMs(z.addDays(dk, 1), 0);
     const all = P.cards();
     const open = all.filter((c) => !c.done);
-    const late = open.filter((c) => k.isLate(c, S.today)).sort(k.byOrder);
-    const today = open.filter((c) => c.due === S.today);
-    const mine = all.filter((c) => c.myDay === S.today && c.due !== S.today && !k.isLate(c, S.today));
-    // Unerledigtes von gestern: Block ist vorbei, Karte noch offen
-    const missed = open.filter((c) => { const b = P.blockOf(c); return b && b.endMs <= Date.now() && z.diffDays(z.dayKey(b.startMs), S.today) > 0 && !late.includes(c) && !today.includes(c); });
-    const events = (T.day.key === S.today ? T.day.events : ctx.allEvents()).filter((e) => e.endMs > z.wallToMs(S.today, 0) && e.startMs < z.wallToMs(z.addDays(S.today, 1), 0));
+    const plansById = new Map(P.plans().map((x) => [x.id, x]));
+    const events = (T.day.key === dk ? T.day.events : ctx.allEvents()).filter((e) => e.endMs > dayStartMs && e.startMs < dayEndMs);
     const st = settings();
-    const free = p.freeSlots({ dayKey: S.today, nowMs: Date.now(), busy: p.busyFrom(events), workStart: st.workStart, workEnd: st.workEnd });
+    const free = p.freeSlots({ dayKey: dk, nowMs: now, busy: p.busyFrom(events), workStart: st.workStart, workEnd: st.workEnd });
     const freeMin = free.reduce((s, x) => s + (x.endMs - x.startMs) / 6e4, 0);
-    const box = h("div", { class: "day", data: { sk: "day" } });
-    const fact = (v, label, bad) => h("div", { class: "fact" + (bad ? " bad" : "") }, h("b", { text: v }), h("span", { text: label }));
-    box.append(h("div", { class: "day-facts" },
-      fact(String(events.filter((e) => !e.allDay && !p.taskIdOf(e.raw)).length), "Termine heute"),
-      fact(durText(Math.round(freeMin)) , `frei bis ${z.minToHhmm(st.workEnd)}`),
-      fact(String(today.length), "heute fällig"),
-      fact(String(late.length), "überfällig", late.length > 0)));
 
-    const left = h("div", {});
+    // Einträge des Tages: Termine, Kartenblöcke und der Vorschlag
+    const items = [], allDay = [];
+    for (const e of events) {
+      const id = p.taskIdOf(e.raw);
+      const c = id ? P.card(id) : null;
+      const x = { startMs: e.startMs, endMs: e.endMs, title: c?.title || e.title || "(Ohne Titel)", color: c ? P.plan(c.plan)?.color || "var(--acc)" : ctx.evColor(e), card: c, blk: !!id, done: !!c?.done };
+      (e.allDay ? allDay : items).push(x);
+    }
+    for (const x of T.dayPlan?.plan || []) if (x.dayKey === dk) items.push({ startMs: x.startMs, endMs: x.endMs, title: P.card(x.taskId)?.title || "", color: "#33b679", prev: true, card: P.card(x.taskId) });
+    const cardBlocks = items.filter((x) => x.card && !x.prev).map((x) => ({ id: x.card.id, startMs: x.startMs, endMs: x.endMs, done: x.done }));
+    const inLine = new Set(cardBlocks.filter((b) => !b.done).map((b) => b.id));
+
+    const queue = k.focusQueue(all, plansById, S.today, (c) => P.blockOf(c));
+    const box = h("div", { class: "day", data: { sk: "day-outer" } });
+    const main = h("div", { class: "day-main", data: { sk: "day" } });
+    const tl = timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st });
+    box.append(main, tl);
+
+    // Vorschlag oder Hinweis ganz oben rechts
+    if (T.dayPlan?.plan) main.append(previewBox());
+    else if (T.dayPlan?.busy) main.append(h("p", { class: "info", text: "Termine werden geladen und der Vorschlag berechnet." }));
+    else if (rg.kind === "heute" && !free.length && T.day.key === S.today && !T.day.loading) main.append(noTimeToday(st));
+
+    // Jetzt dran
+    const heroList = ts.heroQueue({ blocks: cardBlocks, runningId: k.runningCard(open)?.id || null, queueIds: queue.map((c) => c.id), nowMs: now, isToday, isOpen: (id) => !!P.card(id) && !P.card(id).done });
+    const pick = ts.pickHero(heroList, T.heroSkip || []);
+    if (pick.reset) T.heroSkip = [];
+    main.append(hero(pick.item, heroList.length, cardBlocks, now));
+
+    // Als Nächstes
+    const nx = ts.nextUp({ blocks: cardBlocks, events: items.filter((x) => !x.card && !x.prev).map((x) => ({ ...x })), nowMs: isToday ? now : dayStartMs, excludeId: pick.item?.id || null });
+    if (nx.length) main.append(h("section", { class: "day-next", id: "tag-next" }, h("h3", {}, "Als Nächstes"),
+      h("ul", {}, nx.map((x) => {
+        const c = x.kind === "block" ? P.card(x.id) : null;
+        const color = c ? P.plan(c.plan)?.color || "var(--acc)" : x.color;
+        return h("li", { class: c ? "card" : "", style: { "--c": color }, ...(c ? openOn(c.id) : {}) },
+          h("span", { class: "t", text: z.hhmm(Math.max(x.startMs, dayStartMs)) }), h("i", { class: "pdot" }),
+          h("span", { class: "nm", text: c?.title || x.title || "(Ohne Titel)" }), c ? P.timerBtn(c) : null);
+      }))));
+
+    // Zahlen: erledigt, frei, überfällig, Wochenziele
+    const late = open.filter((c) => k.isLate(c, S.today)).sort(k.byOrder);
+    const doneList = k.doneToday(all, S.today);
+    const total = doneList.length + queue.length;
+    const bar = (frac, color) => h("div", { class: "fact-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)), style: color ? { "--c": color } : null }, h("i", { style: { width: `${Math.round(frac * 100)}%` } }));
+    const fact = (v, label, extra, cls = "") => h("div", { class: "fact " + cls }, h("b", { text: v }), h("span", { text: label }), extra || null);
+    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, all, S.today) })).filter((x) => x.st);
+    main.append(h("div", { class: "day-facts" },
+      fact(`${doneList.length} / ${total}`, "heute erledigt", bar(total ? doneList.length / total : 0), "f-done"),
+      fact(durText(Math.round(freeMin)), `${isToday ? "noch " : ""}frei bis ${z.minToHhmm(st.workEnd)}`, null, "f-free"),
+      late.length ? fact(String(late.length), "überfällig", null, "bad") : null,
+      goals.length ? goals.map(({ plan, st: g }) => fact(g.text, `${plan.name} · KW ${z.isoWeek(S.today)}`, bar(g.frac, plan.color), "wgoal" + (g.reached ? " ok" : ""))) : null));
+
+    // Listen ohne Uhrzeit; Karten mit Block im Zeitstrahl stehen dort und nicht noch einmal hier
+    const lists = h("div", { class: "day-lists" });
+    const notInLine = (c) => !inLine.has(c.id);
+    const today = open.filter((c) => c.due === S.today);
+    const mine = open.filter((c) => c.myDay === S.today && c.due !== S.today && !k.isLate(c, S.today));
+    // Unerledigtes von gestern: Block ist vorbei, Karte noch offen
+    const missed = open.filter((c) => { const b = P.blockOf(c); return b && b.endMs <= now && z.diffDays(z.dayKey(b.startMs), S.today) > 0 && !late.includes(c) && !today.includes(c); });
     const list = (title, cards, cls, hint) => {
+      cards = cards.filter(notInLine);
       if (!cards.length) return;
-      left.append(h("section", { class: "day-sec" }, h("h3", { class: cls }, title, h("small", { text: String(cards.length) })), hint ? h("p", { class: "info", text: hint }) : null,
+      lists.append(h("section", { class: "day-sec" }, h("h3", { class: cls }, title, h("small", { text: String(cards.length) })), hint ? h("p", { class: "info", text: hint }) : null,
         h("ul", { class: "mlist" }, cards.map((c) => row(c, { myDay: true })))));
     };
-    if (T.dayPlan?.plan) left.append(previewBox());
-    else if (T.dayPlan?.busy) left.append(h("p", { class: "info", text: "Termine werden geladen und der Vorschlag berechnet." }));
-    else if (range().kind === "heute" && !free.length && T.day.key === S.today && !T.day.loading) left.append(noTimeToday(st));
     list("Überfällig", late, "late");
     list("Heute fällig", today);
     // Karten aus Plänen ohne „Zählt als Zielarbeit“ eingeklappt darunter; überfällig und heute fällig bleiben oben
-    const plansById = new Map(P.plans().map((x) => [x.id, x]));
     const mineSplit = k.splitSonstiges(mine, plansById, S.today);
     const missedSplit = k.splitSonstiges(missed, plansById, S.today);
-    const sonstiges = [...missedSplit.sonstiges, ...mineSplit.sonstiges];
+    const sonstiges = [...missedSplit.sonstiges, ...mineSplit.sonstiges].filter(notInLine);
     list("Von gestern offen", missedSplit.oben, "", "Der Block ist vorbei, die Karte noch offen. „Automatisch einplanen“ schlägt sie wieder vor.");
     list("Für heute vorgemerkt", mineSplit.oben);
     if (sonstiges.length) {
-      const open = !!ctx.pref.sonstigesOffen;
-      left.append(h("section", { class: "day-sec day-more" },
-        h("h3", {}, h("button", { type: "button", class: "btn", id: "tag-sonstiges", "aria-expanded": String(open),
-          onclick: () => { ctx.pref.sonstigesOffen = !open; ctx.savePref(true); P.render(); } }, ico(open ? "down" : "right", 16), ` Sonstiges (${sonstiges.length})`)),
-        open ? h("ul", { class: "mlist" }, sonstiges.map((c) => row(c, { myDay: true }))) : null));
+      const on = !!ctx.pref.sonstigesOffen;
+      lists.append(h("section", { class: "day-sec day-more" },
+        h("h3", {}, h("button", { type: "button", class: "btn", id: "tag-sonstiges", "aria-expanded": String(on),
+          onclick: () => { ctx.pref.sonstigesOffen = !on; ctx.savePref(true); P.render(); } }, ico(on ? "down" : "right", 16), ` Sonstiges (${sonstiges.length})`)),
+        on ? h("ul", { class: "mlist" }, sonstiges.map((c) => row(c, { myDay: true }))) : null));
     }
-    const doneList = k.doneToday(P.cards(), S.today);
     if (doneList.length) {
-      const open = !!ctx.pref.erledigtOffen;
-      left.append(h("section", { class: "day-sec day-more day-done", id: "tag-erledigt" },
-        h("h3", {}, h("button", { type: "button", class: "btn", id: "tag-erledigt-toggle", "aria-expanded": String(open),
-          onclick: () => { ctx.pref.erledigtOffen = !open; ctx.savePref(true); P.render(); } }, ico(open ? "down" : "right", 16), ` Heute erledigt (${doneList.length})`)),
-        open ? h("ul", { class: "mlist done-l" }, doneList.map((c) => {
+      const on = !!ctx.pref.erledigtOffen;
+      lists.append(h("section", { class: "day-sec day-more day-done", id: "tag-erledigt" },
+        h("h3", {}, h("button", { type: "button", class: "btn", id: "tag-erledigt-toggle", "aria-expanded": String(on),
+          onclick: () => { ctx.pref.erledigtOffen = !on; ctx.savePref(true); P.render(); } }, ico(on ? "down" : "right", 16), ` Heute erledigt (${doneList.length})`)),
+        on ? h("ul", { class: "mlist done-l" }, doneList.map((c) => {
           const pl = P.plan(c.plan);
           return h("li", { class: "mrow done dn-row", tabindex: "0", data: { id: c.id }, onclick: (ev) => { if (!ev.target.closest("button, input, label")) P.openCard(c.id); } },
             P.checkBtn(c),
@@ -210,34 +269,71 @@ export function initMine(P) {
             h("span", { class: "where", title: pl?.name || "" }, h("i", { class: "pdot", style: { "--c": pl?.color || "var(--acc)" } }), `${z.hhmm(c.doneAt)}${pl ? " · " + pl.name : ""}`));
         })) : null));
     }
-    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, P.cards(), S.today) })).filter((x) => x.st);
-    if (goals.length) left.append(h("section", { class: "day-sec day-goals", id: "tag-wgoals" }, h("h3", {}, "Wochenziele", h("small", { text: `KW ${z.isoWeek(S.today)}` })),
-      h("ul", { class: "mlist wg-list" }, goals.map(({ plan, st }) => h("li", { class: "wgoal" + (st.reached ? " ok" : "") },
-        h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name }),
-        h("span", { class: "wg-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(st.frac * 100)) }, h("i", { style: { width: `${Math.round(st.frac * 100)}%` } })),
-        h("span", { class: "wg-txt", text: st.text }))))));
-    if (!left.children.length) left.append(h("p", { class: "m-empty", text: "Für heute ist nichts fällig. Karten mit dem Sonnensymbol in Meine Aufgaben merkst du für heute vor." }));
-    if (!T.dayPlan) left.append(h("div", { class: "day-acts" },
+    if (!lists.children.length && !pick.item) lists.append(h("p", { class: "m-empty", text: "Für heute ist nichts fällig. Karten mit dem Sonnensymbol in Meine Aufgaben merkst du für heute vor." }));
+    if (!T.dayPlan) lists.append(h("div", { class: "day-acts" },
       h("button", { type: "button", class: "btn", id: "tag-replan", title: "Eigene Blöcke ab jetzt neu verteilen, etwa nach einem neuen Termin", onclick: () => P.planDayNow(true) }, "Neu planen")));
-
-    // rechts: der Tag als Zeitleiste mit Terminen, Blöcken und Vorschlag
-    const right = h("div", {});
-    const items = [];
-    for (const e of events) {
-      const id = p.taskIdOf(e.raw);
-      const c = id ? P.card(id) : null;
-      items.push({ startMs: e.allDay ? -1 : e.startMs, endMs: e.endMs, allDay: e.allDay, title: c?.title || e.title || "(Ohne Titel)", color: c ? P.plan(c.plan)?.color || "var(--acc)" : ctx.evColor(e), card: c, blk: !!id, done: !!c?.done });
-    }
-    for (const x of T.dayPlan?.plan || []) if (x.dayKey === S.today) items.push({ startMs: x.startMs, endMs: x.endMs, title: P.card(x.taskId)?.title || "", color: "#33b679", prev: true, card: P.card(x.taskId) });
-    items.sort((a, b) => a.startMs - b.startMs);
-    right.append(h("h3", {}, "Heute", h("small", { text: T.day.loading ? "lädt" : T.day.failed ? "nicht alle Kalender geladen" : "" })),
-      h("ul", { class: "tl" }, items.length ? items.map((x) => h("li", { class: [x.card ? "card" : "", x.blk ? "blk" : "", x.prev ? "prev" : "", !x.allDay && x.endMs <= Date.now() ? "past" : "", x.done ? "done" : ""].join(" "), style: { "--c": x.color },
-        onclick: x.card ? () => P.openCard(x.card.id) : null, tabindex: x.card ? "0" : null, data: x.card ? { id: x.card.id } : null },
-      h("span", { class: "t", text: x.allDay ? "ganztags" : `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}` }), h("i", { class: "dot" }),
-      h("span", { class: "nm" }, x.title, x.prev ? h("small", { text: "Vorschlag" }) : x.blk ? h("small", { text: "Block" }) : null))) : h("li", { class: "info", text: "Heute keine Termine." })));
-    box.append(left, right);
+    main.append(lists);
     body.append(box);
+
+    // beim Öffnen (neue Route oder anderer Tag) den Zeitstrahl so scrollen, dass „jetzt“ sichtbar ist
+    const fresh = !tlSeen || tlSeen.route !== T.route || tlSeen.dk !== dk;
+    tlSeen = { route: T.route, dk };
+    const nowLine = tl.querySelector(".tg-now");
+    if (fresh) requestAnimationFrame(() => {
+      if (!tl.isConnected || tl.scrollHeight <= tl.clientHeight) return;
+      tl.scrollTop = nowLine ? Math.max(0, nowLine.offsetTop - tl.clientHeight / 3) : 0;
+    });
   };
+
+  /** Der Tag als Spalte: ganztägige Termine als Pillen, Stundenraster, Blöcke nach Dauer, freie Lücken, Jetzt-Linie. */
+  function timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st }) {
+    const workStartMs = z.wallToMs(dk, st.workStart), workEndMs = z.wallToMs(dk, st.workEnd);
+    const { fromMs, toMs } = ts.dayWindow(items, { dayStartMs, dayEndMs, workStartMs, workEndMs });
+    const px = (ms) => Math.round((ms - fromMs) / 6e4 * PXMIN);
+    const grid = h("div", { class: "tg-grid", style: { height: `${px(toMs)}px` } });
+    for (const m of ts.hourMarks(fromMs, toMs, dayStartMs)) grid.append(h("span", { class: "tg-h", style: { top: `${px(m)}px` }, text: z.hhmm(m) }), h("i", { class: "tg-hl", style: { top: `${px(m)}px` } }));
+    const gapFrom = Math.max(fromMs, workStartMs, isToday ? now : -Infinity), gapTo = Math.min(toMs, workEndMs);
+    if (gapTo > gapFrom) for (const g of ts.freeGaps(items, { fromMs: gapFrom, toMs: gapTo })) {
+      grid.append(h("div", { class: "tg-free", style: { top: `${px(g.startMs)}px`, height: `${px(g.endMs) - px(g.startMs)}px` }, text: ts.gapLabel(g.min) }));
+    }
+    for (const x of ts.layoutDay(items, { fromMs, toMs, pxPerMin: PXMIN })) {
+      const tall = x.height >= 34;
+      const when = `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`;
+      grid.append(h("div", { class: ["tg-blk", x.card ? "card" : "", x.blk ? "blk" : "", x.prev ? "prev" : "", x.done ? "done" : "", x.endMs <= now ? "past" : "", tall ? "" : "short"].join(" "),
+        style: { "--c": x.color, top: `${x.top}px`, height: `${x.height - 2}px`, left: `calc(${x.lane} * 100% / ${x.lanes})`, width: `calc(100% / ${x.lanes} - 2px)` },
+        title: `${x.title} · ${when}${x.prev ? " · Vorschlag" : ""}`, ...(x.card ? openOn(x.card.id) : {}) },
+      h("span", { class: "nm" }, x.title, x.prev ? h("small", { text: "Vorschlag" }) : null), tall ? h("span", { class: "tm", text: when }) : null));
+    }
+    if (isToday && now >= fromMs && now <= toMs) grid.append(h("div", { class: "tg-now", style: { top: `${px(now)}px` }, title: `jetzt ${z.hhmm(now)}` }));
+    const head = isToday ? "Heute" : dk === z.addDays(S.today, 1) ? "Morgen" : fmtD(dk, { weekday: "long", day: "numeric", month: "short" });
+    return h("section", { class: "day-tl", id: "tag-zeitstrahl", "aria-label": `Zeitstrahl ${head}`, data: { sk: "day-tl" } },
+      h("h3", {}, head, h("small", { text: T.day.loading ? "lädt" : T.day.failed ? "nicht alle Kalender geladen" : "" })),
+      allDay.length ? h("div", { class: "tg-allday" }, allDay.map((x) => h("span", { class: "tg-pill" + (x.card ? " card" : ""), style: { "--c": x.color }, title: x.title, ...(x.card ? openOn(x.card.id) : {}) }, h("i", { class: "pdot" }), x.title))) : null,
+      grid);
+  }
+
+  /** „Jetzt dran“: eine Karte groß mit Uhr, Start/Stopp, Fertig und Später. */
+  function hero(item, n, cardBlocks, now) {
+    const c = item && P.card(item.id);
+    if (!c) return h("section", { class: "day-hero calm", id: "tag-hero" }, h("p", { text: "Für heute ist alles erledigt." }));
+    const pl = P.plan(c.plan);
+    const b = cardBlocks.filter((x) => x.id === c.id && !x.done && x.endMs > now).sort((a, b2) => a.startMs - b2.startMs)[0];
+    const ab = b && b.startMs > now ? ` · ab ${z.hhmm(b.startMs)}` : "";
+    const kopf = item.kind === "jetzt" ? `Jetzt dran · bis ${z.hhmm(item.untilMs)}` : item.kind === "laeuft" ? "Jetzt dran" : item.kind === "first" ? "Als Erstes" + ab : "Als Nächstes" + ab;
+    const run = k.runningCard([c]) ? c.runningSince : null;
+    const prio = k.PRIOS[c.prio] || "";
+    return h("section", { class: "day-hero", id: "tag-hero", style: { "--c": pl?.color || "var(--acc)" }, data: { id: c.id } },
+      h("div", { class: "hero-k", text: kopf }),
+      h("h3", {}, h("button", { type: "button", class: "hero-t", onclick: () => P.openCard(c.id), title: "Karte öffnen" }, c.title || "(Ohne Titel)")),
+      h("div", { class: "hero-row" },
+        pl ? h("span", { class: "hero-pill" }, h("i", { class: "pdot" }), `${pl.name}${prio ? " · " + prio : ""}`) : null,
+        c.durMin > 0 ? h("span", { class: "hero-pill" }, `${durText(c.durMin)} geplant`) : null,
+        h("span", { class: "hero-clock" + (run ? " on" : ""), data: run ? { since: String(run) } : null, "aria-label": run ? "Laufende Zeit" : "Timer steht", text: run ? k.clockText(now - run) : "00:00" })),
+      h("div", { class: "hero-row hero-acts" },
+        h("button", { type: "button", class: "btn" + (run ? "" : " pri"), id: "tag-hero-timer", "aria-pressed": String(!!run), onclick: () => P.toggleTimer(c.id) }, ico(run ? "stop" : "play", 16), run ? " Stopp" : " Start"),
+        h("button", { type: "button", class: "btn", id: "tag-hero-done", onclick: () => P.toggleDone(c) }, ico("check", 16), " Fertig"),
+        n > 1 ? h("button", { type: "button", class: "btn", id: "tag-hero-skip", title: "Die nächste Karte zeigen (ändert nichts an der Karte)", onclick: () => { T.heroSkip = [...(T.heroSkip || []), c.id]; P.renderBody(); } }, "Später") : null));
+  }
 
   /** Ehrlich sagen, dass heute nichts mehr frei ist, und auf morgen verweisen. */
   function noTimeToday(st) {

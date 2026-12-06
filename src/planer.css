@@ -247,12 +247,67 @@
 .mrow .where{font-size:12px;color:var(--mute);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .mrow .side-act{display:flex;gap:2px;align-items:center}
 .m-empty{padding:14px 8px;color:var(--mute);font-size:14px;max-width:860px}
-.day{flex:1;min-height:0;overflow:auto;padding:16px 16px 40px;display:grid;grid-template-columns:minmax(260px,380px) minmax(0,1fr);gap:20px;align-content:start}
-.day-facts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px}
-.fact{min-width:150px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--pane);display:flex;flex-direction:column;gap:2px}
+/* Mein Tag als Zeitstrahl: links der Tag, rechts „Jetzt dran“, „Als Nächstes“, Zahlen und Listen */
+.day{flex:1;min-height:0;overflow:hidden;display:grid;grid-template-columns:minmax(300px,420px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.day-tl{grid-column:1;grid-row:1;overflow:auto;border-right:1px solid var(--line);padding:16px 18px 32px 0}
+.day-tl>h3{padding-left:18px}
+.day-main{grid-column:2;grid-row:1;overflow:auto;padding:18px 26px 40px;display:flex;flex-direction:column;gap:20px;min-width:0}
+.day-main>*{max-width:980px}
+.tg-allday{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 12px 66px}
+.tg-pill{display:inline-flex;align-items:center;gap:6px;max-width:100%;font-size:12px;color:var(--mute);background:var(--soft);border-radius:999px;padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tg-pill .pdot,.day-hero .pdot,.day-next .pdot{width:9px;height:9px;border-radius:3px;background:var(--c);flex:none}
+.tg-pill.card{cursor:pointer}
+.tg-grid{position:relative;margin:8px 0 8px 66px}
+.tg-h{position:absolute;left:-60px;width:50px;text-align:right;font-size:11px;color:var(--mute);transform:translateY(-7px);font-variant-numeric:tabular-nums}
+.tg-hl{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
+.tg-blk{position:absolute;margin-left:2px;border-radius:7px;padding:3px 9px;font-size:12px;line-height:16px;overflow:hidden;display:flex;flex-direction:column;background:color-mix(in srgb,var(--c) 22%,var(--bg));border-left:3px solid var(--c);color:var(--ink)}
+.tg-blk .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.tg-blk .nm small{color:var(--mute);margin-left:6px;font-weight:400}
+.tg-blk .tm{color:var(--mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.tg-blk.short{padding-top:0;padding-bottom:0;justify-content:center}
+.tg-blk.short .nm{font-size:11px;line-height:14px}
+.tg-blk.card{cursor:pointer}
+.tg-blk.card:hover,.tg-blk.card:focus-visible{background:color-mix(in srgb,var(--c) 32%,var(--bg))}
+.tg-blk.done{opacity:.38}
+.tg-blk.done .nm{text-decoration:line-through}
+.tg-blk.prev{border:1.5px dashed #33b679;border-left-width:3px;background:color-mix(in srgb,#33b679 12%,var(--bg))}
+.tg-free{position:absolute;left:2px;right:0;border-radius:7px;border:1px dashed var(--line);background:repeating-linear-gradient(135deg,transparent 0 6px,color-mix(in srgb,var(--ink) 4%,transparent) 6px 12px);color:var(--mute);font-size:12px;padding:3px 9px;overflow:hidden;white-space:nowrap}
+.tg-now{position:absolute;left:-6px;right:0;border-top:2px solid var(--now);z-index:2;pointer-events:none}
+.tg-now:before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--now)}
+.day-hero{background:linear-gradient(135deg,color-mix(in srgb,var(--c) 26%,var(--elev)),var(--elev));border:1px solid color-mix(in srgb,var(--c) 40%,var(--line));border-radius:16px;padding:20px 24px}
+.day-hero.calm{background:var(--pane);border-color:var(--line);color:var(--mute);padding:18px 24px}
+.day-hero.calm p{margin:0}
+.hero-k{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.day .day-hero h3{margin:6px 0 10px;font-size:24px}
+.hero-t{all:unset;cursor:pointer;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}
+.hero-t:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
+.hero-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hero-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mute);background:color-mix(in srgb,var(--bg) 55%,transparent);border-radius:999px;padding:2px 10px}
+.hero-clock{margin-left:auto;font-size:28px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--mute)}
+.hero-clock.on{color:var(--ink)}
+.hero-acts{margin-top:14px;gap:8px}
+.day-next ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.day-next li{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:var(--pane);min-height:40px;font-size:14px}
+.day-next li.card{cursor:pointer}
+.day-next li.card:hover,.day-next li.card:focus-visible{background:var(--hover)}
+.day-next .t{color:var(--mute);font-variant-numeric:tabular-nums;width:44px;flex:none;font-size:13px}
+.day-next .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.day-next h3,.day-tl>h3{text-transform:uppercase;letter-spacing:.06em;font-size:12px!important;color:var(--mute)}
+.day-facts{display:flex;flex-wrap:wrap;gap:10px}
+.fact{flex:1 1 170px;padding:12px 14px;border-radius:12px;background:var(--pane);display:flex;flex-direction:column;gap:2px}
 .fact b{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
 .fact span{font-size:12px;color:var(--mute)}
 .fact.bad b{color:var(--bad)}
+.fact .fact-bar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:8px}
+.fact .fact-bar i{display:block;height:100%;border-radius:3px;background:var(--c,var(--acc))}
+.fact.wgoal.ok b{color:var(--c,var(--ink))}
+.day-lists .mrow{padding:6px 8px}
+.day-lists .mlist{max-width:none}
+@media (max-width:900px){
+  .day{display:flex;flex-direction:column;overflow:auto}
+  .day-main{overflow:visible;padding:16px 16px 12px}
+  .day-tl{overflow:visible;border-right:0;border-top:1px solid var(--line);padding:16px 16px 40px 0}
+}
 .day h3{margin:0 0 8px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
 .day h3 small{font-size:12px;font-weight:500;color:var(--mute)}
 .day h3 .late{color:var(--bad)}

@@ -1,0 +1,119 @@
+// Mein Tag als Zeitstrahl: reine Rechenlogik ohne DOM (Raster, Blocklage, freie Lücken, „Jetzt dran“, „Als Nächstes“).
+// Alle Zeiten in Millisekunden; die Ansicht rechnet Uhrzeiten und Planungszeit vorher in Zeitpunkte um.
+
+const MIN = 6e4;
+
+/**
+ * Sichtbarer Bereich des Rasters: vom ersten bis zum letzten Eintrag, mindestens die Planungszeit,
+ * auf volle halbe Stunden (ab Tagesbeginn) gerundet und auf den Tag begrenzt.
+ * items: [{startMs, endMs}] (ganztägige vorher weglassen). Ergebnis {fromMs, toMs}.
+ */
+export function dayWindow(items, { dayStartMs, dayEndMs, workStartMs, workEndMs, stepMin = 30 }) {
+  let from = Math.min(workStartMs, workEndMs), to = Math.max(workStartMs, workEndMs);
+  for (const x of items || []) {
+    if (!(x.endMs > dayStartMs && x.startMs < dayEndMs)) continue;
+    from = Math.min(from, x.startMs); to = Math.max(to, x.endMs);
+  }
+  const step = stepMin * MIN;
+  from = dayStartMs + Math.floor((from - dayStartMs) / step) * step;
+  to = dayStartMs + Math.ceil((to - dayStartMs) / step) * step;
+  return { fromMs: Math.max(dayStartMs, from), toMs: Math.min(dayEndMs, to) };
+}
+
+/** Volle Stunden im Bereich (als Zeitpunkte ab Tagesbeginn), für die Linien und Beschriftungen des Rasters. */
+export function hourMarks(fromMs, toMs, dayStartMs) {
+  const out = [], hr = 60 * MIN;
+  for (let t = dayStartMs + Math.ceil((fromMs - dayStartMs) / hr) * hr; t <= toMs; t += hr) out.push(t);
+  return out;
+}
+
+/**
+ * Lage der Blöcke im Raster: top und height in Pixeln, überlappende Einträge nebeneinander (lane von lanes).
+ * Einträge außerhalb des Bereichs fallen weg; jeder Block ist mindestens minPx hoch.
+ * Ergebnis: dieselben Einträge (sortiert nach Beginn) mit {top, height, lane, lanes, min} ergänzt.
+ */
+export function layoutDay(items, { fromMs, toMs, pxPerMin, minPx = 16 }) {
+  const xs = (items || []).filter((x) => x.endMs > fromMs && x.startMs < toMs)
+    .map((x, i) => ({ x, i, s: Math.max(x.startMs, fromMs), e: Math.min(x.endMs, toMs) }))
+    .sort((a, b) => a.s - b.s || b.e - a.e || a.i - b.i);
+  const out = [];
+  let group = [], ends = [], groupEnd = -Infinity;
+  const flush = () => { for (const g of group) g.lanes = ends.length; group = []; ends = []; };
+  for (const it of xs) {
+    if (it.s >= groupEnd) { flush(); groupEnd = -Infinity; }
+    let lane = ends.findIndex((e) => e <= it.s);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = it.e;
+    groupEnd = Math.max(groupEnd, it.e);
+    const top = Math.round((it.s - fromMs) / MIN * pxPerMin);
+    const r = { ...it.x, top, height: Math.max(minPx, Math.round((it.e - fromMs) / MIN * pxPerMin) - top), lane, lanes: 1, min: Math.round((it.e - it.s) / MIN) };
+    group.push(r); out.push(r);
+  }
+  flush();
+  return out;
+}
+
+/**
+ * Freie Lücken ab minMin Minuten zwischen fromMs und toMs, die von keinem Eintrag belegt sind.
+ * items: [{startMs, endMs}]. Ergebnis [{startMs, endMs, min}].
+ */
+export function freeGaps(items, { fromMs, toMs, minMin = 30 }) {
+  const busy = (items || []).filter((x) => x.endMs > fromMs && x.startMs < toMs).map((x) => [Math.max(x.startMs, fromMs), Math.min(x.endMs, toMs)]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let t = fromMs;
+  const push = (a, b) => { const m = Math.floor((b - a) / MIN); if (m >= minMin) out.push({ startMs: a, endMs: b, min: m }); };
+  for (const [s, e] of busy) { if (s > t) push(t, s); t = Math.max(t, e); }
+  if (toMs > t) push(t, toMs);
+  return out;
+}
+
+/** Beschriftung einer Lücke: „frei · 1 Std“, „frei · 1 Std 30 Min“, „frei · 45 Min“. */
+export function gapLabel(min) {
+  const m = Math.max(0, Math.round(min));
+  const hh = Math.floor(m / 60), mm = m % 60;
+  return "frei · " + (hh ? `${hh} Std${mm ? ` ${mm} Min` : ""}` : `${mm} Min`);
+}
+
+/**
+ * Reihenfolge für „Jetzt dran“: zuerst die Karte, deren Block gerade läuft (kind „jetzt“, untilMs = Blockende),
+ * dann die Karte mit laufendem Timer („laeuft“), dann die Fokus-Reihenfolge („next“). Ohne heutigen Tag
+ * nur die Blöcke des Tages nach Beginn und danach die Reihenfolge, alles als „first“ (Als Erstes).
+ * blocks: [{id, startMs, endMs, done}] (Kartenblöcke des Tages); isOpen(id) filtert erledigte Karten. Jede Karte einmal.
+ */
+export function heroQueue({ blocks = [], runningId = null, queueIds = [], nowMs, isToday = true, isOpen = () => true }) {
+  const out = [], seen = new Set();
+  const add = (id, kind, untilMs = null) => { if (id && !seen.has(id) && isOpen(id)) { seen.add(id); out.push({ id, kind, untilMs }); } };
+  const bl = blocks.filter((b) => !b.done).sort((a, b) => a.startMs - b.startMs);
+  if (isToday) {
+    for (const b of bl) if (b.startMs <= nowMs && nowMs < b.endMs) add(b.id, "jetzt", b.endMs);
+    add(runningId, "laeuft");
+  } else for (const b of bl) add(b.id, "first");
+  for (const id of queueIds) add(id, isToday ? "next" : "first");
+  return out;
+}
+
+/**
+ * Angezeigter Eintrag nach „Später“: der erste, der nicht übersprungen ist. Sind alle übersprungen,
+ * beginnt die Runde von vorn (reset = true, die Ansicht leert dann ihre Liste). Leere Liste: item null.
+ */
+export function pickHero(list, skipIds = []) {
+  const skip = new Set(skipIds);
+  const item = list.find((x) => !skip.has(x.id));
+  if (item) return { item, reset: false };
+  return { item: list[0] || null, reset: list.length > 0 && skip.size > 0 };
+}
+
+/**
+ * „Als Nächstes“: die nächsten n offenen Einträge, zuerst Kartenblöcke nach Uhrzeit, dann Termine nach Uhrzeit.
+ * Vorbei ist, was vor nowMs endet. Je Karte nur ihr nächster Block; die Karte in „Jetzt dran“ (excludeId) fehlt.
+ * blocks: [{id, startMs, endMs, done}], events: [{startMs, endMs, …}] ohne ganztägige.
+ */
+export function nextUp({ blocks = [], events = [], nowMs, excludeId = null, n = 3 }) {
+  const seen = new Set(), bl = [];
+  for (const b of [...blocks].sort((a, b) => a.startMs - b.startMs)) {
+    if (b.done || b.endMs <= nowMs || b.id === excludeId || seen.has(b.id)) continue;
+    seen.add(b.id); bl.push({ ...b, kind: "block" });
+  }
+  const ev = events.filter((e) => e.endMs > nowMs).sort((a, b) => a.startMs - b.startMs).map((e) => ({ ...e, kind: "event" }));
+  return [...bl, ...ev].slice(0, n);
+}
