@@ -593,3 +593,17 @@
 @media(max-width:600px){#nav .nv-clock .nc-mini,#nav .nv-clock small{display:none}#nav .nv-clock{margin-top:0}}
 @media(prefers-reduced-motion:no-preference){.nv-clock svg{animation:nc-puls 2s ease-in-out infinite}}
 @keyframes nc-puls{50%{opacity:.45}}
+/* Wochenbrett in Meine Aufgaben und „nur Tag“ in Mein Tag (Entwurf Quest-Idee 14) */
+.wboard{grid-template-columns:repeat(7,minmax(118px,1fr));gap:8px}
+.wboard .tcol{padding:10px 8px}
+.wboard .tcol.today{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.wboard .tcol.today h4{color:var(--acc)}
+.wboard .tcol.past{opacity:.6}
+.wboard .tcol h4{flex-wrap:wrap;gap:6px;white-space:nowrap}
+.wboard .tcol h4 .wsum{margin-left:auto;font-weight:400;font-size:12px;color:var(--mute)}
+.wboard .tcard{min-width:0;padding:8px}
+.wboard .tcard .trow{flex-wrap:wrap;row-gap:4px}
+.wboard .tcard .hpill{white-space:normal;flex:0 1 auto;max-width:100%}
+.wk-bar .tm{font-size:12px;color:var(--mute);margin-left:auto}
+.tag-nurtag{font-size:13px;color:var(--mute);gap:6px;min-height:32px}
+.day-sec h3 .day-h-act{margin-left:auto}

@@ -365,3 +365,32 @@ export function mergeBackup(data, meta = {}) {
   };
   return { meta: next, cards: data.cards, ui: data.ui };
 }
+
+// ---------- Nur Tage zuweisen ----------
+/**
+ * „Automatisch einplanen“ ohne Uhrzeit: offene Aufgaben nach Rang auf die Tage verteilen, je Tag
+ * höchstens maxDay Minuten (Dauer, sonst defaultMin; 0 = ohne Grenze). Aufgaben mit Plantag (myDay)
+ * im Zeitraum belegen ihren Tag und bleiben, solche mit späterem Plantag auch. Eine Aufgabe über maxDay
+ * bekommt einen sonst leeren Tag. Später Fälliges nur, wenn im Zeitraum fällig oder mindestens „wichtig“.
+ * Ergebnis: {assign: [{taskId, dayKey, min}], rest: [taskId]}.
+ */
+export function assignDays({ dayKeys, tasks, maxDay = 0, defaultMin = 30 }) {
+  const first = dayKeys[0], last = dayKeys[dayKeys.length - 1];
+  const len = (t) => (t.durMin > 0 ? t.durMin : defaultMin);
+  const used = new Map(dayKeys.map((key) => [key, 0]));
+  const open = tasks.filter((t) => !t.done && !t.blocked);
+  for (const t of open) if (used.has(t.myDay)) used.set(t.myDay, used.get(t.myDay) + len(t));
+  const todo = open.filter((t) => !t.myDay || z.diffDays(t.myDay, first) > 0)
+    .map((t) => ({ t, k: rank(t, first) }))
+    .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 3 || z.diffDays(x.t.due, last) >= 0)
+    .sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
+  const assign = [], rest = [];
+  for (const t of todo) {
+    const min = len(t);
+    const day = dayKeys.find((key) => !maxDay || used.get(key) + min <= maxDay || used.get(key) === 0);
+    if (!day) { rest.push(t.id); continue; }
+    used.set(day, used.get(day) + min);
+    assign.push({ taskId: t.id, dayKey: day, min });
+  }
+  return { assign, rest };
+}

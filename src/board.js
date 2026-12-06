@@ -819,7 +819,8 @@ export function initPlaner(ctx) {
       for (const c of body.querySelectorAll("[data-tcol].dropcol, [data-tcol].nodrop")) c.classList.remove("dropcol", "nodrop");
       const col = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-tcol]");
       if (!col || !body.contains(col) || col.dataset.tcol === d.from) { d.target = null; return; }
-      const ok = !!zb.dropDue(col.dataset.tcol, S.today);
+      const wk = col.dataset.tcol.startsWith("d:") ? col.dataset.tcol.slice(2) : null;
+      const ok = wk ? !!zb.weekDrop(wk, S.today) : !!zb.dropDue(col.dataset.tcol, S.today);
       col.classList.add(ok ? "dropcol" : "nodrop");
       d.target = { key: col.dataset.tcol };
       return;
@@ -862,7 +863,7 @@ export function initPlaner(ctx) {
     d.ghost?.remove(); d.ph?.remove(); d.el.classList.remove("dragging");
     for (const c of body.querySelectorAll(".dropcol, .nodrop")) c.classList.remove("dropcol", "nodrop");
     const plan = P.plan(T.route.id);
-    if (d.kind === "tcard") { if (!cancel) { if (!d.moved) P.openCard(d.id); else if (d.target) dropOnDay(d.id, d.target.key); } }
+    if (d.kind === "tcard") { if (!cancel) { if (!d.moved) P.openCard(d.id); else if (d.target) (d.target.key.startsWith("d:") ? dropOnWeekDay(d.id, d.target.key.slice(2)) : dropOnDay(d.id, d.target.key)); } }
     else if (!cancel && plan) {
       if (!d.moved) { if (d.kind === "card") P.openCard(d.id); }
       else if (d.target && d.kind === "col") P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, plan.buckets.findIndex((b) => b.id === d.from), d.target.index) });
@@ -883,6 +884,17 @@ export function initPlaner(ctx) {
     toast(patch.due ? `Fällig ${dueText(patch.due)}` : "Datum entfernt", () => P.patchCard(id, prev));
   }
   P.dropOnDay = dropOnDay;
+  /** Meine Aufgaben, Woche: Karte auf einen Tag legen. Nur der Plantag (myDay) ändert sich, Fälligkeit und Zeitblöcke bleiben. */
+  function dropOnWeekDay(id, key) {
+    const card = P.card(id);
+    if (!card) return;
+    const patch = zb.weekDrop(key, S.today);
+    if (!patch) { toast("Auf vergangene Tage lässt sich nichts legen."); return; }
+    if (patch.myDay === (card.myDay || null)) return;
+    const prev = { myDay: card.myDay || null };
+    if (!P.patchCard(id, patch)) return;
+    toast(patch.myDay ? `Geplant für ${patch.myDay === S.today ? "heute" : fmtD(patch.myDay, { weekday: "long", day: "numeric", month: "short" })}` : "Tag entfernt", () => P.patchCard(id, prev));
+  }
   function dropCard(plan, d) {
     const card = P.card(d.id);
     if (!card) return;

@@ -482,6 +482,34 @@ try {
   ok("Board schmal: Spalten waagrecht scrollbar", (await evalJs("(() => { const b = document.getElementById('mine-board'); return b.scrollWidth > b.clientWidth && getComputedStyle(b).overflowX === 'auto'; })()")) === true);
   await send("Emulation.clearDeviceMetricsOverride"); await wait(300);
 
+  // Woche: sieben Tagesspalten ohne Uhrzeit, Ziehen setzt den Plantag (myDay), Übertrag von gestern
+  const myDayOf = (title) => evalJs(`Object.values(window.__db.docs).find((d) => d.title === ${JSON.stringify(title)})?.myDay ?? null`);
+  await evalJs("document.getElementById('mv-woche').click()"); await wait(300);
+  const wcols = await evalJs("[...document.querySelectorAll('#mine-week .tcol')].map((c) => c.dataset.tcol)");
+  ok("Woche: sieben Tagesspalten mit heute", wcols.length === 7 && wcols.includes("d:" + heute) && (await evalJs("JSON.parse(localStorage.getItem('planer.v1')).mineView")) === "woche", JSON.stringify(wcols));
+  await evalJs(`(() => { const d = Object.values(window.__db.docs).find((x) => x.title === 'Block A'); d.myDay = ${JSON.stringify(await berlin(-1))}; d.due = null; })()`);
+  await dragTo("Block B", "d:" + heute);
+  ok("Woche: Ziehen auf heute setzt den Plantag, Fälligkeit bleibt", (await myDayOf("Block B")) === heute && (await evalJs("[...document.querySelectorAll('[data-tcol=\"d:" + heute + "\"] .tcard .tt')].some((n) => n.textContent === 'Block B')")) === true, String(await myDayOf("Block B")));
+  ok("Woche: Plantag von gestern rückt mit „von …“ auf heute", (await evalJs("[...document.querySelectorAll('[data-tcol=\"d:" + heute + "\"] .tcard')].some((n) => n.querySelector('.tt').textContent === 'Block A' && /^von /.test(n.querySelector('.hpill')?.textContent || ''))")) === true);
+  const gestern = await berlin(-1);
+  if (wcols.includes("d:" + gestern)) { await dragTo("Block B", "d:" + gestern); ok("Woche: vergangene Tage nehmen nichts an", (await myDayOf("Block B")) === heute); }
+  await shot("16c-meine-aufgaben-woche");
+  await evalJs("document.getElementById('ps-tag').click()"); await wait(500);
+  ok("Mein Tag: Plantag von gestern steht unter „Von gestern offen“ mit „Alle auf heute“", (await evalJs("!!document.getElementById('tag-alle-heute') && [...document.querySelectorAll('.day-sec')].some((s) => s.querySelector('h3')?.textContent.startsWith('Von gestern offen') && s.textContent.includes('Block A'))")) === true);
+  await evalJs("document.getElementById('tag-alle-heute').click()"); await wait(400);
+  ok("„Alle auf heute“ setzt den Plantag auf heute", (await myDayOf("Block A")) === heute && !(await evalJs("!!document.getElementById('tag-alle-heute')")), String(await myDayOf("Block A")));
+  const w0 = (await writes()).length;
+  await evalJs("document.getElementById('tag-nurtag').click()"); await wait(200);
+  await evalJs("document.getElementById('tag-plan').click()"); await wait(500);
+  ok("Einplanen „nur Tag“: Vorschlag ohne Uhrzeit", (await evalJs("!!document.getElementById('tag-nurtag-prev')")) === true);
+  await shot("16d-nur-tag");
+  const nAssign = await evalJs("document.querySelectorAll('#tag-nurtag-prev li').length");
+  if (nAssign) { await evalJs("document.getElementById('tag-apply').click()"); await wait(500); }
+  ok("Einplanen „nur Tag“: Übernehmen setzt nur Tage, nichts im Kalender", (await writes()).length === w0 && !(await evalJs("!!document.getElementById('tag-nurtag-prev')")), `zugewiesen ${nAssign}`);
+  await evalJs("document.getElementById('tag-nurtag').click()"); await wait(200);
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
+  await evalJs("document.getElementById('mv-board').click()"); await wait(300);
+
   // Übersicht: aktive Pläne groß, die übrigen klein
   if ((await evalJs("document.querySelectorAll('#pl-side .ps').length")) && !(await evalJs("[...document.querySelectorAll('#pl-side .ps')].some((b) => b.textContent.includes('Nebenbei'))"))) {
     await evalJs("document.getElementById('ps-hub').click()"); await wait(300);
