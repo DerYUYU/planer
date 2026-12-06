@@ -1,6 +1,7 @@
 // Karten-Logik des Planers (Etappe 4): Pläne, Spalten, Karten und ihre Ansichten.
 // Reine Funktionen ohne DOM, getestet in tests/karten.test.mjs.
 import * as z from "./zeit.js";
+import * as w from "./wiederholung.js";
 
 export const PROGRESS = ["Nicht begonnen", "In Arbeit", "Erledigt"];
 export const PRIOS = ["", "Niedrig", "Mittel", "Wichtig", "Dringend"]; // 1 bis 4
@@ -278,7 +279,7 @@ export function dropOnDay(card, key, grab = 0) {
 }
 
 // ---------- Wiederkehrende Karten ----------
-export const REPEATS = [["", "Nicht wiederholen"], ["daily", "Täglich"], ["weekdays", "Werktags"], ["weekly", "Wöchentlich"], ["monthly", "Monatlich"], ["yearly", "Jährlich"]];
+export const REPEATS = [["", "Nicht wiederholen"], ["daily", "Täglich"], ["weekdays", "Werktags"], ["weekly", "Wöchentlich"], ["monthly", "Monatlich"], ["yearly", "Jährlich"], ["days", "An bestimmten Wochentagen"], ["perweek", "x-mal pro Woche, Tag egal"]];
 
 /** Nächster Termin einer wiederkehrenden Karte nach dem Tag key. */
 export function nextDue(key, repeat) {
@@ -301,13 +302,16 @@ export function nextDue(key, repeat) {
 export function nextCard(card, id, now, today) {
   if (!card.repeat || !REPEATS.some(([v]) => v === card.repeat)) return null;
   const base = card.due || card.start || today;
-  const due = nextDue(base, card.repeat);
+  // x-mal pro Woche, Tag egal: fällig am Sonntag, Runde zählt mit
+  const pw = card.repeat === "perweek" ? w.perWeekNext(card.round, card.perWeek, card.due, today) : null;
+  const due = pw ? pw.due : card.repeat === "days" ? w.nextOnDays(base, card.repeatDays) || nextDue(base, "weekly") : nextDue(base, card.repeat);
   const shift = z.diffDays(base, due);
   return {
     ...card, id, createdAt: now, progress: 0, done: false, doneAt: null, block: null, parts: [], comments: [],
     checklist: card.checklist.map((x) => ({ ...x, done: false })),
     due: card.due ? due : null, start: card.start ? z.addDays(card.start, shift) : null,
     ...(card.due || card.start ? {} : { due }),
+    ...(pw ? { round: pw.round, due: pw.due, start: null } : {}),
     order: card.order + 0.5,
   };
 }

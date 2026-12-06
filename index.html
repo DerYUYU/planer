@@ -310,6 +310,15 @@ button{cursor:pointer}
 .glist small{color:var(--mute)}
 .scope{display:flex;gap:4px 14px;flex-wrap:wrap}
 .scope .chk{font-size:14px}
+.wdays{display:flex;flex-wrap:wrap;gap:4px}
+.wday{min-width:36px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:500 13px Inter,system-ui,sans-serif;cursor:pointer}
+.wday:hover{background:var(--hover)}
+.wday[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+.wday.wide{min-width:0;color:var(--mute)}
+.rep-more{display:grid;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px}
+.rep-more .rrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.dlg .rep-more input[type=number]{width:64px;min-height:36px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:15px}
+.dlg .rep-more select,.dlg .rep-more input[type=date]{width:auto;min-height:36px;padding:4px 8px}
 .kdlg.settings{width:min(720px,calc(100vw - 32px))}
 .st-cols{grid-template-columns:minmax(0,1fr)!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -408,8 +417,9 @@ input.late{color:var(--bad);font-weight:600}
       <label class="chk"><input type="checkbox" id="f-allday"> Ganztägig</label>
       <div class="row"><label class="fld"><span>Beginn</span><input type="date" id="f-sdate"></label><label class="fld" id="w-stime"><span>Uhrzeit</span><input type="time" id="f-stime" step="900"></label></div>
       <div class="row"><label class="fld"><span>Ende</span><input type="date" id="f-edate"></label><label class="fld" id="w-etime"><span>Uhrzeit</span><input type="time" id="f-etime" step="900"></label></div>
-      <label class="fld" id="w-repeat"><span>Wiederholen</span><select id="f-repeat"><option value="">Nicht wiederholen</option><option value="daily">Täglich</option><option value="weekdays">Werktags (Mo bis Fr)</option><option value="weekly">Wöchentlich</option><option value="monthly">Monatlich</option><option value="yearly">Jährlich</option></select></label>
-      <div class="scope" id="w-scope" role="radiogroup" aria-label="Änderung gilt für" hidden><label class="chk"><input type="radio" name="scope" id="f-scope-one" checked> Nur dieser Termin</label><label class="chk"><input type="radio" name="scope" id="f-scope-all"> Alle Termine der Serie</label></div>
+      <label class="fld" id="w-repeat"><span>Wiederholen</span><select id="f-repeat"><option value="">Nicht wiederholen</option><option value="daily">Täglich</option><option value="weekdays">Werktags (Mo bis Fr)</option><option value="weekly">Wöchentlich</option><option value="monthly">Monatlich</option><option value="yearly">Jährlich</option><option value="custom">Benutzerdefiniert …</option></select></label>
+      <div class="rep-more" id="w-repmore" hidden><div class="rrow"><span>Alle</span><input type="number" id="f-repint" min="1" max="99" value="1" aria-label="Intervall"><select id="f-repfreq" aria-label="Einheit"><option value="DAILY">Tage</option><option value="WEEKLY" selected>Wochen</option><option value="MONTHLY">Monate</option><option value="YEARLY">Jahre</option></select></div><div class="wdays" id="f-repdays" role="group" aria-label="Wochentage"></div><div class="rrow"><span>Endet</span><select id="f-repend" aria-label="Endet"><option value="">nie</option><option value="until">am</option><option value="count">nach</option></select><input type="date" id="f-repuntil" aria-label="Enddatum" hidden><input type="number" id="f-repcount" min="1" max="999" value="10" aria-label="Anzahl" hidden><span id="f-repcountu" hidden>Mal</span></div><p class="info" id="f-reptext"></p></div>
+      <div class="scope" id="w-scope" role="radiogroup" aria-label="Änderung gilt für" hidden><label class="chk"><input type="radio" name="scope" id="f-scope-one" checked> Nur dieser Termin</label><label class="chk"><input type="radio" name="scope" id="f-scope-future"> Dieser und alle künftigen</label><label class="chk"><input type="radio" name="scope" id="f-scope-all"> Alle Termine der Serie</label></div>
       <label class="fld" style="margin-top:4px"><span>Ort</span><input type="text" id="f-loc" maxlength="500"></label>
       <label class="fld"><span>Beschreibung</span><textarea id="f-desc"></textarea></label>
       <label class="fld"><span>Gäste</span><input type="text" id="f-guests" placeholder="Mail-Adressen, mit Komma getrennt" autocomplete="off"></label>

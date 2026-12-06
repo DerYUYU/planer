@@ -3,6 +3,7 @@
 import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import * as lb from "./logbuch.js";
+import * as wh from "./wiederholung.js";
 import { initPlaner } from "./board.js";
 import * as nv from "./navverlauf.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
@@ -1181,6 +1182,7 @@ function openNew(init) {
   $("f-cal").onchange = () => headDot(calColor($("f-cal").value));
   fillTimes(init);
   $("f-repeat").value = ""; $("w-repeat").hidden = false; $("w-scope").hidden = true;
+  fillRep($("f-sdate").value || z.dayKey(Date.now()));
   fillGuests(null); fillRemind(null);
   $("f-meet").checked = false; $("w-meet").hidden = false;
   $("w-notify").hidden = true; $("f-notify").checked = true; $("w-notify").lastChild.textContent = " Einladungen per Mail senden";
@@ -1225,7 +1227,9 @@ function openEvent(e) {
   fillTimes(e.allDay ? { allDay: true, startKey: e.startKey, endKey: e.endKey } : { allDay: false, startMs: e.startMs, endMs: e.endMs });
   $("w-repeat").hidden = true;
   $("w-scope").hidden = !e.raw?.recurringEventId;
+  $("w-repmore").hidden = true;
   $("f-scope-one").checked = true;
+  $("f-scope-future").parentElement.hidden = guests(e);
   $("f-guests").value = "";
   fillGuests(e);
   D.remind0 = fillRemind(e);
@@ -1274,6 +1278,68 @@ function closeDialog() {
 $("d-close").onclick = closeDialog;
 $("d-form").addEventListener("submit", (ev) => { ev.preventDefault(); if (D?.mode === "new" || D?.mode === "edit") save(); });
 
+// ---------- Wiederholen: benutzerdefiniert (Entwurf Quest-Idee 21) ----------
+function readRep() {
+  const end = $("f-repend").value;
+  return {
+    freq: $("f-repfreq").value, interval: +$("f-repint").value || 1,
+    days: [...$("f-repdays").querySelectorAll(".wday[data-d]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => +b.dataset.d),
+    until: end === "until" ? $("f-repuntil").value || null : null, count: end === "count" ? +$("f-repcount").value || null : null,
+  };
+}
+function drawRep() {
+  const custom = $("f-repeat").value === "custom";
+  $("w-repmore").hidden = !custom;
+  if (!custom) return;
+  const end = $("f-repend").value;
+  $("f-repuntil").hidden = end !== "until"; $("f-repcount").hidden = $("f-repcountu").hidden = end !== "count";
+  $("f-repdays").hidden = $("f-repfreq").value !== "WEEKLY";
+  $("f-reptext").textContent = wh.ruleText(readRep());
+}
+function fillRep(startKey) {
+  const box = $("f-repdays");
+  box.textContent = "";
+  const wd = z.weekday(startKey);
+  wh.WD_SHORT.forEach((t, i) => {
+    const b = el("button", "wday", t); b.type = "button"; b.dataset.d = i; b.setAttribute("aria-pressed", String(i === wd));
+    b.onclick = () => { b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); drawRep(); };
+    box.append(b);
+  });
+  const work = el("button", "wday wide", "Arbeitstage"); work.type = "button"; work.title = "Nur Montag bis Freitag";
+  work.onclick = () => { for (const b of box.querySelectorAll(".wday[data-d]")) b.setAttribute("aria-pressed", String(+b.dataset.d < 5)); drawRep(); };
+  box.append(work);
+  $("f-repint").value = "1"; $("f-repfreq").value = "WEEKLY"; $("f-repend").value = ""; $("f-repuntil").value = ""; $("f-repcount").value = "10";
+  drawRep();
+}
+for (const id of ["f-repeat", "f-repfreq", "f-repend", "f-repint", "f-repuntil", "f-repcount"]) $(id).addEventListener("input", drawRep);
+
+/** „Dieser und alle künftigen“: alte Serie vor diesem Termin beenden, ab hier eine neue anlegen. */
+async function saveFuture(e, f, timeIn, title, loc, desc, remind) {
+  let master = null;
+  try {
+    const r = await S.mcp.callTool(SERVER, "get_event", { calendarId: e.calId, eventId: e.raw.recurringEventId }, { cache: { staleTime: 0, gcTime: 6e4 } });
+    master = r.payload?.event || r.payload;
+  } catch { /* unten */ }
+  const lines = Array.isArray(master?.recurrence) ? master.recurrence : [];
+  const rule = lines.find((x) => /^RRULE:/i.test(x));
+  const key = e.allDay ? e.startKey : z.dayKey(e.startMs);
+  const mStart = master?.start?.date || String(master?.start?.dateTime || "").slice(0, 10);
+  if (!rule) { toast("Die Regel der Serie ließ sich nicht lesen. Bitte in Google Kalender ändern."); return; }
+  if (mStart && mStart >= key) { $("d-err").textContent = "Das ist der erste Termin der Serie. Bitte „Alle Termine der Serie“ wählen."; return; }
+  const cut = wh.splitRule(rule, key, e.allDay);
+  closeDialog();
+  const res = await write("update_event", { calendarId: e.calId, eventId: master.id || e.raw.recurringEventId, recurrenceData: lines.map((x) => (x === rule ? cut.old : x)) }, null);
+  const back = res?.payload?.event || res?.payload;
+  // nur weiter, wenn Google die gekürzte Regel bestätigt; sonst gäbe es doppelte Termine
+  if (!res || (Array.isArray(back?.recurrence) && !back.recurrence.includes(cut.old))) { if (res) toast("Google hat die Serie nicht gekürzt. Bitte in Google Kalender ändern."); return; }
+  const input = { calendarId: e.calId, summary: title || "(Ohne Titel)", ...timeIn, recurrenceData: [cut.next] };
+  if (loc) input.location = loc;
+  if (desc.trim()) input.description = desc;
+  if (master.colorId) input.colorId = master.colorId;
+  if (remind !== "std") Object.assign(input, remindInput(remind));
+  await write("create_event", input, "Ab diesem Termin geändert");
+}
+
 function readForm() {
   const allDay = $("f-allday").checked;
   const sd = $("f-sdate").value, ed = $("f-edate").value || sd;
@@ -1312,6 +1378,7 @@ async function save() {
     if (desc.trim()) input.description = desc;
     const rep = $("f-repeat").value;
     if (REPEAT[rep]) input.recurrenceData = [REPEAT[rep]];
+    if (rep === "custom") input.recurrenceData = [wh.buildRule(readRep(), f.allDay)];
     if (g.list.length) { input.attendees = g.list.map((email) => ({ email })); input.notificationLevel = $("f-notify").checked ? "ALL" : "NONE"; }
     if ($("f-meet").checked) input.addGoogleMeetUrl = true;
     if (remind !== "std") Object.assign(input, remindInput(remind));
@@ -1329,6 +1396,7 @@ async function save() {
   const all = !$("w-scope").hidden && $("f-scope-all").checked;
   const timeChanged = f.allDay !== e.allDay || (f.allDay ? f.startKey !== e.startKey || f.endKey !== e.endKey : f.startMs !== e.startMs || f.endMs !== e.endMs);
   const calTo = $("f-cal").value;
+  if (!$("w-scope").hidden && $("f-scope-future").checked) { await saveFuture(e, f, timeIn, title, loc, desc, remind); return; }
   if (all && timeChanged) { $("d-err").textContent = "Die Zeit lässt sich hier nur für diesen einen Termin ändern. Für die ganze Serie bitte in Google Kalender."; return; }
   // in einen anderen Kalender: als Kopie anlegen und den alten löschen
   if (calTo && calTo !== e.calId) {
