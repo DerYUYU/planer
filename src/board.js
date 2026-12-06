@@ -5,6 +5,7 @@ import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
+import * as lb from "./logbuch.js";
 import { openStore } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
@@ -1040,6 +1041,18 @@ export function initPlaner(ctx) {
     frameWindows: (dayKey) => p.frameWindows(P.frames(), dayKey).map((w) => { const f = P.frames().find((x) => x.id === w.id); return { ...w, name: String(f?.name ?? ""), color: P.fColor(f?.color) }; }),
     /** Erledigt-Häkchen für die Tagesspalte (nur Anzeige): [{id, title, ms, color, lane}], zeitlich aufsteigend. */
     doneMarks: (dayKey, pxMin = 1) => { const m = k.doneOnDay(P.cards(), dayKey).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", ms: c.doneAt, color: P.plan(c.plan)?.color || "var(--acc)" })); const l = k.markLanes(m.map((x) => z.wallMinutes(x.ms) * pxMin), 14); return m.map((x, i) => ({ ...x, lane: l[i] })); },
+    /** Logbuch-Ebene: erfasste Läufe des Tages [{id, title, startMs, endMs, running, color, plan}] und Tagessumme in Minuten. */
+    logDay: (dayKey, now = Date.now()) => {
+      const entries = lb.dayEntries(P.cards(), { dayStartMs: z.wallToMs(dayKey, 0), dayEndMs: z.wallToMs(z.addDays(dayKey, 1), 0), now })
+        .map((e) => ({ ...e, color: P.plan(e.plan)?.color || "var(--acc)", plan: P.plan(e.plan)?.name || "" }));
+      return { entries, sum: lb.sumMin(entries) };
+    },
+    /** Logbuch-Ebene: Stand eines geplanten Zeitblocks ("ja", "teil", "nein", "offen") oder null, wenn kein Block. */
+    logState: (e, now = Date.now()) => {
+      const id = p.taskIdOf(e.raw), c = id && T.cards.get(id);
+      if (!c) return null;
+      return lb.blockState(e, lb.dayEntries([c], { dayStartMs: e.startMs, dayEndMs: e.endMs, now }), now);
+    },
     onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick, menuAt, commands, searchCards, quickCard,
     openCards: () => P.cards().filter((c) => !c.done && !P.blockOf(c)).sort(k.byOrder).slice(0, 15).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)" })),
     quickDue: (id, key) => { P.patchCard(id, { due: key }); toast("Fälligkeit gesetzt"); },
