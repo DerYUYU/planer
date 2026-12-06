@@ -219,6 +219,20 @@ try {
   await wait(300);
   ok("Karte in andere Spalte gezogen", (await evalJs("document.querySelectorAll('.bcol')[1].textContent.includes('Rechnung')")) === true);
   await shot("08-planer-board");
+  // Spalte „Erledigt“: Abhaken spielt die Belohnung in der Spalte ab, dann wandert die Karte dorthin; keine Stapel unter den Spalten
+  await evalJs("document.getElementById('col-add').click()");
+  await type("[data-fk=newcol]", "Erledigt"); await enter(); await wait(300);
+  const erlSpalte = "((t) => { const n = [...document.querySelectorAll('.kcard')].find((x) => x.textContent.includes(t)); return n ? n.closest('.bcol').querySelector('.bcol-head b')?.textContent : null; })";
+  const erlVorher = await evalJs(`${erlSpalte}('Bericht schreiben')`);
+  await evalJs("[...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Bericht schreiben')).querySelector('.kchk').click()"); await wait(120);
+  const erlSofort = await evalJs(`({ spalte: ${erlSpalte}('Bericht schreiben'), pop: !!document.querySelector('.kchk.pop') })`);
+  await wait(800);
+  const erlDanach = await evalJs(`({ spalte: ${erlSpalte}('Bericht schreiben'), stapel: document.querySelectorAll('.bcol-done').length, add: !![...document.querySelectorAll('.bcol')].find((c) => c.querySelector('.bcol-head b')?.textContent === 'Erledigt')?.querySelector('.bcol-add') })`);
+  ok("Spalte Erledigt: erst Belohnung in der Spalte, dann dorthin, ohne Stapel", erlSofort.spalte === erlVorher && erlSofort.pop && erlDanach.spalte === "Erledigt" && erlDanach.stapel === 0 && !erlDanach.add, JSON.stringify({ erlVorher, erlSofort, erlDanach }));
+  await key("Escape"); await wait(200);
+  await evalJs("[...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Bericht schreiben')).querySelector('.kchk').click()"); await wait(400);
+  ok("Spalte Erledigt: wieder öffnen bringt die Karte in ihre alte Spalte", (await evalJs(`${erlSpalte}('Bericht schreiben')`)) === erlVorher, String(await evalJs(`${erlSpalte}('Bericht schreiben')`)));
+  await key("Escape"); await wait(200);
   // Kartendetails
   const kb = await evalJs("(() => { const r = [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Bericht')).getBoundingClientRect(); return { x: r.left, y: r.top }; })()");
   await click(kb.x + 90, kb.y + 14);

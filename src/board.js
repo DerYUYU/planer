@@ -111,6 +111,9 @@ export function initPlaner(ctx) {
   P.patchCard = (id, patch) => {
     const c = T.cards.get(id);
     if (!c) return null;
+    // Spalte „Erledigt“: abgehakt dorthin, wieder geöffnet zurück (und Ziehen hinein/heraus ändert den Status)
+    const pl = c.plan && P.plan(c.plan);
+    if (pl) patch = { ...patch, ...k.doneColumnPatch(c, patch, pl, P.cards()) };
     const n = { ...c, ...patch };
     if (patch.progress === 2 && !c.done) Object.assign(n, k.finishPatch(c, Date.now()), patch.spentMin != null ? { spentMin: patch.spentMin } : {});
     if ("progress" in patch) { n.done = n.progress === 2; n.doneAt = n.done ? (patch.doneAt ?? ((c.done && c.doneAt) || Date.now())) : null; if (!n.done) { n.discarded = false; n.discardReason = ""; } }
@@ -159,6 +162,7 @@ export function initPlaner(ctx) {
     const auto = n?.done && !card.done && card.spentMin == null && n.spentMin != null; // aus der Zeiterfassung eingetragen
     if (n) toast(n.done ? (auto ? `Erledigt · ${durText(n.spentMin)} eingetragen` : "Erledigt") : "Wieder offen", () => P.patchCard(card.id, { progress: was }));
     if (n && k.askSpent(n, n.done && !card.done)) askSpent(n);
+    if (n?.done && !card.done && n.bucket !== card.bucket) setTimeout(render, k.REWARD_MS + 50); // nach der Belohnung in „Erledigt“ zeigen
   };
   // Kleine, nicht blockierende Abfrage unten rechts; trägt nur nach, Escape oder Überspringen lässt das Feld leer.
   let spentBox = null;
@@ -897,9 +901,11 @@ export function initPlaner(ctx) {
 
   function renderBoard(_, plan) {
     const byBucket = T.group === "bucket";
-    const groups = k.groupCards(visible(plan), plan, T.group, S.today);
+    const erl = byBucket ? k.doneBucketId(plan) : null; // mit Spalte „Erledigt“ steht Fertiges nur dort, ohne Stapel unter den Spalten
+    let groups = k.groupCards(visible(plan), plan, T.group, S.today);
+    if (erl) groups = k.doneColumnGroups(groups, erl, Date.now());
     const board = h("div", { class: "board" + (byBucket ? " bybucket" : ""), data: { sk: "board" } });
-    for (const g of groups) board.append(column(plan, g, byBucket));
+    for (const g of groups) board.append(column(plan, g, byBucket, erl));
     if (byBucket) {
       const add = h("div", { class: "col-add" });
       const btn = h("button", { type: "button", id: "col-add", onclick: () => {
@@ -915,13 +921,13 @@ export function initPlaner(ctx) {
     body.append(board);
   }
 
-  function column(plan, g, byBucket) {
-    const split = T.group !== "progress";
+  function column(plan, g, byBucket, erl = null) {
+    const split = T.group !== "progress" && !erl;
     const open = split ? g.cards.filter((c) => !c.done) : g.cards;
     const done = split ? g.cards.filter((c) => c.done) : [];
     const bucket = byBucket ? plan.buckets.find((b) => b.id === g.key) : null;
     const col = h("section", { class: "bcol", data: { g: g.key }, "aria-label": g.title });
-    const head = h("header", { class: "bcol-head" }, g.color ? h("i", { class: "cdot", style: { "--c": g.color } }) : null, h("b", { text: g.title }), h("span", { class: "n", text: String(open.length) }));
+    const head = h("header", { class: "bcol-head" }, g.color ? h("i", { class: "cdot", style: { "--c": g.color } }) : null, h("b", { text: g.title }), h("span", { class: "n", text: String(erl && g.key !== erl ? open.filter((c) => !c.done).length : open.length) }));
     if (bucket) {
       const more = h("button", { type: "button", class: "ib sm", "aria-label": `Spalte ${g.title} bearbeiten`, title: "Spalte bearbeiten", "aria-haspopup": "menu", onclick: () => {
         const i = plan.buckets.findIndex((b) => b.id === bucket.id);
@@ -943,7 +949,7 @@ export function initPlaner(ctx) {
     // Schnell anlegen unten in der Spalte. In anderen Gruppierungen bekommt die Karte gleich die Eigenschaft der Gruppe.
     const blank = k.normCard({ id: "-" });
     const patch = byBucket ? { bucket: g.key } : (g.key === "none" && T.group === "label" ? {} : k.dropPatch(blank, T.group, "none", g.key, S.today));
-    if (patch && !(T.group === "progress" && g.key === "2")) {
+    if (patch && !(T.group === "progress" && g.key === "2") && !(erl && g.key === erl)) {
       const input = h("input", { type: "text", maxlength: "500", placeholder: "Karte hinzufügen", title: "Mit „#plan“ am Anfang oder Ende in einen anderen Plan", "aria-label": `Karte in ${g.title} hinzufügen`, autocomplete: "off", data: { fk: "add:" + g.key } });
       hashHilfe(input);
       col.append(h("form", { class: "bcol-add", onsubmit: (ev) => {

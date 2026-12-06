@@ -589,7 +589,7 @@ test("discardPatch: erledigt und verworfen, Grund gekürzt, ans Ende der Spalte 
   const withDone = { ...plan, buckets: [...plan.buckets, { id: "b9", name: "Erledigt" }] };
   const c = card("a", { bucket: "b2" }), other = card("o", { bucket: "b9", order: 3000 }), elsewhere = card("e", { bucket: "b9", plan: "p2", order: 9e6 });
   const pt = k.discardPatch(c, "  nicht mehr nötig ", withDone, [c, other, elsewhere], 777);
-  assert.deepEqual(pt, { progress: 2, done: true, doneAt: 777, discarded: true, discardReason: "nicht mehr nötig", bucket: "b9", order: 3000 + k.ORDER_STEP });
+  assert.deepEqual(pt, { progress: 2, done: true, doneAt: 777, discarded: true, discardReason: "nicht mehr nötig", bucket: "b9", fromBucket: "b2", order: 3000 + k.ORDER_STEP });
   const stay = k.discardPatch(c, undefined, plan, [c], 1);
   assert.equal("bucket" in stay, false);
   assert.equal(stay.discardReason, "");
@@ -697,4 +697,36 @@ test("Kleine Belohnung: nur gerade eben erledigte Karten bekommen die Häkchen-A
   assert.equal(k.freshestDone(list, 1400), 100);
   assert.equal(k.freshestDone(list, 5000), null);
   assert.equal(k.freshestDone([], 5000), null);
+});
+
+test("doneColumnPatch: abhaken wandert nach „Erledigt“, wieder öffnen zurück, Ziehen ändert den Status", () => {
+  const plan = { id: "p1", buckets: [{ id: "b1", name: "To do" }, { id: "b2", name: "Doing" }, { id: "be", name: "Erledigt" }] };
+  const cards = [{ id: "x", plan: "p1", bucket: "be", order: 3000 }];
+  const c = { id: "c1", plan: "p1", bucket: "b2", done: false, order: 1000 };
+  assert.deepEqual(k.doneColumnPatch(c, { progress: 2 }, plan, cards), { bucket: "be", fromBucket: "b2", order: 3000 + k.ORDER_STEP });
+  const d = { ...c, bucket: "be", done: true, fromBucket: "b2" };
+  assert.deepEqual(k.doneColumnPatch(d, { progress: 0 }, plan, cards), { bucket: "b2", fromBucket: null, order: k.ORDER_STEP });
+  assert.equal(k.doneColumnPatch({ ...d, fromBucket: "weg" }, { progress: 1 }, plan, cards).bucket, "b1", "alte Spalte gelöscht: erste Spalte");
+  assert.deepEqual(k.doneColumnPatch(c, { bucket: "be", order: 5 }, plan, cards), { progress: 2, fromBucket: "b2" });
+  assert.deepEqual(k.doneColumnPatch(d, { bucket: "b1", order: 5 }, plan, cards), { progress: 0, fromBucket: null });
+  assert.deepEqual(k.doneColumnPatch(c, { bucket: "b1" }, plan, cards), {}, "zwischen offenen Spalten nichts");
+  assert.deepEqual(k.doneColumnPatch(c, { progress: 2, bucket: "be" }, plan, cards), {}, "Verwerfen setzt beides selbst");
+  assert.deepEqual(k.doneColumnPatch(c, { progress: 2 }, { id: "p1", buckets: [{ id: "b1", name: "To do" }] }, cards), {}, "ohne Spalte „Erledigt“ bleibt alles");
+  assert.deepEqual(k.doneColumnPatch(c, { title: "neu" }, plan, cards), {});
+});
+
+test("doneColumnGroups: Erledigtes nur in „Erledigt“, frisch Abgehaktes kurz in seiner Spalte", () => {
+  const now = 1_000_000;
+  const a = { id: "a", bucket: "b1", done: false, order: 1 };
+  const alt = { id: "alt", bucket: "b1", done: true, doneAt: now - 1e6, order: 2 };
+  const frisch = { id: "f", bucket: "be", fromBucket: "b1", done: true, doneAt: now - 100, order: 9 };
+  const e = { id: "e", bucket: "be", done: true, doneAt: now - 1e6, order: 5 };
+  const groups = [{ key: "b1", cards: [a, alt] }, { key: "be", cards: [e, frisch] }];
+  const g = k.doneColumnGroups(groups, "be", now);
+  assert.deepEqual(g[0].cards.map((c) => c.id), ["a", "f"]);
+  assert.deepEqual(g[1].cards.map((c) => c.id), ["alt", "e"]);
+  const spaeter = k.doneColumnGroups(groups, "be", now + 1000);
+  assert.deepEqual(spaeter[0].cards.map((c) => c.id), ["a"]);
+  assert.deepEqual(spaeter[1].cards.map((c) => c.id), ["alt", "e", "f"]);
+  assert.equal(k.doneColumnGroups(groups, "fehlt", now), groups);
 });

@@ -761,10 +761,50 @@ export function discardPatch(card, reason, plan, cards, now) {
   const bucket = discardBucket(card, plan);
   const patch = { progress: 2, done: true, doneAt: now, discarded: true, discardReason: String(reason ?? "").trim().slice(0, 300) };
   if (bucket !== card.bucket) {
-    patch.bucket = bucket;
+    patch.bucket = bucket; patch.fromBucket = card.bucket;
     patch.order = arr(cards).filter((x) => x.plan === card.plan && x.bucket === bucket && x.id !== card.id).reduce((m, x) => Math.max(m, x.order), 0) + ORDER_STEP;
   }
   return patch;
+}
+
+// ---------- Spalte „Erledigt“ als einziger Ort für Fertiges ----------
+// Hat ein Plan eine Spalte „Erledigt“, wandert eine abgehakte Karte dorthin (fromBucket merkt die alte Spalte)
+// und beim Wiederöffnen zurück. Ziehen in die Spalte erledigt die Karte, Herausziehen öffnet sie wieder.
+const endOrder = (cards, card, bucket) => arr(cards).filter((x) => x.plan === card.plan && x.bucket === bucket && x.id !== card.id).reduce((m, x) => Math.max(m, x.order), 0) + ORDER_STEP;
+/** Zusätzliche Felder zu einer Kartenänderung (patch), damit Erledigt-Status und Spalte „Erledigt“ zusammenpassen; {} ohne solche Spalte. */
+export function doneColumnPatch(card, patch, plan, cards) {
+  const erl = doneBucketId(plan);
+  if (!erl || !card || !patch) return {};
+  const hasB = "bucket" in patch, hasP = "progress" in patch;
+  if (hasB && !hasP) {
+    if (patch.bucket === erl && !card.done) return { progress: 2, fromBucket: card.bucket !== erl ? card.bucket : (card.fromBucket ?? null) };
+    if (patch.bucket !== erl && card.bucket === erl && card.done) return { progress: 0, fromBucket: null };
+    return {};
+  }
+  if (!hasP || hasB) return {};
+  const done = patch.progress === 2;
+  if (done && !card.done && card.bucket !== erl) return { bucket: erl, fromBucket: card.bucket, order: endOrder(cards, card, erl) };
+  if (!done && card.bucket === erl) {
+    const ids = arr(plan.buckets).map((b) => b.id);
+    const back = card.fromBucket && card.fromBucket !== erl && ids.includes(card.fromBucket) ? card.fromBucket : ids.find((id) => id !== erl);
+    return back ? { bucket: back, fromBucket: null, order: endOrder(cards, card, back) } : {};
+  }
+  return {};
+}
+/**
+ * Spalten des Boards (nach Spalte gruppiert) mit Spalte „Erledigt“: Erledigtes aus anderen Spalten steht dort,
+ * frisch Abgehaktes bleibt für die Belohnung noch kurz (ms) in seiner alten Spalte.
+ */
+export function doneColumnGroups(groups, erl, now, ms = REWARD_MS) {
+  const list = arr(groups), g = list.find((x) => x.key === erl);
+  if (!g) return list;
+  const keys = new Set(list.map((x) => x.key));
+  const stay = (c) => c.done && freshDone(c, now, ms) != null && c.fromBucket && c.fromBucket !== erl && keys.has(c.fromBucket);
+  const moved = list.filter((x) => x.key !== erl).flatMap((x) => x.cards.filter((c) => c.done && !stay(c)));
+  const back = g.cards.filter(stay);
+  return list.map((x) => x.key === erl
+    ? { ...x, cards: [...x.cards.filter((c) => !back.includes(c)), ...moved].sort(byOrder) }
+    : { ...x, cards: [...x.cards.filter((c) => !moved.includes(c)), ...back.filter((c) => c.fromBucket === x.key)] });
 }
 
 // ---------- Ziel als Kopf des Plans (Entwurf Quest-Idee 10) ----------
