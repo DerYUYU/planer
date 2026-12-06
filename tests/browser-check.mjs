@@ -66,7 +66,7 @@ try {
   ok("Stundenhöhe 100 px", H === 100 && Math.round((await box(".wk-body")).h) === 24 * 100, String(H));
   const st = await evalJs("document.querySelector('.wk-scroll').scrollTop");
   ok("Beim Öffnen steht 7 Uhr oben", Math.abs(st - (7 * 100 - 8)) <= 1, String(st));
-  const look = await evalJs("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, detail: getComputedStyle(document.getElementById('dlg')).display, main: Math.round(document.querySelector('.main').getBoundingClientRect().right), w: innerWidth, h: innerHeight, logo: document.querySelector('.brand img').naturalWidth, nav: [...document.querySelectorAll('#nav .nv')].map((b) => b.textContent.trim()), input: document.querySelectorAll('#nav input').length })");
+  const look = await evalJs("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, detail: getComputedStyle(document.getElementById('dlg')).display, main: Math.round(document.querySelector('.main').getBoundingClientRect().right), w: innerWidth, h: innerHeight, logo: document.querySelector('.brand img').naturalWidth, nav: [...document.querySelectorAll('#nav .nv:not([hidden])')].map((b) => b.textContent.trim()), input: document.querySelectorAll('#nav input').length })");
   ok("Dunkel und Violett als Standard", (hell ? look.theme === "light" : look.theme === "dark") && look.accent === "violett", JSON.stringify(look));
   ok("Kalender bis zum rechten Rand", look.detail === "none" && look.main === look.w, JSON.stringify(look));
   ok("Navigation: Logo, Kalender, Planer, Mail, Einstellungen, ohne Eingabe", look.logo > 0 && look.nav.join(",") === "Kalender,Planer,Mail,Einstellungen,Einklappen" && look.input === 0, JSON.stringify(look.nav));
@@ -321,7 +321,17 @@ try {
   }
   await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(1300);
   ok("Jetzt dran: Start lässt die große Uhr laufen", /^\d\d:\d\d$/.test(await evalJs("document.querySelector('#tag-hero .hero-clock.on')?.textContent || ''")) && (await evalJs("document.getElementById('tag-hero-timer').getAttribute('aria-pressed')")) === "true");
-  await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(200);
+  // Laufende Arbeit immer sichtbar: Uhr in der Navigation in allen Bereichen, laufende Karte oben in Mein Tag
+  const runId = await evalJs("document.getElementById('tag-hero')?.dataset.id || ''");
+  const nav1 = await evalJs(`(() => { const b = document.getElementById('nav-timer'); return { vis: !!b && !b.hidden && b.getBoundingClientRect().height > 0, t: b?.querySelector('b')?.textContent || '', id: b?.dataset.id || '', run: document.getElementById('tag-hero').classList.contains('run'), skip: !!document.getElementById('tag-hero-skip') }; })()`);
+  ok("Laufende Arbeit: Uhr in der Navigation und Jetzt dran farbig markiert, ohne Später", nav1.vis && /^\d\d:\d\d$/.test(nav1.t) && nav1.id === runId && nav1.run && !nav1.skip, JSON.stringify(nav1));
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(1300);
+  const nav2 = await evalJs(`(() => { const b = document.getElementById('nav-timer'); return { vis: !b.hidden && b.getBoundingClientRect().height > 0, t: b.querySelector('b').textContent, tip: b.title }; })()`);
+  ok("Laufende Arbeit: Uhr bleibt im Kalender sichtbar und zählt weiter", nav2.vis && /^\d\d:\d\d$/.test(nav2.t) && nav2.t !== "00:00" && nav2.tip.startsWith("Timer läuft:"), JSON.stringify(nav2));
+  await evalJs("document.getElementById('nav-timer').click()"); await wait(400);
+  ok("Laufende Arbeit: Klick auf die Uhr öffnet Mein Tag mit der laufenden Karte oben", (await evalJs("document.getElementById('app').dataset.area")) === "planer" && (await evalJs("document.getElementById('tag-hero')?.dataset.id || ''")) === runId);
+  await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(300);
+  ok("Laufende Arbeit: nach Stopp ist die Uhr in der Navigation weg", (await evalJs("document.getElementById('nav-timer').hidden")) === true);
   await shot("15b-mein-tag-zeitstrahl");
   await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 900, deviceScaleFactor: 1, mobile: false }); await wait(300);
   ok("Mein Tag schmal: eine Spalte, „Jetzt dran“ vor dem Zeitstrahl", (await evalJs("document.getElementById('tag-hero').getBoundingClientRect().top < document.getElementById('tag-zeitstrahl').getBoundingClientRect().top")) === true);

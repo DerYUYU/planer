@@ -43,10 +43,14 @@ test("Lücken: nur ab 30 Minuten, Überlappungen zusammengefasst", () => {
   assert.equal(t.gapLabel(45), "frei · 45 Min");
 });
 
-test("Jetzt dran: laufender Block, dann Timer, dann Fokus-Reihenfolge; ohne heute Als Erstes", () => {
+test("Jetzt dran: laufender Timer oben, dann laufender Block, dann Fokus-Reihenfolge; ohne heute Als Erstes", () => {
   const blocks = [{ id: "b1", startMs: at(14), endMs: at(15) }, { id: "b2", startMs: at(15, 30), endMs: at(16) }, { id: "fertig", startMs: at(14), endMs: at(15), done: true }];
   const q = t.heroQueue({ blocks, runningId: "tm", queueIds: ["b1", "x", "tm", "zu"], nowMs: at(14, 35), isOpen: (id) => id !== "zu" });
-  assert.deepEqual(q, [{ id: "b1", kind: "jetzt", untilMs: at(15) }, { id: "tm", kind: "laeuft", untilMs: null }, { id: "x", kind: "next", untilMs: null }]);
+  assert.deepEqual(q, [{ id: "tm", kind: "laeuft", untilMs: null, run: true }, { id: "b1", kind: "jetzt", untilMs: at(15) }, { id: "x", kind: "next", untilMs: null }]);
+  // läuft der Timer der Karte im laufenden Block, bleibt „bis …“ erhalten
+  assert.deepEqual(t.heroQueue({ blocks, runningId: "b1", queueIds: ["x"], nowMs: at(14, 35) })[0], { id: "b1", kind: "jetzt", untilMs: at(15), run: true });
+  // erledigte laufende Karte zählt nicht
+  assert.equal(t.heroQueue({ blocks, runningId: "zu", queueIds: [], nowMs: at(14, 35), isOpen: (id) => id !== "zu" })[0].id, "b1");
   assert.deepEqual(t.heroQueue({ blocks, queueIds: ["x"], nowMs: at(13) }).map((x) => [x.id, x.kind]), [["x", "next"]]);
   assert.deepEqual(t.heroQueue({ blocks, runningId: "tm", queueIds: ["x", "b1"], nowMs: at(14, 35), isToday: false }).map((x) => [x.id, x.kind]), [["b1", "first"], ["b2", "first"], ["x", "first"]]);
 });
@@ -57,6 +61,21 @@ test("Später: nächster nicht übersprungener Eintrag, am Ende wieder von vorn"
   assert.deepEqual(t.pickHero(l, ["a"]), { item: { id: "b" }, reset: false });
   assert.deepEqual(t.pickHero(l, ["a", "b"]), { item: { id: "a" }, reset: true });
   assert.deepEqual(t.pickHero([], ["a"]), { item: null, reset: false });
+});
+
+test("Später überspringt die Karte mit laufendem Timer nicht", () => {
+  const l = [{ id: "a", run: true }, { id: "b" }];
+  assert.deepEqual(t.pickHero(l, ["a"]), { item: l[0], reset: false });
+  assert.deepEqual(t.pickHero(l, ["a", "b"]), { item: l[0], reset: false });
+});
+
+test("Uhr in der Navigation: laufende Karte mit Zeit, sonst nichts", () => {
+  const ct = (ms) => String(Math.floor(ms / 1000));
+  assert.equal(t.navClock([], at(10), ct), null);
+  assert.equal(t.navClock([{ id: "a", runningSince: null }, { id: "b", runningSince: at(9), done: true }, { id: "c", runningSince: "x" }], at(10), ct), null);
+  assert.deepEqual(t.navClock([{ id: "a" }, { id: "b", title: "Bericht", runningSince: at(9, 59) }], at(10), ct), { id: "b", title: "Bericht", ms: 60000, text: "60", label: "Timer läuft: Bericht · 60" });
+  assert.equal(t.navClock([{ id: "c", title: "", runningSince: at(11) }], at(10), ct).ms, 0);
+  assert.equal(t.navClock([{ id: "c", runningSince: at(9) }], at(10), ct).title, "(Ohne Titel)");
 });
 
 test("Als Nächstes: Blöcke nach Uhrzeit, dann Termine, höchstens drei, ohne Vorbei und ohne Jetzt-dran-Karte", () => {

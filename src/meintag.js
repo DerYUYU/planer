@@ -320,10 +320,10 @@ export function initMine(P) {
     const pl = P.plan(c.plan);
     const b = cardBlocks.filter((x) => x.id === c.id && !x.done && x.endMs > now).sort((a, b2) => a.startMs - b2.startMs)[0];
     const ab = b && b.startMs > now ? ` · ab ${z.hhmm(b.startMs)}` : "";
-    const kopf = item.kind === "jetzt" ? `Jetzt dran · bis ${z.hhmm(item.untilMs)}` : item.kind === "laeuft" ? "Jetzt dran" : item.kind === "first" ? "Als Erstes" + ab : "Als Nächstes" + ab;
+    const kopf = item.kind === "jetzt" ? `Jetzt dran · bis ${z.hhmm(item.untilMs)}` : item.kind === "laeuft" ? "Jetzt dran · Timer läuft" : item.kind === "first" ? "Als Erstes" + ab : "Als Nächstes" + ab;
     const run = k.runningCard([c]) ? c.runningSince : null;
     const prio = k.PRIOS[c.prio] || "";
-    return h("section", { class: "day-hero", id: "tag-hero", style: { "--c": pl?.color || "var(--acc)" }, data: { id: c.id } },
+    return h("section", { class: "day-hero" + (run ? " run" : ""), id: "tag-hero", style: { "--c": pl?.color || "var(--acc)" }, data: { id: c.id } },
       h("div", { class: "hero-k", text: kopf }),
       h("h3", {}, h("button", { type: "button", class: "hero-t", onclick: () => P.openCard(c.id), title: "Karte öffnen" }, c.title || "(Ohne Titel)")),
       h("div", { class: "hero-row" },
@@ -333,7 +333,7 @@ export function initMine(P) {
       h("div", { class: "hero-row hero-acts" },
         h("button", { type: "button", class: "btn" + (run ? "" : " pri"), id: "tag-hero-timer", "aria-pressed": String(!!run), onclick: () => P.toggleTimer(c.id) }, ico(run ? "stop" : "play", 16), run ? " Stopp" : " Start"),
         h("button", { type: "button", class: "btn", id: "tag-hero-done", onclick: () => P.toggleDone(c) }, ico("check", 16), " Fertig"),
-        n > 1 ? h("button", { type: "button", class: "btn", id: "tag-hero-skip", title: "Die nächste Karte zeigen (ändert nichts an der Karte)", onclick: () => { T.heroSkip = [...(T.heroSkip || []), c.id]; P.renderBody(); } }, "Später") : null));
+        n > 1 && !item.run ? h("button", { type: "button", class: "btn", id: "tag-hero-skip", title: "Die nächste Karte zeigen (ändert nichts an der Karte)", onclick: () => { T.heroSkip = [...(T.heroSkip || []), c.id]; P.renderBody(); } }, "Später") : null));
   }
 
   /** Ehrlich sagen, dass heute nichts mehr frei ist, und auf morgen verweisen. */

@@ -347,6 +347,8 @@
 .tg-now{position:absolute;left:-6px;right:0;border-top:2px solid var(--now);z-index:2;pointer-events:none}
 .tg-now:before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--now)}
 .day-hero{background:linear-gradient(135deg,color-mix(in srgb,var(--c) 26%,var(--elev)),var(--elev));border:1px solid color-mix(in srgb,var(--c) 40%,var(--line));border-radius:16px;padding:20px 24px}
+.day-hero.run{border:2px solid var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
+.day-hero.run .hero-k{color:var(--acc);font-weight:600}
 .day-hero.calm{background:var(--pane);border-color:var(--line);color:var(--mute);padding:18px 24px}
 .day-hero.calm p{margin:0}
 .hero-k{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
@@ -546,3 +548,17 @@
 .wgoal.ok .wg-bar i { background: #33b679; }
 .wg-list .wgoal { display: flex; padding: 6px 0; font-size: 13px; }
 .wg-list .wgoal .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: inherit; }
+
+/* Laufende Arbeit: kleine Uhr in der Navigation, in allen Bereichen sichtbar */
+.nv-clock{color:var(--accink);background:var(--acc);font-variant-numeric:tabular-nums;margin-top:6px}
+.nv-clock:hover{background:color-mix(in srgb,var(--acc) 85%,var(--ink));color:var(--accink)}
+.nv-clock[hidden]{display:none}
+.nv-clock span{display:flex;flex-direction:column;min-width:0;line-height:1.15}
+.nv-clock b{font-size:15px;font-weight:600}
+.nv-clock small{font-size:11px;font-weight:500;overflow:hidden;text-overflow:ellipsis;opacity:.85}
+.app.navsmall .nv-clock{flex-direction:column;gap:0;min-height:48px;font-size:10px}
+.app.navsmall .nv-clock .nc-mini{display:block}
+.nv-clock .nc-mini{display:none;font-size:10px;font-weight:600;font-style:normal}
+@media(max-width:600px){#nav .nv-clock .nc-mini,#nav .nv-clock small{display:none}#nav .nv-clock{margin-top:0}}
+@media(prefers-reduced-motion:no-preference){.nv-clock svg{animation:nc-puls 2s ease-in-out infinite}}
+@keyframes nc-puls{50%{opacity:.45}}

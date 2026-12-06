@@ -5,6 +5,7 @@ import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
+import { navClock } from "./tagstrahl.js";
 import { openStore } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
@@ -130,8 +131,22 @@ export function initPlaner(ctx) {
     return h("button", { type: "button", class: "ktimer" + (run ? " on" : ""), "aria-pressed": String(!!run), data: { id: card.id }, "aria-label": run ? "Zeiterfassung stoppen" : "Zeiterfassung starten", title: run ? "Stoppen" : "Zeit erfassen",
       onclick: (ev) => { ev.stopPropagation(); P.toggleTimer(card.id); } }, ico(run ? "stop" : "play", size), run ? h("span", { class: "tt", data: { since: String(run) }, text: k.clockText(Date.now() - run) }) : null);
   };
+  // kleine Uhr in der Navigation (alle Bereiche): zeigt die laufende Karte, Klick führt zu Mein Tag
+  const navBtn = document.getElementById("nav-timer");
+  if (navBtn) navBtn.onclick = () => { ctx.setArea("planer"); go({ kind: "tag" }); };
+  P.updateNavClock = () => {
+    if (!navBtn) return;
+    const nc = navClock(P.cards(), Date.now(), k.clockText);
+    if (navBtn.hidden !== !nc) navBtn.hidden = !nc;
+    if (!nc) return;
+    const txt = (sel, t) => { const e = navBtn.querySelector(sel); if (e && e.textContent !== t) e.textContent = t; };
+    txt("b", nc.text); txt(".nc-mini", nc.text); txt("small", nc.title);
+    navBtn.dataset.id = nc.id;
+    const tip = nc.label + " · zu Mein Tag";
+    if (navBtn.title !== tip) { navBtn.title = tip; navBtn.setAttribute("aria-label", tip); }
+  };
   // jede Sekunde nur die Anzeigen der laufenden Timer neu schreiben
-  setInterval(() => { const now = Date.now(); for (const e of document.querySelectorAll(".ktimer .tt[data-since]")) { const t = k.clockText(now - Number(e.dataset.since)); if (e.textContent !== t) e.textContent = t; } }, 1000);
+  setInterval(() => { P.updateNavClock(); const now = Date.now(); for (const e of document.querySelectorAll(".ktimer .tt[data-since]")) { const t = k.clockText(now - Number(e.dataset.since)); if (e.textContent !== t) e.textContent = t; } }, 1000);
   P.toggleDone = (card) => {
     const was = card.progress;
     const n = P.patchCard(card.id, { progress: card.done ? 0 : 2 });
@@ -435,7 +450,7 @@ export function initPlaner(ctx) {
   P.go = go;
 
   let raf = 0;
-  function render() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderNow(); P.refreshCard?.(); }); }
+  function render() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; P.updateNavClock?.(); renderNow(); P.refreshCard?.(); }); }
   P.render = render;
   function renderNow() {
     if (!ctx.isArea("planer")) { T.stale = true; return; }
