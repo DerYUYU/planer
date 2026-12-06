@@ -828,6 +828,19 @@ try {
   await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))"); await wait(300);
   ok("Logbuch: Taste L blendet aus", (await evalJs("document.getElementById('b-logbuch').getAttribute('aria-pressed') === 'false' && !document.querySelector('.logblk')")) === true);
 
+  // Wochenrückblick (Quest-Idee 8): Taste R im Planer, Balken je Tag, Stunden je Plan, Zeitblöcke
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }))"); await wait(500);
+  const rb = await evalJs(`(() => { const t = document.getElementById('rb-total'); return { cur: document.getElementById('ps-rueck')?.getAttribute('aria-current'), days: document.querySelectorAll('#rb .rb-day').length,
+    total: t?.querySelector('b')?.textContent || '', rows: document.querySelectorAll('#rb-plans tbody tr').length, stats: document.querySelectorAll('.rb-stat').length,
+    blocks: !!document.getElementById('rb-blocklist') || !!document.querySelector('#rb .m-empty'), week: document.getElementById('rb-week')?.textContent || '', next: document.getElementById('rb-next')?.disabled, bar: document.querySelector('#rb .rb-day.today .rb-stack i')?.offsetHeight || 0 }; })()`);
+  ok("Rückblick: Taste R öffnet die Ansicht neben Mein Tag mit sieben Tagesbalken und Kennzahlen", rb.cur === "page" && rb.days === 7 && rb.stats === 4 && rb.blocks && rb.next === true && rb.week.startsWith("KW"), JSON.stringify(rb));
+  ok("Rückblick: die eben erfasste Zeit steht bei ihrem Plan und als Balken am heutigen Tag", rb.rows >= 1 && rb.total !== "0 Std." && rb.bar > 0, JSON.stringify(rb));
+  await shot("31-rueckblick");
+  await evalJs("document.getElementById('rb-prev').click()"); await wait(300);
+  const rbVor = await evalJs("({ week: document.getElementById('rb-week')?.textContent || '', next: document.getElementById('rb-next')?.disabled, now: document.getElementById('rb-now')?.disabled })");
+  ok("Rückblick: vorige Woche blättern, „Diese Woche“ führt zurück", rbVor.week !== rb.week && rbVor.next === false && rbVor.now === false, JSON.stringify(rbVor));
+  await evalJs("document.getElementById('rb-now').click()"); await wait(300);
   // Fokus: Uhr als Stoppuhr oder Rest bis zur geplanten Dauer, Sekunden ausblendbar
   await evalJs("document.getElementById('a-planer').click()"); await wait(300);
   await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))"); await wait(400);

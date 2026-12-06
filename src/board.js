@@ -13,6 +13,7 @@ import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./do
 import { initViews } from "./ansichten.js";
 import { initCard } from "./karte.js";
 import { initMine } from "./meintag.js";
+import { initReview } from "./rueckblick.js";
 import { initFocus } from "./fokus.js";
 import { initSettings } from "./einstellungen.js";
 
@@ -32,7 +33,7 @@ export function initPlaner(ctx) {
   root.textContent = "";
   root.append(side, h("div", { class: "pl-main" }, top, note, body));
 
-  const okRoute = (r) => (r && ["hub", "tag", "meine", "plan"].includes(r.kind)
+  const okRoute = (r) => (r && ["hub", "tag", "rueck", "meine", "plan"].includes(r.kind)
     ? { kind: r.kind, id: typeof r.id === "string" ? r.id : null, view: VIEWS.some(([v]) => v === r.view) ? r.view : "board" } : { kind: "hub" });
   const T = {
     store: null, cards: new Map(), meta: {}, loaded: false, note: "",
@@ -451,6 +452,8 @@ export function initPlaner(ctx) {
     ctx.merke?.();
   }
   P.go = go;
+  P.top = () => top;
+  P.activePlans = () => zb.pickActive(P.plans(), P.cards(), S.today).active;
 
   let raf = 0;
   function render() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; P.updateNavClock?.(); renderNow(); P.refreshCard?.(); }); }
@@ -474,6 +477,7 @@ export function initPlaner(ctx) {
     side.append(
       item({ kind: "hub" }, ico("home"), "Übersicht", 0, "", "ps-hub"),
       item({ kind: "tag" }, ico("sun"), "Mein Tag", dueNow.length, dueNow.some((c) => k.isLate(c, S.today)) ? "late" : "", "ps-tag"),
+      item({ kind: "rueck" }, ico("chart"), "Rückblick", 0, "", "ps-rueck"),
       item({ kind: "meine" }, ico("tasks"), "Meine Aufgaben", open.length, "", "ps-meine"),
       h("h2", {}, "Pläne", h("button", { type: "button", class: "ib sm", "aria-label": "Neuer Plan", title: "Neuer Plan", onclick: () => editPlan(null) }, ico("plus"))),
       ...P.plans().map((pl) => item({ kind: "plan", id: pl.id, view }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name, open.filter((c) => c.plan === pl.id).length)),
@@ -523,7 +527,7 @@ export function initPlaner(ctx) {
     const r = T.route;
     const plan = r.kind === "plan" ? P.plan(r.id) : null;
     // nur neu bauen, wenn sich etwas an der Kopfzeile geändert hat (sonst verliert die Suche beim Tippen den Fokus)
-    const sig = JSON.stringify([r, plan?.name, plan?.color, T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.()]);
+    const sig = JSON.stringify([r, plan?.name, plan?.color, T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.(), P.views.rueckSig?.()]);
     if (top.dataset.sig === sig) return;
     top.dataset.sig = sig;
     top.textContent = "";
@@ -534,6 +538,9 @@ export function initPlaner(ctx) {
     } else if (r.kind === "tag") {
       top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Mein Tag" }), h("small", { text: fmtD(S.today, { weekday: "long", day: "numeric", month: "long" }) })), h("span", { class: "sp" }));
       P.views.tagTop?.(top);
+    } else if (r.kind === "rueck") {
+      top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Rückblick" }), h("small", { id: "rb-week", text: P.views.rueckTitle() })), h("span", { class: "sp" }));
+      P.views.rueckTop(top);
     } else if (r.kind === "meine") {
       top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Meine Aufgaben" })), h("span", { class: "sp" }), searchBox(), filterBtn(false));
     } else if (plan) {
@@ -570,6 +577,7 @@ export function initPlaner(ctx) {
     if (!T.loaded) body.append(h("p", { class: "m-empty", text: T.note ? "Die Karten sind gerade nicht erreichbar." : "Wird geladen." }));
     else if (r.kind === "hub") renderHub();
     else if (r.kind === "tag") P.views.tag(body);
+    else if (r.kind === "rueck") P.views.rueck(body);
     else if (r.kind === "meine") P.views.meine(body);
     else {
       const plan = P.plan(r.id);
@@ -959,6 +967,7 @@ export function initPlaner(ctx) {
     if (kk === "/") { document.getElementById("pl-q")?.focus(); return !!document.getElementById("pl-q"); }
     if (kk === "n" || kk === "q") { focusQuick(); return true; }
     if (kk === "p") { go({ kind: "tag" }); P.planDayNow?.(); return true; }
+    if (kk === "r") { go({ kind: "rueck" }); return true; }
     if (kk === "f" && !document.querySelector(".pal, dialog[open]")) { P.openFocus(); return true; }
     if (r.kind === "plan" && /^[1-4]$/.test(kk)) { go({ ...r, view: VIEWS[+kk - 1][0] }); return true; }
     return false;
@@ -1035,6 +1044,7 @@ export function initPlaner(ctx) {
     const r = T.route, inPlan = r.kind === "plan" && P.plan(r.id);
     const list = [
       { id: "p-tag", titel: "Mein Tag", gruppe: "Navigation", symbol: "planer", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); } },
+      { id: "p-rueck", titel: "Wochenrückblick", gruppe: "Navigation", kuerzel: "R", symbol: "planer", stichworte: ["rückblick", "woche", "stunden", "review"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "rueck" }); } },
       { id: "p-meine", titel: "Meine Aufgaben", gruppe: "Navigation", symbol: "aufgabe", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "meine" }); } },
       ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
       { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
@@ -1065,7 +1075,7 @@ export function initPlaner(ctx) {
     return c;
   }
 
-  initCard(P); initViews(P); initMine(P); initFocus(P); initSettings(P);
+  initCard(P); initViews(P); initMine(P); initReview(P); initFocus(P); initSettings(P);
   start();
   render();
   return {
