@@ -757,6 +757,36 @@ try {
   await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))"); await wait(300);
   ok("Logbuch: Taste L blendet aus", (await evalJs("document.getElementById('b-logbuch').getAttribute('aria-pressed') === 'false' && !document.querySelector('.logblk')")) === true);
 
+  // Wunsch-Knopf: „Wunsch notieren“ in Strg+K legt den Plan „Planer-Wünsche“ an und eine Karte darin
+  const wPlans = () => evalJs("window.__db.docs['data/users/pruefer/planer'].plans.filter((p) => p.name === 'Planer-Wünsche').map((p) => p.id)");
+  const wCards = (id) => evalJs(`Object.entries(window.__db.docs).filter(([k, v]) => k.includes('/tasks/') && v.plan === ${JSON.stringify(id)}).map(([, v]) => v.title)`);
+  const wLastPlan = () => evalJs("JSON.parse(localStorage.getItem('planer.v1') || '{}').lastPlan || ''");
+  const wLast = await wLastPlan();
+  const wunsch = async (text) => {
+    await evalJs("document.activeElement?.blur()");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 }); await wait(200);
+    await send("Input.insertText", { text: "Wunsch notieren" }); await wait(300);
+    await enter(); await wait(300);
+    const feld = await evalJs("document.querySelector('.pb-eingabe')?.value");
+    await send("Input.insertText", { text }); await wait(300);
+    const zeile = await evalJs("document.querySelector('.pb-zeile[aria-selected=true] .pb-titel')?.textContent || ''");
+    return { feld, zeile };
+  };
+  ok("Wunsch: noch kein Plan „Planer-Wünsche“", (await wPlans()).length === 0);
+  const w1z = await wunsch("Export als CSV");
+  await shot("31-wunsch");
+  await enter(); await wait(500);
+  const wp1 = await wPlans();
+  ok("Wunsch: Befehl füllt „Wunsch “ vor, Vorschauzeile oben", w1z.feld === "Wunsch " && w1z.zeile === "Wunsch notieren: Export als CSV", JSON.stringify(w1z));
+  ok("Wunsch: Plan angelegt, Karte darin", wp1.length === 1 && JSON.stringify(await wCards(wp1[0])) === '["Export als CSV"]', JSON.stringify(wp1));
+  await wunsch("Dunkles Druckbild"); await enter(); await wait(500);
+  const wp2 = await wPlans();
+  ok("Wunsch: zweiter Wunsch im selben Plan, kein zweiter Plan", wp2.length === 1 && (await wCards(wp2[0])).length === 2, JSON.stringify(wp2));
+  ok("Wunsch: zuletzt genutzter Plan bleibt", (await wLastPlan()) === wLast, wLast);
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  ok("Wunsch: Plan steht in der Planer-Leiste", (await evalJs("[...document.querySelectorAll('#pl-side .ps')].some((b) => b.textContent.includes('Planer-Wünsche'))")) === true);
+  await shot("32-wunsch-plan");
+
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });

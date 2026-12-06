@@ -448,3 +448,15 @@ test("beschreibe: Vorschauzeile für Termin und Aufgabe", () => {
   assert.equal(L.dauerText(90), "1 Std. 30 Min.");
   assert.equal(L.dauerText(120), "2 Std.");
 });
+
+test("leseWunsch: Wunsch an den Planer erkennen", () => {
+  assert.deepEqual(L.leseWunsch("Wunsch Dunkles Druckbild"), { art: "wunsch", titel: "Dunkles Druckbild" });
+  assert.deepEqual(L.leseWunsch("  wunsch:  Kalender  zeigt KW "), { art: "wunsch", titel: "Kalender zeigt KW" });
+  assert.deepEqual(L.leseWunsch("Wunsch notieren Export als CSV"), { art: "wunsch", titel: "Export als CSV" });
+  assert.deepEqual(L.leseWunsch("Wunsch – morgen 15 Uhr bleibt Text"), { art: "wunsch", titel: "morgen 15 Uhr bleibt Text" });
+  assert.equal(L.leseWunsch("Wunsch "), null);
+  assert.equal(L.leseWunsch("Wunsch notieren"), null);
+  assert.equal(L.leseWunsch("Wunschzettel schreiben"), null);
+  assert.equal(L.leseWunsch("Aufgabe Wunsch prüfen"), null);
+  assert.equal(L.leseWunsch(""), null);
+});

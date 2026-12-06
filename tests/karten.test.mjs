@@ -548,3 +548,12 @@ test("Verworfene Karten zählen nicht im Wochenziel und nicht in Heute erledigt"
   assert.equal(k.weekProgress([ok, no], "stunden", T).done, 30);
   assert.deepEqual(k.doneOnDay([ok, no], "2026-12-03").map((c) => c.id), ["a"]);
 });
+
+test("planByName: Plan „Planer-Wünsche“ finden, sonst null", () => {
+  const plans = [{ id: "p1", name: "Arbeit" }, { id: "p2", name: " planer-wünsche " }];
+  assert.equal(k.WUNSCH_PLAN, "Planer-Wünsche");
+  assert.equal(k.planByName(plans, k.WUNSCH_PLAN)?.id, "p2");
+  assert.equal(k.planByName([{ id: "p1", name: "Arbeit" }], k.WUNSCH_PLAN), null);
+  assert.equal(k.planByName(null, k.WUNSCH_PLAN), null);
+  assert.equal(k.planByName(plans, "  "), null);
+});
