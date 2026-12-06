@@ -4,7 +4,7 @@ import { UI_SIZES } from "./planfilter.js";
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 export const KEYS = [
   ["Alt+1 Alt+2 Alt+3", "Kalender, Planer, Mail"], ["G", "Mail und zuletzt genutzter Bereich"], ["B", "Planer und Kalender wechseln"], ["T", "Heute"], ["D W M A", "Tag, Woche, Monat, Agenda"],
-  ["X, 2 bis 9", "Mehrere Tage"], ["L", "Logbuch im Kalender ein- und ausblenden"], ["← →", "Zurück, weiter"], ["N", "Neuer Termin, im Planer neue Karte"], ["Q", "Neue Karte"],
+  ["X, 2 bis 9", "Mehrere Tage"], ["L", "Logbuch im Kalender ein- und ausblenden"], ["← →", "Zurück, weiter"], ["N", "Neuer Termin, im Planer neue Karte"], ["Q", "Neue Karte"], ["Strg+Umschalt+E", "Einfall in den Eingang (Allgemeine To-dos), jede Zeile eine Karte; in der App auf Wunsch in ganz Windows"],
   ["P", "Automatisch einplanen (gewählter Zeitraum)"], ["F", "Fokus-Ansicht, auch aus dem Kalender"], ["Strg+Enter", "In Karte und Fokus: erledigt und weiter"], ["1 bis 4", "Im Plan: Board, Raster, Zeitplan, Diagramme"], ["/", "Im Planer suchen"],
   ["Entf", "Gewählten Termin löschen"], ["Esc", "Fenster schließen, die Karte speichert dabei"], ["?", "Diese Übersicht"],
 ];
@@ -94,6 +94,15 @@ export function initSettings(P) {
     ctx.installButton(app);
     sec("app", "App",
       chk("st-winfull", "Beim Öffnen der installierten App die ganze Bildschirmfläche nutzen", pref.winFull !== false, (v) => { pref.winFull = v; ctx.savePref(); if (v) ctx.fitWindow(); }),
+      chk("st-eingang-system", "Strg+Umschalt+E in ganz Windows: Einfall in den Eingang, auch wenn der Planer im Hintergrund ist", !!pref.eingangSystem && P.eingangSystemAn(), async (v) => {
+        if (!v) { pref.eingangSystem = false; ctx.savePref(); await P.eingangSystemAus(); ctx.toast("Aus. Im Planer selbst geht Strg+Umschalt+E weiter."); return; }
+        const r = await P.eingangSystem(true);
+        pref.eingangSystem = r === "granted"; ctx.savePref();
+        ctx.toast({ granted: "An: Strg+Umschalt+E notiert ab jetzt aus jedem Programm.", denied: "Die Erlaubnis für Kürzel ist abgelehnt. Im Fenster Berechtigungen kannst du sie einschalten.",
+          busy: "Strg+Umschalt+E ist schon von einem anderen Programm belegt.", prompt: "Die Erlaubnis wurde nicht erteilt." }[r] || "Das geht nur in der installierten Planer-App.");
+        if (r === "denied") P.eingangSystemRechte();
+        if (r !== "granted") draw();
+      }),
       app,
       h("p", { class: "info", text: T.store?.kind === "db" ? "Karten, Pläne und diese Einstellungen sind privat in deinem Artefakt-Speicher gesichert." : T.note || "" }));
 

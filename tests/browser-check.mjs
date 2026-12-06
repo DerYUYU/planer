@@ -671,6 +671,8 @@ try {
   // Einstellungen: Wochenende aus
   await evalJs("document.getElementById('b-settings').click()"); await wait(300);
   ok("Einstellungen öffnen", (await evalJs("!!document.querySelector('dialog.settings[open], dialog[open] #st-h')")) === true);
+  // Eingang systemweit: Schalter da, außerhalb der App ohne Wirkung und nicht angehakt
+  ok("Einstellungen: Schalter Strg+Umschalt+E in ganz Windows", (await evalJs("(() => { const c = document.getElementById('st-eingang-system'); return !!c && c.checked === false; })()")) === true);
   await shot("18-einstellungen");
   await evalJs("document.getElementById('st-weekends').click()"); await wait(200);
   await evalJs("document.getElementById('st-close').click()"); await wait(300);
@@ -1021,6 +1023,24 @@ try {
   await key("?"); await wait(300);
   ok("Kürzel: ? zeigt die Liste mit Alt+1 und Strg+Enter", (await evalJs("(() => { const t = document.getElementById('st-keys')?.textContent || ''; return t.includes('Alt+1') && t.includes('Strg+Enter'); })()")) === true);
   await key("Escape"); await wait(200);
+  // Eingang: Strg+Umschalt+E im Kalender öffnet die Schnell-Eingabe, jede Zeile wird eine Karte in der Spalte „Eingang“
+  const egKey = "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))";
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  await evalJs(egKey); await wait(200);
+  const eg0 = await evalJs("(() => { const b = document.getElementById('eingang-box'); return { da: !!b, fokus: document.activeElement?.id || '', ziel: b?.querySelector('.eg-ziel')?.textContent || '', bereich: document.getElementById('app').dataset.area }; })()");
+  ok("Eingang: Kürzel öffnet die Schnell-Eingabe im Kalender, Fokus im Feld", eg0.da && eg0.fokus === "eg-text" && eg0.ziel === "Eingang · Eingang" && eg0.bereich === "kalender", JSON.stringify(eg0));
+  await shot("33-eingang-schnell");
+  await evalJs("(() => { const t = document.getElementById('eg-text'); t.value = '- Idee Alpha\\n\\n* Idee Beta\\n- idee alpha'; t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()"); await wait(400);
+  const eg1 = await evalJs("(() => ({ zu: !document.getElementById('eingang-box'), bereich: document.getElementById('app').dataset.area, toast: document.getElementById('toast')?.textContent || '' }))()");
+  ok("Eingang: Enter speichert, Feld zu, Bereich bleibt", eg1.zu && eg1.bereich === "kalender" && eg1.toast.includes("2 Einfälle"), JSON.stringify(eg1));
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()"); await wait(400);
+  const eg2 = await evalJs("(() => { const c = document.querySelector('.bcol'); return { kopf: c?.querySelector('.bcol-head b, .bcol-head input')?.textContent || c?.querySelector('.bcol-head input')?.value || '', karten: [...(c?.querySelectorAll('.kcard') || [])].map((n) => n.querySelector('.kt, .ktitle, h3')?.textContent || n.textContent).join('|') }; })()");
+  ok("Eingang: Spalte „Eingang“ vorne mit beiden Einfällen", /Eingang/.test(eg2.kopf) && eg2.karten.includes("Idee Alpha") && eg2.karten.includes("Idee Beta") && (eg2.karten.match(/Idee Alpha/g) || []).length === 1, JSON.stringify(eg2));
+  await shot("34-eingang-spalte");
+  await evalJs(egKey); await wait(200);
+  await evalJs("document.getElementById('eg-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await wait(200);
+  ok("Eingang: Esc schließt ohne Karte", (await evalJs("!document.getElementById('eingang-box') && document.querySelectorAll('.kcard').length")) > 0);
 
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {

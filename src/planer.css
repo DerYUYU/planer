@@ -679,3 +679,12 @@
 .pgoal.ok .pz-t{color:var(--c,var(--acc))}
 .pgoal .pz-n{font-size:12px;color:var(--mute)}
 .pgoal .sp{flex:1}
+/* Eingang: Schnell-Eingabe oben in der Mitte (Strg+Umschalt+Leertaste) */
+.spent-ask.eingang{top:72px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(460px,calc(100vw - 32px))}
+.eingang .sa-t{display:flex;align-items:center;gap:6px}
+.eingang .eg-ziel{margin-left:auto;font-weight:400;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.eingang textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:64px;max-height:40vh;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;padding:8px;font:inherit}
+.eingang textarea:focus{outline:2px solid var(--acc);outline-offset:-1px}
+.eingang .eg-hint{font-size:12px;color:var(--mute);margin-right:auto}
+.eingang .sa-skip{margin-left:0}
+.eingang .eg-save{background:var(--acc);color:var(--accink);border-color:var(--acc)}
