@@ -316,3 +316,17 @@ test("Datensicherung nimmt Verworfen-Felder mit", () => {
   const r = p.parseBackup(JSON.stringify(p.buildBackup({ cards: [c], meta: { plans: [] } })));
   assert.deepEqual(r.data.cards[0], c);
 });
+
+test("planDays: tier geht vor Rang und Fälligkeit", () => {
+  const tasks = [
+    { id: "dringend", durMin: 60, prio: 4, due: T, createdAt: 1 },
+    { id: "ziel", durMin: 60, prio: 2, createdAt: 2 },
+    { id: "top", durMin: 60, prio: 1, createdAt: 3 },
+  ];
+  const tier = (t) => ({ top: 0, ziel: 1 })[t.id] ?? 2;
+  const ohne = p.planDays({ dayKeys: [T], nowMs: at(7), busy: [], tasks, workStart: 480, workEnd: 1080, maxDay: 120 });
+  assert.deepEqual(ohne.plan.map((x) => x.taskId), ["dringend", "ziel"]);
+  const mit = p.planDays({ dayKeys: [T], nowMs: at(7), busy: [], tasks, workStart: 480, workEnd: 1080, maxDay: 120, tier });
+  assert.deepEqual(mit.plan.map((x) => x.taskId), ["top", "ziel"]);
+  assert.deepEqual(mit.rest, ["dringend"]);
+});

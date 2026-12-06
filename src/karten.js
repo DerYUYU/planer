@@ -304,7 +304,7 @@ export function nextCard(card, id, now, today) {
   const due = nextDue(base, card.repeat);
   const shift = z.diffDays(base, due);
   return {
-    ...card, id, createdAt: now, progress: 0, done: false, doneAt: null, block: null, parts: [], comments: [],
+    ...card, id, createdAt: now, progress: 0, done: false, doneAt: null, block: null, parts: [], comments: [], wichtig: null,
     checklist: card.checklist.map((x) => ({ ...x, done: false })),
     due: card.due ? due : null, start: card.start ? z.addDays(card.start, shift) : null,
     ...(card.due || card.start ? {} : { due }),
@@ -360,6 +360,32 @@ export function autoPlannable(card, plan) {
   if (!card || card.done || !plan || !autoPlanOn(plan)) return false;
   const b = (plan.buckets || []).find((x) => x.id === card.bucket);
   return !b || !skipBucket(b.name);
+}
+
+// ---------- Wichtigstes zuerst ----------
+/** Die als „Wichtigste“ markierte offene Karte des Tages (Feld wichtig = Tag), sonst null. */
+export const topCard = (cards, today) => [...cards].find((c) => c && !c.done && c.wichtig === today) || null;
+/**
+ * Karte als Wichtigste des Tages setzen oder lösen. Je Tag höchstens eine: eine andere
+ * Wichtigste desselben Tages verliert die Markierung. Ergebnis: Liste {id, patch}.
+ */
+export function toggleTop(cards, id, today) {
+  const all = [...cards], me = all.find((c) => c.id === id);
+  if (!me) return [];
+  if (me.wichtig === today) return [{ id, patch: { wichtig: null } }];
+  if (me.done) return [];
+  return [...all.filter((c) => c.id !== id && c.wichtig === today).map((c) => ({ id: c.id, patch: { wichtig: null } })), { id, patch: { wichtig: today } }];
+}
+/**
+ * Stufe für „Automatisch einplanen“ (kleiner zuerst): 0 die Wichtigste des Tages,
+ * dann Zielarbeit-Pläne in ihrer Rangfolge (Reihenfolge der Pläne), zuletzt die übrigen.
+ * planList: Pläne in Rangfolge.
+ */
+export function planTier(card, planList, dayKey) {
+  if (card?.wichtig === dayKey) return 0;
+  const goals = (planList || []).filter((x) => zielarbeitOn(x));
+  const i = goals.findIndex((x) => x.id === card?.plan);
+  return i < 0 ? goals.length + 1 : i + 1;
 }
 
 // ---------- Einstellungen fürs Planen ----------
@@ -468,7 +494,8 @@ export function focusClock(card, now, opt = {}, pauseMin = 0) {
 
 // ---------- Fokus-Ansicht: Warteschlange ----------
 /**
- * Reihenfolge der Fokus-Warteschlange (nur offene Karten, jede einmal): zuerst Karten mit Zeitblock heute nach Startzeit,
+ * Reihenfolge der Fokus-Warteschlange (nur offene Karten, jede einmal): ganz vorn die Wichtigste des Tages (topCard),
+ * dann Karten mit Zeitblock heute nach Startzeit,
  * dann wie in Mein Tag: Überfällig, Heute fällig, Von gestern offen, Für heute vorgemerkt, zuletzt Sonstiges.
  * plans: Map id → Plan; blockOf(card) → {startMs, endMs} oder null. Ergebnis: Liste von Karten.
  */
@@ -483,7 +510,8 @@ export function focusQueue(cards, plans, today, blockOf = () => null, now = Date
   const mine = all.filter((c) => c.myDay === today && c.due !== today && !isLate(c, today) && !c.done);
   const m = splitSonstiges(mine, plans, today), ms = splitSonstiges(missed, plans, today);
   const seen = new Set(), out = [];
-  for (const c of [...timed, ...late, ...due, ...ms.oben, ...m.oben, ...ms.sonstiges, ...m.sonstiges]) if (!seen.has(c.id)) { seen.add(c.id); out.push(c); }
+  const top = topCard(open, today);
+  for (const c of [...(top ? [top] : []), ...timed, ...late, ...due, ...ms.oben, ...m.oben, ...ms.sonstiges, ...m.sonstiges]) if (!seen.has(c.id)) { seen.add(c.id); out.push(c); }
   return out;
 }
 

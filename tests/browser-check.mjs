@@ -226,6 +226,20 @@ try {
   // Mein Tag
   await evalJs("document.getElementById('ps-tag').click()"); await wait(800);
   await shot("14-mein-tag");
+  // Wichtigstes zuerst: Fahne in einer Zeile markiert die Wichtigste, sie steht oben und im Fokus zuerst
+  const topId = await evalJs("(() => { const b = document.querySelector('.day-lists .top-btn'); if (!b) return null; const id = b.closest('[data-id]').dataset.id; b.click(); return id; })()"); await wait(300);
+  const wt = await evalJs(`(() => { const s = document.getElementById('tag-wichtigste'); const lists = [...document.querySelectorAll('.day-lists .day-sec')];
+    return { da: !!s, zuerst: lists[0] === s, id: s?.querySelector('[data-id]')?.dataset.id, einmal: document.querySelectorAll('.day-lists li[data-id=${JSON.stringify(topId || "")}]').length,
+      gedrueckt: s?.querySelector('.top-btn')?.getAttribute('aria-pressed') }; })()`);
+  ok("Wichtigste: Fahne markiert die Karte, sie steht in Mein Tag zuerst und nur einmal", !!topId && wt.da && wt.zuerst && wt.id === topId && wt.einmal === 1 && wt.gedrueckt === "true", JSON.stringify({ topId, wt }));
+  await evalJs("document.getElementById('tag-focus').click()"); await wait(400);
+  const fo = await evalJs("({ tag: !!document.getElementById('fo-wichtigste'), titel: document.querySelector('dialog.fokus .fo-title')?.textContent })");
+  const topTitel = await evalJs(`(() => { const d = window.__db.docs; const k = Object.keys(d).find((x) => x.endsWith('/' + ${JSON.stringify(topId || "")})); return k ? d[k].title : null; })()`);
+  ok("Wichtigste: Fokus beginnt mit ihr und zeigt den Hinweis", fo.tag && fo.titel === topTitel, JSON.stringify({ fo, topTitel }));
+  await shot("14a-wichtigste-fokus");
+  await evalJs("(() => { const p = document.getElementById('fo-pause'); if (p && p.getAttribute('aria-pressed') === 'false') p.click(); document.getElementById('fo-close').click(); })()"); await wait(300);
+  await evalJs("document.querySelector('#tag-wichtigste .top-btn')?.click()"); await wait(300);
+  ok("Wichtigste: zweiter Klick löst die Markierung", !(await evalJs("!!document.getElementById('tag-wichtigste')")));
   // Zeitraum: Heute und Morgen als Knöpfe, „Anderer Tag …“ mit Monatskalender, keine Auswahlliste mehr
   const pressed = (id) => evalJs(`document.getElementById(${JSON.stringify(id)})?.getAttribute('aria-pressed')`);
   ok("Zeitraum: Knöpfe Heute, Morgen, Anderer Tag statt Auswahlliste", !(await evalJs("!!document.getElementById('tag-days')")) && (await pressed("tag-heute")) === "true" && (await pressed("tag-morgen")) === "false"

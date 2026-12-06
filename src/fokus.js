@@ -99,6 +99,7 @@ export function initFocus(P) {
     d.append(h("div", { class: "fo" },
       h("div", { class: "fo-top" },
         plan ? h("span", { class: "fo-plan" }, h("i", { class: "pdot", style: { "--c": plan.color } }), plan.name) : null,
+        card.wichtig === S.today ? h("span", { class: "fo-top-tag", id: "fo-wichtigste" }, ico("flag", 14), " Wichtigste heute") : null,
         h("span", { class: "sp" }), h("small", { class: "fo-count", text: `${n} offen` }), closeBtn),
       h("h2", { class: "fo-title", text: card.title || "(Ohne Titel)" }),
       body,

@@ -606,3 +606,27 @@ test("Fokus-Uhr: Stoppuhr oder Rest bis zur geplanten Dauer, Sekunden ausblendba
   const n = k.focusClock({ timeLog: c.timeLog }, t0, { rest: true, sec: false }, 10);
   assert.deepEqual([n.rest, n.canRest, n.text, n.sub, n.over], [false, false, "10 Min", "", false]);
 });
+
+test("Wichtigste: je Tag eine, Umschalten löst die alte, erledigte zählen nicht, Fokus zuerst", () => {
+  const cs = [card("a", { wichtig: T }), card("b"), card("c", { wichtig: "2026-12-03" }), card("d", { progress: 2 })];
+  assert.equal(k.topCard(cs, T).id, "a");
+  assert.equal(k.topCard([card("a", { wichtig: T, progress: 2 })], T), null);
+  assert.deepEqual(k.toggleTop(cs, "b", T), [{ id: "a", patch: { wichtig: null } }, { id: "b", patch: { wichtig: T } }]);
+  assert.deepEqual(k.toggleTop(cs, "a", T), [{ id: "a", patch: { wichtig: null } }]);
+  assert.deepEqual(k.toggleTop(cs, "d", T), []);
+  assert.deepEqual(k.toggleTop(cs, "weg", T), []);
+  const plans = new Map([["p1", { ...plan, zielarbeit: true }]]);
+  const q = k.focusQueue([card("x", { due: "2026-12-01" }), card("w", { wichtig: T })], plans, T, () => null, Date.now());
+  assert.deepEqual(q.map((c) => c.id), ["w", "x"]);
+  // Folgekarte einer wiederkehrenden Wichtigsten ist nicht automatisch die Wichtigste
+  assert.equal(k.nextCard(card("r", { wichtig: T, repeat: "daily", due: T }), "r2", 1, T).wichtig, null);
+});
+
+test("Einplan-Stufe: Wichtigste, dann Zielarbeit-Pläne in Rangfolge, dann der Rest", () => {
+  const pl = [{ id: "p1", name: "Thesis" }, { id: "p2", name: "Allgemeine To-dos" }, { id: "p3", name: "Kurs", zielarbeit: true }];
+  assert.equal(k.planTier(card("a", { plan: "p2", wichtig: T }), pl, T), 0);
+  assert.equal(k.planTier(card("a", { plan: "p1" }), pl, T), 1);
+  assert.equal(k.planTier(card("a", { plan: "p3" }), pl, T), 2);
+  assert.equal(k.planTier(card("a", { plan: "p2" }), pl, T), 3);
+  assert.equal(k.planTier(card("a", { plan: "p1", wichtig: "2026-12-03" }), pl, T), 1);
+});
