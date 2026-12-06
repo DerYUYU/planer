@@ -204,6 +204,14 @@ try {
   await type("[data-fk^='add:']", "Bericht schreiben"); await enter(); await wait(300);
   ok("Karte schnell angelegt", (await evalJs("document.querySelectorAll('.kcard').length")) === 3 && (await evalJs("[...document.querySelectorAll('.kcard')].some((n) => n.textContent.includes('Bericht schreiben'))")));
   await key("Escape");
+  // Kleine Belohnung: Abhaken lässt „Erledigt n“ der Spalte kurz aufleuchten; bei reduzierter Bewegung ohne Animation
+  const pop = await evalJs("(() => { [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Bericht schreiben')).querySelector('.kchk').click(); return new Promise((r) => setTimeout(() => { const b = document.querySelector('.bcol-done button.pop'); r(b ? getComputedStyle(b).animationName : ''); }, 80)); })()");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const popRm = await evalJs("(() => { const b = document.querySelector('.bcol-done button.pop'); return b ? getComputedStyle(b).animationName : ''; })()");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  ok("Erledigen: kurze Häkchen-Belohnung, bei reduzierter Bewegung aus", pop === "bdone-pop" && popRm === "none", `${pop} / ${popRm}`);
+  await evalJs("document.getElementById('t-undo').click()"); await wait(300); await key("Escape"); await wait(200);
+  ok("Rückgängig öffnet die Karte wieder", (await evalJs("document.querySelectorAll('.kcard:not(.done)').length")) === 3, String(await evalJs("document.querySelectorAll('.kcard').length")));
   // Karte in die zweite Spalte ziehen
   const kc = await evalJs("(() => { const n = [...document.querySelectorAll('.kcard')].find((n) => n.textContent.includes('Rechnung')); const r = n.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; })()");
   const c2 = await evalJs("(() => { const r = document.querySelectorAll('.bcol')[1].getBoundingClientRect(); return { x: r.left, y: r.top, h: r.height }; })()");
