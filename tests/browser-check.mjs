@@ -930,6 +930,32 @@ try {
   await evalJs("document.getElementById('fo-close').click()"); await wait(300);
   ok("Fokus: geschlossen", (await evalJs("!document.querySelector('dialog.fokus')")) === true);
   await evalJs("document.querySelector('#planview .ktimer.on')?.click()"); await wait(300);
+  // Einbuchstabige Kürzel (Entwurf Quest-Idee 19)
+  const area = () => evalJs("document.getElementById('app').dataset.area");
+  const altZiffer = async (n) => { await evalJs("document.activeElement?.blur()"); await send("Input.dispatchKeyEvent", { type: "keyDown", key: String(n), code: "Digit" + n, modifiers: 1, windowsVirtualKeyCode: 48 + n }); await wait(400); };
+  await altZiffer(2); const a2 = await area();
+  await altZiffer(3); const a3 = await area();
+  await altZiffer(1); const a1 = await area();
+  ok("Kürzel: Alt+2, Alt+3, Alt+1 wechseln zu Planer, Mail, Kalender", a2 === "planer" && a3 === "mail" && a1 === "kalender", [a2, a3, a1].join());
+  const imFeld = await evalJs(`(() => { const i = document.createElement('input'); document.body.append(i); i.focus();
+    i.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', altKey: true, bubbles: true, cancelable: true }));
+    i.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }));
+    const a = document.getElementById('app').dataset.area; i.remove(); return a; })()`);
+  ok("Kürzel: im Eingabefeld lösen Alt+2 und B nichts aus", imFeld === "kalender", imFeld);
+  await altZiffer(2);
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(400);
+  await evalJs("[...document.querySelectorAll('#planview .tcard, #planview .kcard, #planview .mrow')].find((x) => !x.classList.contains('done'))?.focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }); await wait(300);
+  const offen = await evalJs("document.querySelector('dialog.kdlg[open]') && document.getElementById('k-title')?.value || null");
+  await evalJs("document.querySelector('dialog.kdlg[open] .k-close')?.focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", modifiers: 2, windowsVirtualKeyCode: 13 }); await wait(400);
+  const fertig = await evalJs("({ zu: !document.querySelector('dialog.kdlg[open]'), toast: document.getElementById('t-text')?.textContent || '' })");
+  ok("Kürzel: Strg+Enter in der Karte erledigt und schließt", !!offen && fertig.zu && fertig.toast.startsWith("Erledigt"), JSON.stringify({ offen, ...fertig }));
+  await evalJs("document.getElementById('t-undo')?.click()"); await wait(200);
+  await altZiffer(1);
+  await key("?"); await wait(300);
+  ok("Kürzel: ? zeigt die Liste mit Alt+1 und Strg+Enter", (await evalJs("(() => { const t = document.getElementById('st-keys')?.textContent || ''; return t.includes('Alt+1') && t.includes('Strg+Enter'); })()")) === true);
+  await key("Escape"); await wait(200);
 
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {

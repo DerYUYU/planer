@@ -1,6 +1,7 @@
 // Kartendetails (Etappe 4): großes Fenster mit allen Angaben einer Karte.
 // Jede Änderung wird sofort gespeichert. Texte nur als Text in die Seite.
 import { closePopover } from "./dom.js";
+import { istAbschliessen } from "./kuerzel.js";
 
 export function initCard(P) {
   const { T, z, p, k, h, ico, select, popover, menu, ask, field, durText, ctx } = P;
@@ -42,6 +43,15 @@ export function initCard(P) {
     const dlg = h("dialog", { class: "kdlg", "aria-label": "Karte" });
     dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); close(); });
     dlg.addEventListener("click", (ev) => { if (ev.target === dlg) close(); });
+    // Strg+Enter: offene Eingaben sichern, Karte erledigen und schließen; in Textfeldern (Notiz, Kommentar) gilt ihre eigene Taste
+    dlg.addEventListener("keydown", (ev) => {
+      if (!istAbschliessen(ev) || ev.target.closest?.("textarea, [contenteditable]")) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const kid = cur?.id;
+      close();
+      const c = kid && P.card(kid);
+      if (c && !c.done) P.toggleDone(c);
+    }, true);
     document.body.append(dlg);
     cur = { id, dlg };
     draw(true);

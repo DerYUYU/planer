@@ -5,6 +5,7 @@ import * as p from "./planer.js";
 import * as lb from "./logbuch.js";
 import { initPlaner } from "./board.js";
 import * as nv from "./navverlauf.js";
+import { bereichsTaste } from "./kuerzel.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
 
 const SERVER = "Google Calendar";
@@ -1620,7 +1621,10 @@ document.addEventListener("keydown", (ev) => {
     if (isArea("mail")) ev.stopImmediatePropagation();
     return;
   }
-  if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (ev.target.closest("input, textarea, select, [contenteditable]")) return;
+  const ziel = bereichsTaste(ev); // Alt+1 bis Alt+3: Kalender, Planer, Mail
+  if (ziel) { ev.preventDefault(); ev.stopImmediatePropagation(); setArea(ziel); return; }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const k = ev.key.toLowerCase();
   if (k === "g") { ev.preventDefault(); setArea(isArea("mail") ? S.lastArea : "mail"); return; }
   if (ev.key === "?" && !isArea("mail")) { ev.preventDefault(); planer?.openSettings("keys"); return; }
@@ -1640,6 +1644,7 @@ document.addEventListener("keydown", (ev) => {
   else if (k === "c" || k === "n") $("b-new").click();
   else if (k === "q") { setArea("planer"); planer?.focusQuick(); }
   else if (k === "p") { setArea("planer"); planer?.planDay(); }
+  else if (k === "f") { setArea("planer"); planer?.key(ev); } // Fokus auch aus dem Kalender
   else if (k === "l") toggleLogbuch();
   else return;
   ev.preventDefault();
