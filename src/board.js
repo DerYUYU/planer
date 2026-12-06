@@ -584,10 +584,10 @@ export function initPlaner(ctx) {
       h("button", { type: "button", class: "hub-go", id: "hub-meine", onclick: () => go({ kind: "meine" }) }, ico("tasks", 16), h("b", { text: "Meine Aufgaben" }),
         h("span", { class: "tm", text: `${open.length} offen in ${plans.length === 1 ? "einem Plan" : plans.length + " Plänen"}` }))));
     const stats = new Map(plans.map((pl) => [pl.id, zb.planStats(pl, all, S.today)]));
-    const active = plans.filter((pl) => zb.isActivePlan(pl, S.today)), rest = plans.filter((pl) => !zb.isActivePlan(pl, S.today));
+    const { active, rest, auto } = zb.pickActive(plans, all, S.today);
     const toPlan = (pl) => go({ kind: "plan", id: pl.id, view: "board" });
     if (active.length) {
-      box.append(h("h3", { text: "Aktiv · zählt als Zielarbeit" }), h("div", { class: "hub-big" }, active.map((pl) => {
+      box.append(h("h3", { text: auto ? "Gerade aktiv" : "Aktiv · zählt als Zielarbeit" }), h("div", { class: "hub-big" }, active.map((pl) => {
         const s = stats.get(pl.id), nx = s.next;
         return h("article", { class: "tile big", data: { plan: pl.id }, style: { "--c": pl.color }, onclick: (ev) => { if (!ev.target.closest("button, .hub-nx")) toPlan(pl); } },
           h("div", { class: "big-h" }, h("i", { class: "pdot" }), h("button", { type: "button", class: "nm", title: "Plan öffnen", onclick: () => toPlan(pl), text: pl.name }),

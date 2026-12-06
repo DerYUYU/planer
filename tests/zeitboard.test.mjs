@@ -34,7 +34,9 @@ test("Ziehen setzt die Fälligkeit", () => {
   // Samstag und Sonntag: „Diese Woche“ hat keinen Tag nach morgen mehr
   assert.equal(b.dropDue("week", SA), null);
   assert.equal(b.dropDue("week", SO), null);
-  assert.deepEqual(b.dropDue("later", SO), { due: "2026-12-14" });
+  assert.deepEqual(b.dropDue("later", SO), { due: "2026-12-15" });
+  assert.deepEqual(b.dropDue("later", SA), { due: "2026-12-14" });
+  for (const day of [SA, SO]) assert.equal(b.timeColumn(b.dropDue("later", day), day), "later");
   // abgelegte Karte landet in der Spalte, in die sie gezogen wurde
   for (const key of ["today", "tomorrow", "week", "later"]) assert.equal(b.timeColumn(b.dropDue(key, MI), MI), key);
 });
@@ -85,4 +87,16 @@ test("Kachel-Zahlen mit und ohne Wochenziel", () => {
   const n = b.planStats({ id: "p", weekGoal: { kind: "anzahl", value: 3 } }, cards, MI);
   assert.equal(n.pill, "1 / 3");
   assert.equal(b.planStats({ id: "leer" }, cards, MI).ring, "0 / 0");
+});
+
+test("pickActive: ausdrücklich aktive zuerst, sonst die mit der meisten Bewegung", () => {
+  const P = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }];
+  const C = [{ plan: "b", due: MI }, { plan: "b", due: "2026-12-10" }, { plan: "c", due: "2026-12-30" }, { plan: "d", due: "2026-12-11" }, { plan: "e", due: MI }, { plan: "e", due: MI }, { plan: "e", due: MI }, { plan: "a", due: MI, discarded: true }];
+  const r = b.pickActive(P, C, MI);
+  assert.equal(r.auto, true);
+  assert.deepEqual(r.active.map((x) => x.id), ["e", "b", "d"]);
+  assert.deepEqual(r.rest.map((x) => x.id), ["a", "c"]);
+  const r2 = b.pickActive([{ id: "a", zielarbeit: true }, { id: "b" }], C, MI);
+  assert.equal(r2.auto, false);
+  assert.deepEqual(r2.active.map((x) => x.id), ["a"]);
 });

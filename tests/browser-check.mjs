@@ -406,7 +406,7 @@ try {
   ok("Board: Ziehen nach Morgen setzt morgen", (await dueOf("Block A")) === (await berlin(1)), String(await dueOf("Block A")));
   await dragTo("Block A", "later");
   const spaeter = await dueOf("Block A");
-  ok("Board: Ziehen nach Später setzt Montag der nächsten Woche", !!spaeter && new Date(spaeter + "T12:00:00Z").getUTCDay() === 1 && spaeter > heute, String(spaeter));
+  ok("Board: Ziehen nach Später setzt Montag der nächsten Woche (am Sonntag Dienstag)", !!spaeter && spaeter > (await berlin(1)) && (new Date(spaeter + "T12:00:00Z").getUTCDay() === 1 || spaeter === (await berlin(2))), String(spaeter));
   await dragTo("Block A", "late");
   ok("Board: Überfällig nimmt nichts an", (await dueOf("Block A")) === spaeter);
   await dragTo("Block A", "none");

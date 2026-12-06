@@ -449,7 +449,7 @@ export function initMine(P) {
 
   // Board nach Zeit: Spalten Überfällig bis Später, darunter „Ohne Datum“. Ziehen setzt die Fälligkeit (board.js).
   const COL_ICON = { late: "⚠", today: "☀", tomorrow: "→", week: "📅", later: "🕓" };
-  const DROP_HINT = { today: "hierher ziehen = heute", tomorrow: "hierher ziehen = morgen", week: "hierher ziehen = übermorgen", later: "hierher ziehen = nächster Montag" };
+  const DROP_HINT = { today: "hierher ziehen = heute", tomorrow: "hierher ziehen = morgen", week: "hierher ziehen = übermorgen", later: "hierher ziehen = nächste Woche" };
   function tcardPill(c, col) {
     const b = P.blockOf(c);
     const time = b && z.dayKey(b.startMs) === c.due ? z.hhmm(b.startMs) : "";

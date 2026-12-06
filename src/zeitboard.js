@@ -19,7 +19,7 @@ export function timeColumn(card, today) {
 
 /**
  * Neue Fälligkeit beim Ablegen in einer Spalte: {due} oder null, wenn die Spalte nichts annimmt.
- * Heute, Morgen, Diese Woche = übermorgen (nur wenn noch in dieser Woche), Später = Montag der nächsten Woche,
+ * Heute, Morgen, Diese Woche = übermorgen (nur wenn noch in dieser Woche), Später = Montag der nächsten Woche (am Sonntag Dienstag, damit sie nicht in „Morgen“ landet),
  * none = Datum entfernen, Überfällig nimmt nichts an.
  */
 export function dropDue(colKey, today) {
@@ -30,7 +30,10 @@ export function dropDue(colKey, today) {
     const key = z.addDays(today, 2);
     return z.diffDays(z.weekStart(today), key) < 7 ? { due: key } : null;
   }
-  if (colKey === "later") return { due: z.addDays(z.weekStart(today), 7) };
+  if (colKey === "later") {
+    const mon = z.addDays(z.weekStart(today), 7);
+    return { due: z.diffDays(today, mon) < 2 ? z.addDays(today, 2) : mon }; // Sonntag: Montag wäre „Morgen“, also Dienstag
+  }
   return null;
 }
 
@@ -53,6 +56,20 @@ export function nextCard(cards, today) {
 
 /** Groß oben, wenn der Plan ausdrücklich als Zielarbeit zählt oder diese Woche ein Wochenziel hat. */
 export const isActivePlan = (plan, today) => plan?.zielarbeit === true || !!k.weekGoalFor(plan, today);
+
+/**
+ * Pläne für „Aktiv“: ausdrücklich aktive (Zielarbeit oder Wochenziel). Gibt es keine, die bis zu drei Pläne
+ * mit den meisten in den letzten 7 Tagen erledigten oder in den nächsten 7 Tagen fälligen Karten.
+ * Ergebnis: {active, rest, auto} mit auto = true, wenn nach Bewegung gewählt wurde.
+ */
+export function pickActive(plans, cards, today) {
+  const exp = plans.filter((pl) => isActivePlan(pl, today));
+  if (exp.length) return { active: exp, rest: plans.filter((pl) => !exp.includes(pl)), auto: false };
+  const score = (pl) => cards.filter((c) => c.plan === pl.id && !c.discarded && (
+    c.done ? Number.isFinite(c.doneAt) && Math.abs(z.diffDays(today, z.dayKey(c.doneAt))) <= 7 : !!c.due && z.diffDays(today, c.due) <= 7)).length;
+  const top = plans.map((pl, i) => ({ pl, i, n: score(pl) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || a.i - b.i).slice(0, 3).map((x) => x.pl);
+  return { active: top, rest: plans.filter((pl) => !top.includes(pl)), auto: true };
+}
 
 const deNum = (n) => String(Math.round(n * 10) / 10).replace(".", ",");
 
