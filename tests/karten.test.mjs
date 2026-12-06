@@ -548,3 +548,26 @@ test("Verworfene Karten zählen nicht im Wochenziel und nicht in Heute erledigt"
   assert.equal(k.weekProgress([ok, no], "stunden", T).done, 30);
   assert.deepEqual(k.doneOnDay([ok, no], "2026-12-03").map((c) => c.id), ["a"]);
 });
+
+test("Fokus-Uhr: Stoppuhr oder Rest bis zur geplanten Dauer, Sekunden ausblendbar, leiser Hinweis", () => {
+  const t0 = 1_000_000_000_000, c = { durMin: 30, timeLog: [{ start: t0, end: t0 + 10 * 6e4 + 20e3 }] }; // 10:20 erfasst
+  assert.equal(k.minutesText(65), "1 Std 5 Min");
+  assert.equal(k.minutesText(-3), "0 Min");
+  // Stoppuhr wie bisher, ohne Sekunden abgerundet
+  assert.deepEqual(k.focusClock(c, t0, {}), { rest: false, text: "10:20", label: "Erfasste Zeit", sub: "30 Min geplant", over: false, canRest: true });
+  assert.equal(k.focusClock(c, t0, { sec: false }).text, "10 Min");
+  // Rest: mit Sekunden genau, ohne Sekunden aufgerundet
+  const r = k.focusClock(c, t0, { rest: true });
+  assert.equal(r.text, "19:40"); assert.equal(r.label, "Restzeit"); assert.equal(r.sub, "Rest von 30 Min");
+  assert.equal(k.focusClock(c, t0, { rest: true, sec: false }).text, "20 Min");
+  // laufender Timer zählt mit; erreicht: „+n“, Hinweis mit Pausenvorschlag, kein Alarm
+  const run = { ...c, runningSince: t0 + 20 * 6e4 };
+  const o = k.focusClock(run, t0 + 45 * 6e4, { rest: true, sec: false }, 10);
+  assert.equal(o.over, true); assert.equal(o.text, "+5 Min");
+  assert.equal(o.sub, "Geplante Dauer erreicht · Vorschlag: 10 Min Pause");
+  assert.equal(k.focusClock(run, t0 + 45 * 6e4, {}, 0).sub, "Geplante Dauer erreicht");
+  assert.equal(k.focusClock(run, t0 + 45 * 6e4, {}).text, "35:20");
+  // ohne Schätzung kein Rest-Modus
+  const n = k.focusClock({ timeLog: c.timeLog }, t0, { rest: true, sec: false }, 10);
+  assert.deepEqual([n.rest, n.canRest, n.text, n.sub, n.over], [false, false, "10 Min", "", false]);
+});

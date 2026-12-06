@@ -1,5 +1,6 @@
 // Fokus-Ansicht: Vollbild mit genau einer Karte aus der Warteschlange (Reihenfolge: karten.js focusQueue).
 // Beim Öffnen und beim Weiterschalten läuft der Timer der aktuellen Karte. Esc schließt, ohne den Timer zu stoppen.
+// Uhr umschaltbar: Stoppuhr oder Rest bis zur geplanten Dauer, Sekunden ausblendbar (Vorliebe im Browser, karten.js focusClock).
 export function initFocus(P) {
   const { T, k, h, ico, ctx } = P;
   const { S, toast } = ctx;
@@ -7,6 +8,9 @@ export function initFocus(P) {
 
   const queue = () => k.focusQueue(P.cards(), new Map(P.plans().map((x) => [x.id, x])), S.today, (c) => P.blockOf(c));
   const running = (id) => { const c = P.card(id); return !!c && !c.done && !!c.runningSince; };
+  const clockOpt = () => ({ rest: ctx.pref.focusRest === true, sec: ctx.pref.focusSec !== false });
+  const clockNow = (c) => k.focusClock(c, Date.now(), clockOpt(), P.settings().pause || 0);
+  const setPref = (x, sel) => { Object.assign(ctx.pref, x); ctx.savePref(true); draw(); cur.dlg.querySelector(sel)?.focus(); };
   const ensureRunning = (id) => { if (!running(id) && P.card(id) && !P.card(id).done) P.toggleTimer(id); };
 
   P.closeFocus = () => {
@@ -35,9 +39,13 @@ export function initFocus(P) {
   };
 
   function tickClock() {
-    const el = cur?.dlg.querySelector(".fo-clock");
+    const el = cur?.dlg.querySelector(".fo-clock"), sub = cur?.dlg.querySelector(".fo-sub");
     const c = cur && P.card(cur.id);
-    if (el && c) el.textContent = k.clockText(k.loggedMs(c, Date.now()));
+    if (!el || !c) return;
+    const u = clockNow(c);
+    if (el.textContent !== u.text) el.textContent = u.text;
+    el.classList.toggle("over", u.over);
+    if (sub && sub.textContent !== u.sub) { sub.textContent = u.sub; sub.classList.toggle("over", u.over); }
   }
 
   function go(next) {
@@ -87,13 +95,21 @@ export function initFocus(P) {
         } }), h("span", { text: x.text }))))));
     }
     if (card.note) body.append(h("p", { class: "fo-note", text: card.note }));
+    const u = clockNow(card);
     d.append(h("div", { class: "fo" },
       h("div", { class: "fo-top" },
         plan ? h("span", { class: "fo-plan" }, h("i", { class: "pdot", style: { "--c": plan.color } }), plan.name) : null,
         h("span", { class: "sp" }), h("small", { class: "fo-count", text: `${n} offen` }), closeBtn),
       h("h2", { class: "fo-title", text: card.title || "(Ohne Titel)" }),
       body,
-      h("div", { class: "fo-clock", "aria-label": "Erfasste Zeit", role: "timer", text: k.clockText(k.loggedMs(card, Date.now())) }),
+      h("div", { class: "fo-clock" + (u.over ? " over" : ""), "aria-label": u.label, role: "timer", text: u.text }),
+      h("p", { class: "fo-sub" + (u.over ? " over" : ""), role: "status", text: u.sub }),
+      h("div", { class: "fo-mode" },
+        h("div", { class: "seg", role: "group", "aria-label": "Uhr" },
+          h("button", { type: "button", id: "fo-uhr", "aria-pressed": String(!u.rest), title: "Erfasste Zeit hochzählen", onclick: () => setPref({ focusRest: false }, "#fo-uhr") }, "Stoppuhr"),
+          h("button", { type: "button", id: "fo-rest", "aria-pressed": String(u.rest), disabled: !u.canRest,
+            title: u.canRest ? "Rest bis zur geplanten Dauer der Karte" : "Die Karte hat keine geschätzte Dauer", onclick: () => setPref({ focusRest: true }, "#fo-rest") }, "Rest")),
+        h("button", { type: "button", class: "btn", id: "fo-sec", "aria-pressed": String(clockOpt().sec), title: "Sekunden zeigen oder nur Minuten", onclick: () => setPref({ focusSec: !clockOpt().sec }, "#fo-sec") }, "Sekunden")),
       h("div", { class: "fo-acts" },
         h("button", { type: "button", class: "btn", id: "fo-pause", "aria-pressed": String(!run), onclick: () => { P.toggleTimer(card.id); draw(); d.querySelector("#fo-pause")?.focus(); } },
           ico(run ? "pause" : "play", 18), run ? " Pause" : " Fortsetzen"),

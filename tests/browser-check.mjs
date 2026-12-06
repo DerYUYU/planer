@@ -757,6 +757,24 @@ try {
   await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))"); await wait(300);
   ok("Logbuch: Taste L blendet aus", (await evalJs("document.getElementById('b-logbuch').getAttribute('aria-pressed') === 'false' && !document.querySelector('.logblk')")) === true);
 
+  // Fokus: Uhr als Stoppuhr oder Rest bis zur geplanten Dauer, Sekunden ausblendbar
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))"); await wait(400);
+  const fo0 = await evalJs("(() => { const c = document.querySelector('dialog.fokus[open] .fo-clock'); return { open: !!c, t: c?.textContent || '', uhr: document.getElementById('fo-uhr')?.getAttribute('aria-pressed'), sec: document.getElementById('fo-sec')?.getAttribute('aria-pressed') }; })()");
+  ok("Fokus: Stoppuhr mit Sekunden als Standard", fo0.open && /^\d{2}:\d{2}$/.test(fo0.t) && fo0.uhr === "true" && fo0.sec === "true", JSON.stringify(fo0));
+  await klick("#fo-sec"); await wait(700);
+  const fo1 = await evalJs("({ t: document.querySelector('.fo-clock').textContent, sec: document.getElementById('fo-sec').getAttribute('aria-pressed'), fokus: document.activeElement?.id, pref: JSON.parse(localStorage.getItem('planer.v1')).focusSec })");
+  ok("Fokus: Sekunden ausgeblendet, nur Minuten, gemerkt", /^\d+ Min$/.test(fo1.t) && fo1.sec === "false" && fo1.fokus === "fo-sec" && fo1.pref === false, JSON.stringify(fo1));
+  for (let i = 0; i < 8 && (await evalJs("document.getElementById('fo-rest').disabled")); i++) { await klick("#fo-skip"); await wait(250); }
+  await klick("#fo-rest"); await wait(700);
+  const fo2 = await evalJs("({ t: document.querySelector('.fo-clock').textContent, label: document.querySelector('.fo-clock').getAttribute('aria-label'), sub: document.querySelector('.fo-sub').textContent, rest: document.getElementById('fo-rest').getAttribute('aria-pressed') })");
+  ok("Fokus: Rest bis zur geplanten Dauer in Minuten (oder „+n“ mit leisem Hinweis)", fo2.rest === "true" && fo2.label === "Restzeit" && ((/^\d+ (Std|Min)/.test(fo2.t) && /^Rest von /.test(fo2.sub)) || (/^\+\d+ (Std|Min)/.test(fo2.t) && /^Geplante Dauer erreicht/.test(fo2.sub))), JSON.stringify(fo2));
+  await shot("31-fokus-rest");
+  await klick("#fo-uhr"); await klick("#fo-sec"); await wait(300);
+  await evalJs("document.getElementById('fo-close').click()"); await wait(300);
+  ok("Fokus: geschlossen", (await evalJs("!document.querySelector('dialog.fokus')")) === true);
+  await evalJs("document.querySelector('#planview .ktimer.on')?.click()"); await wait(300);
+
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });

@@ -440,6 +440,32 @@ export function loggedText(ms) {
   return m < 1 ? "< 1 Min" : m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? " " + (m % 60) + " Min" : ""}` : `${m} Min`;
 }
 
+/** Ganze Minuten als „0 Min“ / „25 Min“ / „1 Std 5 Min“ (für Uhren ohne Sekunden). */
+export function minutesText(min) {
+  const m = Math.max(0, Math.floor(Number(min) || 0));
+  return m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? " " + (m % 60) + " Min" : ""}` : `${m} Min`;
+}
+
+/**
+ * Uhr der Fokus-Ansicht. opt.rest: Rest bis zur geplanten Dauer (durMin) statt Stoppuhr, nur mit Schätzung;
+ * opt.sec: Sekunden zeigen, sonst nur Minuten (Stoppuhr abgerundet, Rest aufgerundet, damit „0 Min“ erst am Ende steht).
+ * Ist die geplante Dauer erreicht: over, Uhr im Rest-Modus als „+n Min“ und ein leiser Hinweis, mit
+ * Pausenvorschlag aus der Einstellung „Pause nach jedem Block“ (pauseMin). Ergebnis: {rest, text, label, sub, over, canRest}.
+ */
+export function focusClock(card, now, opt = {}, pauseMin = 0) {
+  const logged = loggedMs(card, now), dur = spentOk(card?.durMin), canRest = !!dur;
+  const rest = !!opt.rest && canRest, sec = opt.sec !== false;
+  const left = canRest ? dur * 6e4 - logged : null, over = canRest && left <= 0;
+  let text;
+  if (!rest) text = sec ? clockText(logged) : minutesText(logged / 6e4);
+  else if (!over) text = sec ? clockText(Math.ceil(left / 1000) * 1000) : minutesText(Math.ceil(left / 6e4));
+  else text = "+" + (sec ? clockText(-left) : minutesText(-left / 6e4));
+  const p = Number.isFinite(pauseMin) && pauseMin > 0 ? Math.round(pauseMin) : 0;
+  const sub = over ? "Geplante Dauer erreicht" + (p ? ` · Vorschlag: ${p} Min Pause` : "")
+    : canRest ? (rest ? `Rest von ${minutesText(dur)}` : `${minutesText(dur)} geplant`) : "";
+  return { rest, text, label: rest ? "Restzeit" : "Erfasste Zeit", sub, over, canRest };
+}
+
 // ---------- Fokus-Ansicht: Warteschlange ----------
 /**
  * Reihenfolge der Fokus-Warteschlange (nur offene Karten, jede einmal): zuerst Karten mit Zeitblock heute nach Startzeit,
