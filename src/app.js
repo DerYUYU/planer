@@ -7,6 +7,7 @@ import * as wh from "./wiederholung.js";
 import { initPlaner } from "./board.js";
 import * as nv from "./navverlauf.js";
 import { bereichsTaste } from "./kuerzel.js";
+import { uiSize } from "./planfilter.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
 
 const SERVER = "Google Calendar";
@@ -36,7 +37,7 @@ const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Nu
 // ---------- Vorlieben: im Browser für den schnellen Start, zusätzlich im Artefakt-Speicher ----------
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
-const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup"];
+const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup", "chips", "uiSize"];
 function cleanPref() {
   pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
   pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
@@ -46,6 +47,8 @@ function cleanPref() {
   pref.accent = ["blau", "violett", "magenta"].includes(pref.accent) ? pref.accent : "violett";
   pref.sets = Array.isArray(pref.sets) ? pref.sets.filter((s) => s && typeof s.name === "string" && Array.isArray(s.hidden)) : [];
   pref.area = ["kalender", "planer", "mail"].includes(pref.area) ? pref.area : "kalender";
+  pref.uiSize = uiSize(pref.uiSize);
+  pref.chips = pref.chips && typeof pref.chips === "object" ? pref.chips : {};
   delete pref.planDays; // feste Tageszahl gibt es nicht mehr, Zeitraum wird in Mein Tag gewählt
 }
 cleanPref();
@@ -55,6 +58,7 @@ function applyTheme() {
   const r = document.documentElement;
   r.dataset.theme = THEME[pref.theme];
   r.dataset.accent = pref.accent;
+  r.style.zoom = pref.uiSize === 100 ? "" : String(pref.uiSize / 100); // Oberflächengröße
   const t = pref.theme === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : THEME[pref.theme];
   M?.api?.setTheme?.(t);
 }

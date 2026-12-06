@@ -5,6 +5,7 @@ import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
+import * as pf from "./planfilter.js";
 import * as lb from "./logbuch.js";
 import * as lg from "./logbuch.js";
 import { navClock } from "./tagstrahl.js";
@@ -389,8 +390,11 @@ export function initPlaner(ctx) {
       const wg = plan?.weekGoal, thisWeek = k.weekKey(S.today);
       const gKind = select({ id: "plan-wgkind", "aria-label": "Art des Wochenziels" }, [["", "kein Wochenziel"], ["stunden", "Stunden pro Woche"], ["anzahl", "Karten pro Woche"]], wg?.kind || "");
       const gVal = h("input", { type: "text", inputmode: "decimal", id: "plan-wgval", maxlength: "6", placeholder: "Wert", "aria-label": "Wert des Wochenziels", value: wg && k.goalValue(wg.value) != null ? String(k.goalValue(wg.value)).replace(".", ",") : "" });
+      const grp = h("input", { type: "text", id: "plan-group", maxlength: String(pf.GROUP_MAX), placeholder: "zum Beispiel Geld oder Leben", list: "plan-group-list", autocomplete: "off", value: pf.normGroup(plan?.group) });
       const gOv = h("input", { type: "text", inputmode: "decimal", id: "plan-wgover", maxlength: "6", placeholder: "wie sonst", "aria-label": "Wert nur für diese Woche", value: plan?.weekGoalOverrides?.[thisWeek] != null ? String(plan.weekGoalOverrides[thisWeek]).replace(".", ",") : "" });
       box.append(field("Name", name), h("div", { class: "fld" }, h("span", { text: "Farbe" }), sw.el),
+        field("Gruppe", grp), h("datalist", { id: "plan-group-list" }, pf.groupNames(P.plans()).map((g) => h("option", { value: g }))),
+        h("p", { class: "info", text: "Pläne mit gleicher Gruppe stehen links zusammen. In Mein Tag und Meine Aufgaben zeigt ein Klick auf die Gruppe nur ihre Karten. Leer lassen heißt ohne Gruppe." }),
         h("div", { class: "fld" }, h("span", { text: "Wochenziel" }), h("div", { class: "acts" }, gKind, gVal)),
         field(`Nur diese Woche (${thisWeek.replace("-W", ", KW ")})`, gOv),
         h("p", { class: "info", text: "Stunden zählen die erfasste Zeit der Woche (Montag bis Sonntag), „Karten“ die in dieser Woche erledigten. Der Wert für diese Woche gilt nur für sie; leer lassen heißt Standardwert." }),
@@ -402,13 +406,13 @@ export function initPlaner(ctx) {
         if (!name.value.trim()) return null;
         const val = k.goalValue(gVal.value), kind = gKind.value && val != null ? gKind.value : "";
         const over = k.withWeekOverride(plan?.weekGoalOverrides, S.today, kind ? gOv.value : "");
-        return { name: name.value.trim(), color: sw.get(), weekGoal: kind ? { kind, value: val } : null, weekGoalOverrides: over, ...(touched ? { autoPlan: auto.checked } : {}), ...(goalTouched ? { zielarbeit: goal.checked } : {}) };
+        return { name: name.value.trim(), color: sw.get(), group: pf.normGroup(grp.value), weekGoal: kind ? { kind, value: val } : null, weekGoalOverrides: over, ...(touched ? { autoPlan: auto.checked } : {}), ...(goalTouched ? { zielarbeit: goal.checked } : {}) };
       };
     } }).then((v) => {
       if (!v) return null;
       if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
       const made = createPlan(v.name, v.color, v.autoPlan, v.zielarbeit);
-      if (v.weekGoal) P.savePlan({ ...made, weekGoal: v.weekGoal, weekGoalOverrides: v.weekGoalOverrides });
+      if (v.weekGoal || v.group) P.savePlan({ ...made, ...(v.weekGoal ? { weekGoal: v.weekGoal, weekGoalOverrides: v.weekGoalOverrides } : {}), ...(v.group ? { group: v.group } : {}) });
       go({ kind: "plan", id: made.id, view: "board" });
       return made;
     });
@@ -481,11 +485,29 @@ export function initPlaner(ctx) {
       item({ kind: "rueck" }, ico("chart"), "Rückblick", 0, "", "ps-rueck"),
       item({ kind: "meine" }, ico("tasks"), "Meine Aufgaben", open.length, "", "ps-meine"),
       h("h2", {}, "Pläne", h("button", { type: "button", class: "ib sm", "aria-label": "Neuer Plan", title: "Neuer Plan", onclick: () => editPlan(null) }, ico("plus"))),
-      ...P.plans().map((pl) => item({ kind: "plan", id: pl.id, view }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name, open.filter((c) => c.plan === pl.id).length)),
+      ...pf.planGroups(P.plans()).flatMap((g) => [g.name ? h("h3", { class: "ps-grp", text: g.name }) : "",
+        ...g.plans.map((pl) => item({ kind: "plan", id: pl.id, view }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name, open.filter((c) => c.plan === pl.id).length))]),
       T.loaded && !P.plans().length ? h("button", { type: "button", class: "ps add", onclick: () => editPlan(null) }, ico("plus"), h("span", { class: "nm", text: "Neuer Plan" })) : "",
     );
     side.scrollTop = keep;
   }
+
+  // Filter-Chips je Plan für Mein Tag und Meine Aufgaben (je Ansicht eigener Zustand, wird gesichert)
+  P.chipHidden = (view) => pf.cleanHidden(ctx.pref.chips?.[view], P.plans());
+  P.chipBar = (view) => {
+    const plans = P.plans();
+    if (plans.length < 2) return null;
+    const hidden = P.chipHidden(view);
+    const set = (next) => { ctx.pref.chips = { ...(ctx.pref.chips || {}), [view]: next }; ctx.savePref(); top.dataset.sig = ""; render(); };
+    const groups = pf.planGroups(plans), solo = pf.activeGroup(hidden, plans);
+    return h("div", { class: "chipbar", id: "chips-" + view, role: "group", "aria-label": "Nach Plan filtern" },
+      h("button", { type: "button", class: "pill", id: `chip-${view}-alle`, "aria-pressed": String(!hidden.length), onclick: () => set([]) }, "Alle"),
+      ...groups.filter((g) => g.name).map((g) => h("button", { type: "button", class: "pill grp", "aria-pressed": String(solo === g.name), data: { grp: g.name },
+        title: solo === g.name ? "Wieder alle Pläne zeigen" : `Nur ${g.name} zeigen`, onclick: () => set(pf.soloGroup(hidden, plans, g.name)) }, g.name)),
+      groups.some((g) => g.name) ? h("i", { class: "chip-sep", "aria-hidden": "true" }) : null,
+      ...plans.map((pl) => { const on = !hidden.includes(pl.id); return h("button", { type: "button", class: "pill plan", "aria-pressed": String(on), data: { plan: pl.id },
+        title: on ? `${pl.name} ausblenden` : `${pl.name} zeigen`, onclick: () => set(pf.toggleChip(hidden, pl.id)) }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name); }));
+  };
 
   const toggleSide = () => { if (matchMedia("(max-width: 900px)").matches) root.classList.toggle("sideopen"); else { root.classList.toggle("noside"); ctx.pref.planSide = root.classList.contains("noside") ? 0 : 1; ctx.savePref(); } };
   if (ctx.pref.planSide === 0) root.classList.add("noside");
