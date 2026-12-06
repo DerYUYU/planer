@@ -530,6 +530,42 @@ export function planGoalStatus(plan, cards, dayKey) {
   return { ...g, done: pr.done, ...goalText(g.kind, pr.done, g.value) };
 }
 
+// ---------- Wochen-Kapazität: freie Planungszeit gegen offene Stunden-Wochenziele ----------
+/** Tage der Woche von dayKey, die noch zählen: ab heute (frühestens Montag) bis Sonntag; leer, wenn die Woche vorbei ist. */
+export function capacityDays(dayKey, today) {
+  const ws = z.weekStart(dayKey), out = [];
+  for (let i = 0; i < 7; i++) { const d = z.addDays(ws, i); if (z.diffDays(today, d) >= 0) out.push(d); }
+  return out;
+}
+
+/**
+ * Kapazität der Woche von dayKey. freeByDay: freie Minuten je verbleibendem Tag (Termine und Planungszeit schon abgezogen);
+ * je Tag zählt höchstens maxDay (Tagesgrenze von „Automatisch einplanen“, 0 = ohne Grenze).
+ * Wochenziele: nur Pläne mit Stunden-Ziel, offen = Ziel minus diese Woche erfasste Zeit (Anzahl-Ziele haben keine Dauer).
+ * Ergebnis {freeMin, goalMin, goals: [{id, name, min}], over, shortMin}.
+ */
+export function weekCapacity({ freeByDay, maxDay = AUTO_MAX, plans, cards, dayKey }) {
+  const cap = maxDay > 0 ? maxDay : Infinity;
+  const freeMin = Math.round(arr(freeByDay).reduce((s, m) => s + Math.max(0, Math.min(Number(m) || 0, cap)), 0));
+  const goals = [];
+  for (const pl of arr(plans)) {
+    const g = weekGoalFor(pl, dayKey);
+    if (g?.kind !== "stunden") continue;
+    const done = weekProgress(arr(cards).filter((c) => c.plan === pl.id), "stunden", dayKey).done;
+    goals.push({ id: pl.id, name: pl.name || "", min: Math.max(0, Math.round(g.value * 60 - done)) });
+  }
+  const goalMin = goals.reduce((s, x) => s + x.min, 0);
+  return { freeMin, goalMin, goals, over: goalMin > freeMin, shortMin: Math.max(0, goalMin - freeMin) };
+}
+
+/** Stunden auf halbe gerundet: „14 Std.“, „2,5 Std.“ */
+export const hoursText = (min) => `${deNum(Math.round((Number(min) || 0) / 30) / 2)} Std.`;
+
+/** Zeile „Diese Woche frei: 14 Std., Wochenziele offen: 17 Std.“; label ersetzt „Diese Woche“ (etwa „KW 51“). */
+export function capacityText(cap, label = "Diese Woche") {
+  return `${label} frei: ${hoursText(cap.freeMin)}` + (cap.goals.length ? `, Wochenziele offen: ${hoursText(cap.goalMin)}` : "");
+}
+
 /**
  * Karten, die am Tag dayKey erledigt wurden (Tagesgrenze über z.dayKey von doneAt), älteste zuerst.
  * Alte Karten ohne doneAt und offene Karten zählen nicht.

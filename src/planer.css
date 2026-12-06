@@ -392,6 +392,11 @@
 .fact .fact-bar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:8px}
 .fact .fact-bar i{display:block;height:100%;border-radius:3px;background:var(--c,var(--acc))}
 .fact.wgoal.ok b{color:var(--c,var(--ink))}
+.wcap{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0 2px;padding:6px 10px;border-radius:10px;background:var(--soft);font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.wcap svg{flex:none}
+.wcap.over{color:var(--ink);background:color-mix(in srgb,var(--bad) 14%,var(--elev));border:1px solid color-mix(in srgb,var(--bad) 40%,var(--line))}
+.wcap.over svg,.wcap.over b{color:var(--bad)}
+.wcap b{font-weight:600;margin-left:auto}
 .day-lists .mrow{padding:6px 8px}
 .day-lists .mlist{max-width:none}
 @media (max-width:900px){

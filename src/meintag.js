@@ -110,8 +110,12 @@ export function initMine(P) {
     T.dayPlan = { busy: true, keys, range: rg };
     T.restOpen = false; T.restAll = false; T.nodurOpen = false; T.nodurAll = false;
     P.render();
+    // Wochen-Kapazität: verbleibende Tage der Woche des ersten Planungstags; Termine dafür im selben Abruf mitladen
+    const capKeys = k.capacityDays(rg.from, S.today);
+    const loadFrom = capKeys[0] && capKeys[0] < rg.from ? capKeys[0] : rg.from;
+    const loadTo = capKeys.length && capKeys[capKeys.length - 1] > rg.to ? capKeys[capKeys.length - 1] : rg.to;
     let r;
-    try { r = await ctx.rangeEvents(rg.from, n); } catch { r = { events: [], failed: true }; }
+    try { r = await ctx.rangeEvents(loadFrom, p.rangeKeys(loadFrom, loadTo).length); } catch { r = { events: [], failed: true }; }
     if (r.failed) { T.dayPlan = null; toast("Die Termine ließen sich nicht vollständig laden. Ohne sie wird nicht geplant."); P.render(); return; }
     // eigene Blöcke, die neu geplant werden dürfen, zählen nicht als belegt
     const movable = new Set();
@@ -125,11 +129,14 @@ export function initMine(P) {
       return { ...c, blocked: replan ? !!b && !later : futureBlock(c) };
     });
     const busy = p.busyFrom(r.events.filter((e) => !movable.has(e.id)));
-    const freeMin = keys.reduce((sum, key) => sum + p.freeSlots({ dayKey: key, nowMs: Date.now(), busy, workStart: st.workStart, workEnd: st.workEnd })
-      .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0), 0);
-    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay: st.autoMax || k.AUTO_MAX, ...p.AUTO });
-    T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin };
-    T.day = { key: rg.from, n: 1, events: r.events.filter((e) => e.startMs < z.wallToMs(z.addDays(rg.from, 1), 0)), failed: false, loading: false, at: Date.now() };
+    const dayFree = (key) => p.freeSlots({ dayKey: key, nowMs: Date.now(), busy, workStart: st.workStart, workEnd: st.workEnd })
+      .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0);
+    const freeMin = keys.reduce((sum, key) => sum + dayFree(key), 0);
+    const maxDay = st.autoMax || k.AUTO_MAX;
+    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay, ...p.AUTO });
+    const cap = capKeys.length ? { ...k.weekCapacity({ freeByDay: capKeys.map(dayFree), maxDay, plans: P.plans(), cards: P.cards(), dayKey: rg.from }), from: capKeys[0], days: capKeys.length } : null;
+    T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin, cap };
+    T.day = { key: rg.from, n: 1, events: r.events.filter((e) => e.endMs > z.wallToMs(rg.from, 0) && e.startMs < z.wallToMs(z.addDays(rg.from, 1), 0)), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
   };
@@ -486,11 +493,25 @@ export function initMine(P) {
   }
   const NODUR_HINT = "Dauer in der Karte setzen, damit sie eingeplant wird.";
 
+  /** Zeile „Diese Woche frei: 14 Std., Wochenziele offen: 17 Std.“, rot mit Fehlbetrag, wenn die Ziele nicht in die freie Zeit passen. */
+  function capLine(cap) {
+    if (!cap) return null;
+    const st = settings();
+    const thisWeek = z.weekStart(cap.from) === z.weekStart(S.today);
+    const label = thisWeek ? "Diese Woche" : `KW ${z.isoWeek(cap.from)}`;
+    const ab = cap.from === S.today ? "ab jetzt" : `ab ${fmtD(cap.from, { weekday: "long" })}`;
+    const tip = `Freie Planungszeit ${ab} bis Sonntag (${cap.days} ${cap.days === 1 ? "Tag" : "Tage"}): ${z.minToHhmm(st.workStart)} bis ${z.minToHhmm(st.workEnd)} Uhr ohne Termine, je Tag höchstens ${durText(st.autoMax || k.AUTO_MAX)} wie beim Einplanen.`
+      + (cap.goals.length ? `\nOffen: ${cap.goals.map((g) => `${g.name} ${k.hoursText(g.min)}`).join(", ")}; Wochenziele als Anzahl zählen nicht mit.` : "\nKein Plan hat ein Wochenziel in Stunden.");
+    return h("div", { class: "wcap" + (cap.over ? " over" : ""), id: "tag-kapazitaet", title: tip, role: cap.over ? "status" : null },
+      ico("clock", 14), h("span", { text: k.capacityText(cap, label) }),
+      cap.over ? h("b", { text: `${k.hoursText(cap.shortMin)} zu wenig` }) : null);
+  }
+
   function previewBox() {
     const d = T.dayPlan;
     const byDay = new Map();
     for (const x of d.plan) (byDay.get(x.dayKey) || byDay.set(x.dayKey, []).get(x.dayKey)).push(x);
-    const sec = h("section", { class: "day-sec" }, h("h3", {}, d.replan ? "Neu geplant" : "Vorschlag", h("small", { text: `${rangeText(d.range)} · ${d.plan.length} ${d.plan.length === 1 ? "Block" : "Blöcke"}` })));
+    const sec = h("section", { class: "day-sec" }, h("h3", {}, d.replan ? "Neu geplant" : "Vorschlag", h("small", { text: `${rangeText(d.range)} · ${d.plan.length} ${d.plan.length === 1 ? "Block" : "Blöcke"}` })), capLine(d.cap));
     if (!d.plan.length) {
       const st = settings();
       const today = d.range.kind === "heute";
