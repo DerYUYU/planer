@@ -548,3 +548,18 @@ test("Verworfene Karten zählen nicht im Wochenziel und nicht in Heute erledigt"
   assert.equal(k.weekProgress([ok, no], "stunden", T).done, 30);
   assert.deepEqual(k.doneOnDay([ok, no], "2026-12-03").map((c) => c.id), ["a"]);
 });
+
+test("Kleine Belohnung: nur gerade eben erledigte Karten bekommen die Häkchen-Animation", () => {
+  const d = card("a", { done: true, progress: 2, doneAt: 1000 });
+  assert.equal(k.freshDone(d, 1000), 0);
+  assert.equal(k.freshDone(d, 1000 + k.REWARD_MS - 1), k.REWARD_MS - 1);
+  assert.equal(k.freshDone(d, 1000 + k.REWARD_MS), null); // vorbei
+  assert.equal(k.freshDone(d, 999), null); // Uhr zurück: nichts
+  assert.equal(k.freshDone(card("b", { doneAt: 1000 }), 1000), null); // offen
+  assert.equal(k.freshDone(card("c", { done: true, doneAt: null }), 1000), null);
+  assert.equal(k.freshDone(null, 1000), null);
+  const list = [d, card("e", { done: true, doneAt: 1300 }), card("f", { done: true, doneAt: 1 })];
+  assert.equal(k.freshestDone(list, 1400), 100);
+  assert.equal(k.freshestDone(list, 5000), null);
+  assert.equal(k.freshestDone([], 5000), null);
+});

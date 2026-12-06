@@ -619,7 +619,9 @@ export function initPlaner(ctx) {
   const dueText = (key) => { const d = z.diffDays(S.today, key); return d === 0 ? "Heute" : d === 1 ? "Morgen" : d === -1 ? "Gestern" : fmtD(key, { day: "numeric", month: "short", ...(key.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "numeric" }) }); };
   P.dueText = dueText;
   P.labelChip = (plan, i) => { const name = plan?.labels?.[i]; return h("span", { class: "lab" + (name ? "" : " bare"), style: { "--c": k.LABEL_COLORS[i][0] }, title: k.labelName(plan, i), text: name ? String(name) : "" }); };
-  P.checkBtn = (card, size = 12) => h("button", { type: "button", class: "kchk", "aria-pressed": String(card.done), "aria-label": card.done ? "Wieder öffnen" : "Als erledigt markieren", title: card.done ? "Wieder öffnen" : "Erledigt",
+  // gerade erledigt: kurze Häkchen-Animation (CSS, bei reduzierter Bewegung aus); negatives Delay hält sie über Neuzeichnen hinweg
+  const popAttrs = (age) => (age == null ? {} : { style: { "--pop": `-${Math.round(age)}ms` } });
+  P.checkBtn = (card, size = 12, age = k.freshDone(card, Date.now())) => h("button", { type: "button", class: "kchk" + (age != null ? " pop" : ""), ...popAttrs(age), "aria-pressed": String(card.done), "aria-label": card.done ? "Wieder öffnen" : "Als erledigt markieren", title: card.done ? "Wieder öffnen" : "Erledigt",
     onclick: (ev) => { ev.stopPropagation(); P.toggleDone(P.card(card.id) || card); } }, ico("check", size));
   P.metaRow = (card) => {
     const m = h("div", { class: "kmeta" });
@@ -715,7 +717,8 @@ export function initPlaner(ctx) {
     } else if (!open.length) list.append(h("p", { class: "bcol-empty", text: "Keine Karten." }));
     if (done.length) {
       const key = T.group + ":" + g.key, shown = T.showDone.has(key);
-      const box = h("div", { class: "bcol-done" }, h("button", { type: "button", "aria-expanded": String(shown), onclick: () => { if (shown) T.showDone.delete(key); else T.showDone.add(key); render(); } }, ico(shown ? "up" : "down", 16), `Erledigt ${done.length}`));
+      const age = k.freshestDone(done, Date.now());
+      const box = h("div", { class: "bcol-done" }, h("button", { type: "button", class: age != null ? "pop" : null, ...popAttrs(age), "aria-expanded": String(shown), onclick: () => { if (shown) T.showDone.delete(key); else T.showDone.add(key); render(); } }, ico(shown ? "up" : "down", 16), `Erledigt ${done.length}`));
       if (shown) box.append(h("div", { class: "bcol-list" }, done.map((c) => cardEl(c, plan))));
       col.append(box);
     }

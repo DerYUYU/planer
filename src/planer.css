@@ -166,6 +166,14 @@
 .k-head .ktimer{height:28px;padding:0 8px;font-size:13px}
 .kchk:hover{border-color:var(--acc);color:var(--acc)}
 .kchk[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+/* kleine Belohnung beim Erledigen: Kreis federt, Ring läuft aus, Häkchen springt hinein; --pop ist eine negative Verzögerung */
+.kchk.pop{animation:kchk-pop .6s cubic-bezier(.2,.8,.3,1) var(--pop,0s) both}
+.kchk.pop svg{animation:kchk-tick .6s cubic-bezier(.2,.8,.3,1) var(--pop,0s) both}
+.bcol-done button.pop{animation:bdone-pop .6s ease-out var(--pop,0s) both}
+@keyframes kchk-pop{0%{transform:scale(.7);box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 60%,transparent)}40%{transform:scale(1.15)}100%{transform:scale(1);box-shadow:0 0 0 7px color-mix(in srgb,var(--acc) 0%,transparent)}}
+@keyframes kchk-tick{0%,25%{transform:scale(0) rotate(-25deg)}65%{transform:scale(1.2) rotate(0)}100%{transform:scale(1)}}
+@keyframes bdone-pop{0%{color:var(--acc)}40%{color:var(--acc);transform:scale(1.06)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.kchk.pop,.kchk.pop svg,.bcol-done button.pop{animation:none}}
 .kt{flex:1;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
 .kcl{list-style:none;margin:0;padding:0 0 0 2px;display:flex;flex-direction:column;gap:3px}
 .kcl label{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--mute);cursor:pointer;overflow-wrap:anywhere}

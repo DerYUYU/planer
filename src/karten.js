@@ -427,6 +427,22 @@ export function finishPatch(card, now) {
   return p;
 }
 
+/** Dauer der kleinen Häkchen-Belohnung beim Erledigen (ms). */
+export const REWARD_MS = 600;
+/** Gerade eben erledigt? Gibt das Alter in ms zurück (für eine negative Animationsverzögerung, damit ein
+ *  erneutes Zeichnen die Animation nicht neu startet), sonst null. */
+export function freshDone(card, now, ms = REWARD_MS) {
+  if (!card?.done || !Number.isFinite(card.doneAt) || !Number.isFinite(now)) return null;
+  const age = now - card.doneAt;
+  return age >= 0 && age < ms ? age : null;
+}
+/** Jüngstes Alter unter frisch erledigten Karten (z. B. für den Knopf „Erledigt n“ einer Spalte), sonst null. */
+export function freshestDone(cards, now, ms = REWARD_MS) {
+  let best = null;
+  for (const c of cards || []) { const a = freshDone(c, now, ms); if (a != null && (best == null || a < best)) best = a; }
+  return best;
+}
+
 /** Laufzeit als mm:ss (ab einer Stunde h:mm:ss). */
 export function clockText(ms) {
   const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000)), p2 = (n) => String(n).padStart(2, "0");
