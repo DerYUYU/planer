@@ -292,6 +292,25 @@ try {
   await evalJs("document.getElementById('tag-drop').click()"); await wait(200);
   await planAuto(true);
   ok("Planschalter wieder an", (await evalJs("window.__db.docs['data/users/pruefer/planer'].plans.find((p) => p.id === 'eingang').autoPlan")) === true);
+  // Wochen-Kapazität in der Vorschau: freie Zeit der Woche, mit Stunden-Wochenziel auch die offenen Stunden, rot wenn zu wenig
+  const kap = () => evalJs("(() => { const e = document.getElementById('tag-kapazitaet'); return e ? { text: e.textContent, over: e.classList.contains('over'), tip: e.title } : null; })()");
+  const wochenziel = async (kind, wert) => { await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()"); await wait(300);
+    await evalJs("document.getElementById('pl-planmenu').click()"); await wait(200); await evalJs("document.getElementById('pm-edit').click()"); await wait(300);
+    await evalJs(`(() => { const s = document.getElementById('plan-wgkind'); s.value = '${kind}'; s.dispatchEvent(new Event('change')); const v = document.getElementById('plan-wgval'); v.value = '${wert}'; v.dispatchEvent(new Event('input')); document.getElementById('ask-ok').click(); })()`); await wait(400);
+    await evalJs("document.getElementById('ps-tag').click()"); await wait(500); };
+  await evalJs("document.getElementById('ps-tag').click()"); await wait(500);
+  await evalJs("document.getElementById('tag-plan').click()"); await wait(900);
+  const k1 = await kap();
+  ok("Wochen-Kapazität: Zeile „Diese Woche frei“ ohne Stunden-Ziel", !!k1 && /^(Diese Woche|KW \d+) frei: [\d,]+ Std\.$/.test(k1.text) && !k1.over && /bis Sonntag/.test(k1.tip), JSON.stringify(k1));
+  await evalJs("document.getElementById('tag-drop').click()"); await wait(200);
+  await wochenziel("stunden", "200");
+  await evalJs("document.getElementById('tag-plan').click()"); await wait(900);
+  const k2 = await kap();
+  ok("Wochen-Kapazität: Stunden-Wochenziel über der freien Zeit ist rot mit Fehlbetrag", !!k2 && /^(Diese Woche|KW \d+) frei: [\d,]+ Std\., Wochenziele offen: [\d,]+ Std\.[\d,]+ Std\. zu wenig$/.test(k2.text) && k2.over && k2.tip.includes("Eingang"), JSON.stringify(k2));
+  await shot("14d-wochen-kapazitaet");
+  await evalJs("document.getElementById('tag-drop').click()"); await wait(200);
+  await wochenziel("", "");
+  ok("Wochen-Kapazität: Wochenziel wieder entfernt", !(await evalJs("window.__db.docs['data/users/pruefer/planer'].plans.find((p) => p.id === 'eingang').weekGoal?.kind")));
   await evalJs("document.getElementById('ps-tag').click()"); await wait(500);
   await evalJs("document.getElementById('tag-heute').click()"); await wait(200);
   const nC = JSON.parse(await writes()).filter((w) => w.tool === "create_event").length;

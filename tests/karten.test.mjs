@@ -478,6 +478,41 @@ test("Wochenziel: Anzeige und Stand je Plan", () => {
   assert.equal(k.planGoalStatus({ id: "p1" }, [], T), null);
 });
 
+test("Wochen-Kapazität: verbleibende Tage ab heute bis Sonntag", () => {
+  assert.deepEqual(k.capacityDays(T, T), ["2026-12-04", "2026-12-05", "2026-12-06"]); // Freitag bis Sonntag
+  assert.deepEqual(k.capacityDays("2026-12-09", T), ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]); // nächste Woche ganz
+  assert.deepEqual(k.capacityDays("2026-11-25", T), []); // vergangene Woche
+});
+
+test("Wochen-Kapazität: Tagesgrenze, offene Stunden-Ziele, Anzahl-Ziele zählen nicht", () => {
+  const plans = [
+    { id: "p1", name: "Masterarbeit", weekGoal: { kind: "stunden", value: 10 } },
+    { id: "p2", name: "Sport", weekGoal: { kind: "stunden", value: 2 } },
+    { id: "p3", name: "Bücher", weekGoal: { kind: "anzahl", value: 3 } },
+    { id: "p4", name: "Ohne Ziel" },
+  ];
+  const cards = [
+    card("a", { timeLog: [{ start: ms("2026-12-02"), end: ms("2026-12-02") + 3 * 36e5 }] }), // 3 Std. Masterarbeit erfasst
+    card("b", { plan: "p2", timeLog: [{ start: ms("2026-12-01"), end: ms("2026-12-01") + 3 * 36e5 }] }), // Sport übererfüllt
+    card("c", { timeLog: [{ start: ms("2026-11-25"), end: ms("2026-11-25") + 5 * 36e5 }] }), // letzte Woche
+  ];
+  // Freitag 5 Std. frei, Samstag 2 Std., Sonntag nichts: mit Grenze 3 Std. je Tag zählen 3 + 2
+  const cap = k.weekCapacity({ freeByDay: [300, 120, 0], maxDay: 180, plans, cards, dayKey: T });
+  assert.equal(cap.freeMin, 300);
+  assert.deepEqual(cap.goals, [{ id: "p1", name: "Masterarbeit", min: 420 }, { id: "p2", name: "Sport", min: 0 }]);
+  assert.equal(cap.goalMin, 420);
+  assert.equal(cap.over, true);
+  assert.equal(cap.shortMin, 120);
+  assert.equal(k.capacityText(cap), "Diese Woche frei: 5 Std., Wochenziele offen: 7 Std.");
+  // ohne Grenze zählt alles; ohne Stunden-Ziele nur die freie Zeit
+  const free = k.weekCapacity({ freeByDay: [300, 125, -5], maxDay: 0, plans: [plans[2], plans[3]], cards, dayKey: T });
+  assert.deepEqual([free.freeMin, free.goalMin, free.over], [425, 0, false]);
+  assert.equal(k.capacityText(free, "KW 50"), "KW 50 frei: 7 Std.");
+  assert.equal(k.hoursText(150), "2,5 Std.");
+  assert.equal(k.hoursText(70), "1 Std.");
+  assert.equal(k.hoursText(0), "0 Std.");
+});
+
 test("Heute erledigt: Tagesgrenze, offene und alte Karten ohne doneAt zählen nicht", () => {
   const at = (s) => z.wallToMs(s.slice(0, 10), +s.slice(11, 13) * 60 + +s.slice(14, 16));
   const cs = [
