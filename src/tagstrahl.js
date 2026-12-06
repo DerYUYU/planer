@@ -75,18 +75,21 @@ export function gapLabel(min) {
 }
 
 /**
- * Reihenfolge für „Jetzt dran“: zuerst die Karte, deren Block gerade läuft (kind „jetzt“, untilMs = Blockende),
- * dann die Karte mit laufendem Timer („laeuft“), dann die Fokus-Reihenfolge („next“). Ohne heutigen Tag
+ * Reihenfolge für „Jetzt dran“: zuerst die Karte mit laufendem Timer (run = true; kind „jetzt“ mit Blockende,
+ * wenn ihr Block gerade läuft, sonst „laeuft“), dann die Karte, deren Block gerade läuft (kind „jetzt“,
+ * untilMs = Blockende), dann die Fokus-Reihenfolge („next“). Ohne heutigen Tag
  * nur die Blöcke des Tages nach Beginn und danach die Reihenfolge, alles als „first“ (Als Erstes).
  * blocks: [{id, startMs, endMs, done}] (Kartenblöcke des Tages); isOpen(id) filtert erledigte Karten. Jede Karte einmal.
  */
 export function heroQueue({ blocks = [], runningId = null, queueIds = [], nowMs, isToday = true, isOpen = () => true }) {
   const out = [], seen = new Set();
-  const add = (id, kind, untilMs = null) => { if (id && !seen.has(id) && isOpen(id)) { seen.add(id); out.push({ id, kind, untilMs }); } };
+  const add = (id, kind, untilMs = null, run = false) => { if (id && !seen.has(id) && isOpen(id)) { seen.add(id); out.push(run ? { id, kind, untilMs, run } : { id, kind, untilMs }); } };
   const bl = blocks.filter((b) => !b.done).sort((a, b) => a.startMs - b.startMs);
   if (isToday) {
-    for (const b of bl) if (b.startMs <= nowMs && nowMs < b.endMs) add(b.id, "jetzt", b.endMs);
-    add(runningId, "laeuft");
+    const live = bl.filter((b) => b.startMs <= nowMs && nowMs < b.endMs);
+    const mine = runningId ? live.find((b) => b.id === runningId) : null;
+    add(runningId, mine ? "jetzt" : "laeuft", mine ? mine.endMs : null, true);
+    for (const b of live) add(b.id, "jetzt", b.endMs);
   } else for (const b of bl) add(b.id, "first");
   for (const id of queueIds) add(id, isToday ? "next" : "first");
   return out;
@@ -95,8 +98,10 @@ export function heroQueue({ blocks = [], runningId = null, queueIds = [], nowMs,
 /**
  * Angezeigter Eintrag nach „Später“: der erste, der nicht übersprungen ist. Sind alle übersprungen,
  * beginnt die Runde von vorn (reset = true, die Ansicht leert dann ihre Liste). Leere Liste: item null.
+ * Die Karte mit laufendem Timer (run) bleibt immer oben, „Später“ überspringt sie nicht.
  */
 export function pickHero(list, skipIds = []) {
+  if (list[0]?.run) return { item: list[0], reset: false };
   const skip = new Set(skipIds);
   const item = list.find((x) => !skip.has(x.id));
   if (item) return { item, reset: false };
@@ -116,4 +121,15 @@ export function nextUp({ blocks = [], events = [], nowMs, excludeId = null, n = 
   }
   const ev = events.filter((e) => e.endMs > nowMs).sort((a, b) => a.startMs - b.startMs).map((e) => ({ ...e, kind: "event" }));
   return [...bl, ...ev].slice(0, n);
+}
+
+/**
+ * Kleine Uhr in der Navigation: laufende Karte als {id, title, ms, text, label} oder null.
+ * cards: alle Karten; nimmt die erste mit gültigem runningSince (wie runningCard), erledigte nicht.
+ */
+export function navClock(cards, nowMs, clockText) {
+  const c = [...(cards || [])].find((x) => x && !x.done && Number.isFinite(x.runningSince) && x.runningSince > 0);
+  if (!c) return null;
+  const ms = Math.max(0, nowMs - c.runningSince), title = String(c.title || "") || "(Ohne Titel)", text = clockText(ms);
+  return { id: c.id, title, ms, text, label: `Timer läuft: ${title} · ${text}` };
 }

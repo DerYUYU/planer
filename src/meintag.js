@@ -444,11 +444,11 @@ export function initMine(P) {
     const pl = P.plan(c.plan);
     const b = cardBlocks.filter((x) => x.id === c.id && !x.done && x.endMs > now).sort((a, b2) => a.startMs - b2.startMs)[0];
     const ab = b && b.startMs > now ? ` · ab ${z.hhmm(b.startMs)}` : "";
-    const kopf = item.kind === "jetzt" ? `Jetzt dran · bis ${z.hhmm(item.untilMs)}` : item.kind === "laeuft" ? "Jetzt dran" : item.kind === "first" ? "Als Erstes" + ab : "Als Nächstes" + ab;
+    const kopf = item.kind === "jetzt" ? `Jetzt dran · bis ${z.hhmm(item.untilMs)}` : item.kind === "laeuft" ? "Jetzt dran · Timer läuft" : item.kind === "first" ? "Als Erstes" + ab : "Als Nächstes" + ab;
     const run = k.runningCard([c]) ? c.runningSince : null;
     const prio = k.PRIOS[c.prio] || "";
     const fg = run ? lg.forgotten(c, now) : null; // Timer läuft verdächtig lange
-    return h("section", { class: "day-hero", id: "tag-hero", style: { "--c": pl?.color || "var(--acc)" }, data: { id: c.id } },
+    return h("section", { class: "day-hero" + (run ? " run" : ""), id: "tag-hero", style: { "--c": pl?.color || "var(--acc)" }, data: { id: c.id } },
       fg ? h("div", { class: "hero-warn", id: "tag-hero-vergessen", role: "status" },
         h("span", { text: `Der Timer läuft seit ${durText(fg.min)}. Vergessen?` }),
         h("button", { type: "button", class: "btn", id: "tag-hero-kuerzen", title: "Den Lauf beim geplanten Ende stoppen. Genauer: im Logbuch den unteren Rand ziehen.",
@@ -462,7 +462,7 @@ export function initMine(P) {
       h("div", { class: "hero-row hero-acts" },
         h("button", { type: "button", class: "btn" + (run ? "" : " pri"), id: "tag-hero-timer", "aria-pressed": String(!!run), onclick: () => P.toggleTimer(c.id) }, ico(run ? "stop" : "play", 16), run ? " Stopp" : " Start"),
         h("button", { type: "button", class: "btn", id: "tag-hero-done", onclick: () => P.toggleDone(c) }, ico("check", 16), " Fertig"),
-        n > 1 ? h("button", { type: "button", class: "btn", id: "tag-hero-skip", title: "Die nächste Karte zeigen (ändert nichts an der Karte)", onclick: () => { T.heroSkip = [...(T.heroSkip || []), c.id]; P.renderBody(); } }, "Später") : null));
+        n > 1 && !item.run ? h("button", { type: "button", class: "btn", id: "tag-hero-skip", title: "Die nächste Karte zeigen (ändert nichts an der Karte)", onclick: () => { T.heroSkip = [...(T.heroSkip || []), c.id]; P.renderBody(); } }, "Später") : null));
   }
 
   /** Ehrlich sagen, dass heute nichts mehr frei ist, und auf morgen verweisen. */
