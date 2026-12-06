@@ -401,9 +401,42 @@ export function splitSonstiges(cards, plans, today) {
 /** Spalten, deren Karten nie eingeplant werden (Anfang des Namens, Groß und klein egal). */
 export const SKIP_BUCKETS = ["erledigt", "gelesen", "später", "spaeter", "irgendwann", "ideen"];
 export const skipBucket = (name) => { const n = low(name); return SKIP_BUCKETS.some((s) => n.startsWith(s)); };
-/** Darf „Automatisch einplanen“ diese Karte nehmen? Karten ohne gültigen Plan nicht. */
+// ---------- Plan-Status: aktiv, später, abgeschlossen ----------
+/** Status eines Plans: [Schlüssel, Name]. Fehlt das Feld, ist der Plan aktiv. */
+export const PLAN_STATES = [["aktiv", "Aktiv"], ["spaeter", "Später"], ["abgeschlossen", "Abgeschlossen"]];
+/** Regel: höchstens so viele aktive Pläne. */
+export const MAX_ACTIVE = 3;
+/** Status eines Plans; unbekannte oder fehlende Werte gelten als aktiv. */
+export const planState = (plan) => (PLAN_STATES.some(([v]) => v === plan?.status) ? plan.status : "aktiv");
+export const planStateName = (plan) => PLAN_STATES.find(([v]) => v === planState(plan))[1];
+/** Aktive Pläne erscheinen in Navigation und Einplanen. */
+export const isOpenPlan = (plan) => !!plan && planState(plan) === "aktiv";
+/**
+ * Pläne trennen: {aktiv, ruhend}. ruhend = später und abgeschlossen, zuerst die späteren,
+ * innerhalb zuletzt geänderte zuerst (statusAt), sonst in der alten Reihenfolge.
+ */
+export function splitPlanStates(plans) {
+  const aktiv = [], ruhend = [];
+  for (const pl of arr(plans)) (isOpenPlan(pl) ? aktiv : ruhend).push(pl);
+  const rank = (pl) => (planState(pl) === "spaeter" ? 0 : 1);
+  ruhend.sort((a, b) => rank(a) - rank(b) || (Number(b.statusAt) || 0) - (Number(a.statusAt) || 0));
+  return { aktiv, ruhend };
+}
+/** Plan mit neuem Status (aktiv entfernt das Feld wieder); unbekannter Status lässt den Plan unverändert. */
+export function withPlanState(plan, state, now) {
+  if (!PLAN_STATES.some(([v]) => v === state) || planState(plan) === state) return plan;
+  const { status, statusAt, ...rest } = plan;
+  return state === "aktiv" ? { ...rest, statusAt: now } : { ...rest, status: state, statusAt: now };
+}
+/** Hinweis, wenn mehr als MAX_ACTIVE Pläne aktiv sind; sonst leer. */
+export function activeLimitText(plans) {
+  const n = arr(plans).filter(isOpenPlan).length;
+  return n > MAX_ACTIVE ? `${n} Pläne sind aktiv. Die Regel sind höchstens ${MAX_ACTIVE}: lege einen auf später oder schließe ihn ab.` : "";
+}
+
+/** Darf „Automatisch einplanen“ diese Karte nehmen? Karten ohne gültigen Plan oder aus nicht aktiven Plänen nicht. */
 export function autoPlannable(card, plan) {
-  if (!card || card.done || !plan || !autoPlanOn(plan) || isGoalCard(card, plan)) return false;
+  if (!card || card.done || !plan || !isOpenPlan(plan) || !autoPlanOn(plan) || isGoalCard(card, plan)) return false;
   const b = (plan.buckets || []).find((x) => x.id === card.bucket);
   return !b || !skipBucket(b.name);
 }

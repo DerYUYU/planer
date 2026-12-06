@@ -519,6 +519,19 @@ export function initPlaner(ctx) {
     } });
   }
   P.editPlan = editPlan;
+  /** Status eines Plans setzen (aktiv, spaeter, abgeschlossen); Karten bleiben unberührt, Rückgängig über die Meldung. */
+  function setPlanState(plan, state) {
+    const cur = P.plan(plan.id);
+    if (!cur) return;
+    const n = k.withPlanState(cur, state, Date.now());
+    if (n === cur) return;
+    P.savePlan(n);
+    const msg = state === "aktiv" ? `„${cur.name}“ ist wieder aktiv` : state === "spaeter" ? `„${cur.name}“ auf später gelegt` : `„${cur.name}“ abgeschlossen`;
+    const warn = state === "aktiv" ? k.activeLimitText(P.plans()) : "";
+    toast(warn ? `${msg}. ${warn}` : `${msg}.${state === "aktiv" ? "" : " Zu finden unter „Abgeschlossen“."}`, () => { const x = P.plan(cur.id); if (x) P.savePlan({ ...x, status: cur.status, statusAt: cur.statusAt }); });
+    top.dataset.sig = "";
+  }
+  P.setPlanState = setPlanState;
 
   // ---------- Wege im Planer ----------
   const sameRoute = (a, b) => a.kind === b.kind && (a.kind !== "plan" || a.id === b.id);
@@ -557,6 +570,9 @@ export function initPlaner(ctx) {
       icon, h("span", { class: "nm", text: name }), n ? h("span", { class: "n" + (cls ? " " + cls : ""), text: String(n) }) : null);
     const view = T.route.kind === "plan" ? T.route.view : "board";
     const keep = side.scrollTop;
+    // nur aktive Pläne in der Navigation; später und abgeschlossene unter „Abgeschlossen“ (eingeklappt)
+    const { aktiv, ruhend } = k.splitPlanStates(P.plans());
+    const archOpen = !!ctx.pref.planArchiv;
     side.textContent = "";
     side.append(
       item({ kind: "hub" }, ico("home"), "Übersicht", 0, "", "ps-hub"),
@@ -564,9 +580,18 @@ export function initPlaner(ctx) {
       item({ kind: "rueck" }, ico("chart"), "Rückblick", 0, "", "ps-rueck"),
       item({ kind: "meine" }, ico("tasks"), "Meine Aufgaben", open.length, "", "ps-meine"),
       h("h2", {}, "Pläne", h("button", { type: "button", class: "ib sm", "aria-label": "Neuer Plan", title: "Neuer Plan", onclick: () => editPlan(null) }, ico("plus"))),
-      ...pf.planGroups(P.plans()).flatMap((g) => [g.name ? h("h3", { class: "ps-grp", text: g.name }) : "",
+      ...pf.planGroups(aktiv).flatMap((g) => [g.name ? h("h3", { class: "ps-grp", text: g.name }) : "",
         ...g.plans.map((pl) => item({ kind: "plan", id: pl.id, view }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name, open.filter((c) => c.plan === pl.id).length))]),
-      T.loaded && !P.plans().length ? h("button", { type: "button", class: "ps add", onclick: () => editPlan(null) }, ico("plus"), h("span", { class: "nm", text: "Neuer Plan" })) : "",
+      T.loaded && !aktiv.length ? h("button", { type: "button", class: "ps add", onclick: () => editPlan(null) }, ico("plus"), h("span", { class: "nm", text: "Neuer Plan" })) : "",
+      ruhend.length ? h("button", { type: "button", class: "ps ps-arch", id: "ps-archiv", "aria-expanded": String(archOpen),
+        onclick: () => { ctx.pref.planArchiv = archOpen ? 0 : 1; ctx.savePref(true); renderSide(); } },
+        ico(archOpen ? "down" : "right", 16), h("span", { class: "nm", text: "Abgeschlossen" }), h("span", { class: "n", text: String(ruhend.length) })) : "",
+      ...(ruhend.length && archOpen ? ruhend.map((pl) => {
+        const b = item({ kind: "plan", id: pl.id, view }, h("i", { class: "pdot", style: { "--c": pl.color } }), pl.name, 0);
+        b.classList.add("ruht");
+        if (k.planState(pl) === "spaeter") b.append(h("span", { class: "n", text: "später" }));
+        return b;
+      }) : []),
     );
     side.scrollTop = keep;
   }
@@ -629,7 +654,7 @@ export function initPlaner(ctx) {
     const r = T.route;
     const plan = r.kind === "plan" ? P.plan(r.id) : null;
     // nur neu bauen, wenn sich etwas an der Kopfzeile geändert hat (sonst verliert die Suche beim Tippen den Fokus)
-    const sig = JSON.stringify([r, plan?.name, plan?.color, T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.(), P.views.rueckSig?.()]);
+    const sig = JSON.stringify([r, plan?.name, plan?.color, plan ? k.planState(plan) : "", T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.(), P.views.rueckSig?.()]);
     if (top.dataset.sig === sig) return;
     top.dataset.sig = sig;
     top.textContent = "";
@@ -646,14 +671,22 @@ export function initPlaner(ctx) {
     } else if (r.kind === "meine") {
       top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Meine Aufgaben" })), h("span", { class: "sp" }), searchBox(), filterBtn(false));
     } else if (plan) {
-      const more = h("button", { type: "button", class: "ib", id: "pl-planmenu", "aria-label": "Plan bearbeiten", title: "Plan bearbeiten", "aria-haspopup": "menu", onclick: () => menu(more, [
+      const st = k.planState(plan);
+      const more =h("button", { type: "button", class: "ib", id: "pl-planmenu", "aria-label": "Plan bearbeiten", title: "Plan bearbeiten", "aria-haspopup": "menu", onclick: () => menu(more, [
         { label: "Planeinstellungen", icon: "edit", id: "pm-edit", run: () => editPlan(plan) },
         { label: "Labels benennen", icon: "flag", id: "pm-labels", run: () => editLabels(plan) },
         { label: plan.goal ? "Ziel bearbeiten" : "Ziel festlegen", icon: "flag", id: "pm-goal", run: () => editGoal(plan) },
         "sep",
+        st !== "aktiv" ? { label: "Wieder aktivieren", icon: "play", id: "pm-aktiv", run: () => setPlanState(plan, "aktiv") } : null,
+        st !== "spaeter" ? { label: "Auf später legen", icon: "pause", id: "pm-spaeter", run: () => setPlanState(plan, "spaeter") } : null,
+        st !== "abgeschlossen" ? { label: "Plan abschließen", icon: "check", id: "pm-fertig", run: () => setPlanState(plan, "abgeschlossen") } : null,
+        "sep",
         { label: "Plan löschen", icon: "trash", kind: "warn", id: "pm-del", run: () => deletePlan(plan) },
       ]) }, ico("more", 20));
-      top.append(h("h1", { class: "pl-title" }, h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name })), more, goalBar(k.planGoalStatus(plan, P.cards(), S.today)),
+      top.append(h("h1", { class: "pl-title" }, h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name })), more,
+        st !== "aktiv" ? h("span", { class: "hpill", id: "pl-state", text: k.planStateName(plan) }) : "",
+        st !== "aktiv" ? h("button", { type: "button", class: "btn", id: "pl-reaktiv", onclick: () => setPlanState(plan, "aktiv") }, "Wieder aktivieren") : "",
+        goalBar(k.planGoalStatus(plan, P.cards(), S.today)),
         h("div", { class: "seg", role: "group", "aria-label": "Ansicht" }, VIEWS.map(([v, name, icon]) => h("button", { type: "button", id: "pv-" + v, "aria-pressed": String(r.view === v), onclick: () => go({ ...r, view: v }) }, ico(icon, 16), name))),
         h("span", { class: "sp" }), searchBox(), filterBtn(true));
       if (r.view === "board") top.append(h("label", { class: "tb" }, "Gruppieren:", select({ id: "pl-group", "aria-label": "Gruppieren nach", onchange: (ev) => { T.group = ev.target.value; ctx.pref.planGroup = T.group; ctx.savePref(); render(); } }, k.GROUPS, T.group)));
@@ -765,9 +798,9 @@ export function initPlaner(ctx) {
   // ---------- Übersicht: aktive Pläne als große Kacheln, die übrigen klein ----------
   const ring = (frac, label, cls) => h("span", { class: "ring " + cls, style: { "--p": `${Math.round(frac * 100)}%` }, title: `${Math.round(frac * 100)} %` }, h("span", { text: label }));
   function renderHub() {
-    const plans = P.plans();
+    const { aktiv: plans, ruhend } = k.splitPlanStates(P.plans());
     const box = h("div", { class: "hub" });
-    if (!plans.length) {
+    if (!plans.length && !ruhend.length) {
       box.append(h("div", { class: "hub-empty" },
         h("h2", { text: "Noch kein Plan" }),
         h("p", { text: "Ein Plan sammelt Karten in Spalten, zum Beispiel für ein Projekt oder einen Lebensbereich. Er startet mit der Spalte „To do“." }),
@@ -782,7 +815,9 @@ export function initPlaner(ctx) {
       h("button", { type: "button", class: "hub-go", id: "hub-tag", onclick: () => go({ kind: "tag" }) }, ico("sun", 16), h("b", { text: "Mein Tag" }), h("span", { class: "tm" }, `${today} heute fällig`, ...lateBit(late))),
       h("button", { type: "button", class: "hub-go", id: "hub-meine", onclick: () => go({ kind: "meine" }) }, ico("tasks", 16), h("b", { text: "Meine Aufgaben" }),
         h("span", { class: "tm", text: `${open.length} offen in ${plans.length === 1 ? "einem Plan" : plans.length + " Plänen"}` }))));
-    const stats = new Map(plans.map((pl) => [pl.id, zb.planStats(pl, all, S.today)]));
+    const limit = k.activeLimitText(plans);
+    if (limit) box.append(h("p", { class: "hub-limit", id: "hub-limit", role: "status", text: limit }));
+    const stats = new Map([...plans, ...ruhend].map((pl) => [pl.id, zb.planStats(pl, all, S.today)]));
     const { active, rest, auto } = zb.pickActive(plans, all, S.today);
     const toPlan = (pl) => go({ kind: "plan", id: pl.id, view: "board" });
     if (active.length) {
@@ -808,6 +843,13 @@ export function initPlaner(ctx) {
       return h("button", { type: "button", class: "tile sm", data: { plan: pl.id }, style: { "--c": pl.color }, onclick: () => toPlan(pl) },
         ring(s.frac, `${Math.round(s.frac * 100)}%`, "sm"), h("span", { class: "sm-t" }, h("b", { class: "nm", text: pl.name }), h("span", { class: "tm" }, ...line)));
     }), h("button", { type: "button", class: "tile add", id: "hub-add", onclick: () => editPlan(null) }, ico("plus"), "Neuer Plan")));
+    // nicht aktive Pläne: klein und blass, ein Klick öffnet sie (Karten bleiben erhalten)
+    if (ruhend.length) box.append(h("h3", { text: "Abgeschlossen" }), h("div", { class: "hub-small hub-arch", id: "hub-archiv" }, ruhend.map((pl) => {
+      const s = stats.get(pl.id);
+      return h("button", { type: "button", class: "tile sm ruht", data: { plan: pl.id }, style: { "--c": pl.color }, onclick: () => toPlan(pl) },
+        ring(s.frac, `${Math.round(s.frac * 100)}%`, "sm"), h("span", { class: "sm-t" }, h("b", { class: "nm", text: pl.name }),
+          h("span", { class: "tm", text: `${k.planStateName(pl)} · ${s.total ? `${s.open} offen von ${s.total}` : "keine Karten"}` })));
+    })));
     body.append(box);
   }
 
@@ -1254,7 +1296,7 @@ export function initPlaner(ctx) {
       { id: "p-tag", titel: "Mein Tag", gruppe: "Navigation", symbol: "planer", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); } },
       { id: "p-rueck", titel: "Wochenrückblick", gruppe: "Navigation", kuerzel: "R", symbol: "planer", stichworte: ["rückblick", "woche", "stunden", "review"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "rueck" }); } },
       { id: "p-meine", titel: "Meine Aufgaben", gruppe: "Navigation", symbol: "aufgabe", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "meine" }); } },
-      ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
+      ...P.plans().filter(k.isOpenPlan).map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
       { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
       { id: "p-eingang", titel: "In den Eingang notieren", gruppe: "Planer", kuerzel: "Strg+Umschalt+E", symbol: "plus", stichworte: ["eingang", "braindump", "einfall", "notiz", "inbox"], ausfuehren: () => P.openEingang() },
       { id: "p-wunsch", titel: "Wunsch notieren", untertitel: "Karte im Plan „Planer-Wünsche“", gruppe: "Planer", symbol: "karte", stichworte: ["wunsch", "idee", "feedback", "verbesserung"], ausfuehren: () => bz.oeffnen("Wunsch ", { amEnde: true }) },

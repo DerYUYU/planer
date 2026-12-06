@@ -22,6 +22,13 @@
 .chipbar .pill.grp{font-weight:600}
 .chipbar .pill .pdot{width:9px;height:9px;border-radius:3px;background:var(--c);flex:none}
 .chipbar .chip-sep{width:1px;height:18px;background:var(--line)}
+.ps.ps-arch{margin-top:10px;color:var(--mute);font-size:13px}
+.ps.ruht{padding-left:20px;color:var(--mute)}
+.ps.ruht .pdot{opacity:.55}
+.ps.ruht[aria-current=page]{color:var(--acc)}
+.hub-limit{margin:0;padding:8px 12px;border-radius:8px;font-size:13px;color:var(--ink);background:color-mix(in srgb,var(--bad) 12%,transparent);border:1px solid color-mix(in srgb,var(--bad) 30%,transparent)}
+.tile.sm.ruht{opacity:.7}
+.tile.sm.ruht:hover{opacity:1}
 .pdot{flex:none;width:10px;height:10px;border-radius:3px;background:var(--c,var(--acc))}
 .pl-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pl-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px 10px 12px;border-bottom:1px solid var(--line);min-height:61px}
