@@ -525,6 +525,7 @@ export function initPlaner(ctx) {
       const more = h("button", { type: "button", class: "ib", id: "pl-planmenu", "aria-label": "Plan bearbeiten", title: "Plan bearbeiten", "aria-haspopup": "menu", onclick: () => menu(more, [
         { label: "Planeinstellungen", icon: "edit", id: "pm-edit", run: () => editPlan(plan) },
         { label: "Labels benennen", icon: "flag", id: "pm-labels", run: () => editLabels(plan) },
+        { label: plan.goal ? "Ziel bearbeiten" : "Ziel festlegen", icon: "flag", id: "pm-goal", run: () => editGoal(plan) },
         "sep",
         { label: "Plan löschen", icon: "trash", kind: "warn", id: "pm-del", run: () => deletePlan(plan) },
       ]) }, ico("more", 20));
@@ -543,6 +544,75 @@ export function initPlaner(ctx) {
       h("span", { class: "wg-txt", text: st.text }));
   }
 
+  // ---------- Ziel als Kopf des Plans (Entwurf Quest-Idee 10) ----------
+  /** Zeile „Ziel“ über der Ansicht: Text, Termin mit Resttagen, Messwert; ohne Ziel ein leiser Knopf. */
+  function goalRow(plan) {
+    const g = k.planGoal(plan, P.cards(), S.today);
+    if (!g) return h("div", { class: "pgoal none", id: "pl-ziel" }, h("button", { type: "button", class: "linkbtn", id: "pz-add", onclick: () => editGoal(plan) }, ico("flag", 16), "Ziel festlegen"));
+    const m = g.measure;
+    const more = h("button", { type: "button", class: "ib sm", id: "pz-more", "aria-label": "Ziel bearbeiten", title: "Ziel", "aria-haspopup": "menu", onclick: () => menu(more, [
+      { label: "Ziel bearbeiten", icon: "edit", id: "pz-edit", run: () => editGoal(plan) },
+      g.card ? { label: "Zielkarte öffnen", icon: "edit", id: "pz-open", run: () => P.openCard(g.card.id) } : null,
+      g.card ? { label: "Wieder als Karte in die Spalte", icon: "left", id: "pz-back", run: () => goalBack(plan, g.card) } : null,
+      "sep",
+      { label: "Ziel entfernen", icon: "trash", kind: "warn", id: "pz-del", run: () => goalRemove(plan, g) },
+    ], { align: "right" }) }, ico("more"));
+    return h("div", { class: "pgoal" + (m?.reached || g.card?.done ? " ok" : ""), id: "pl-ziel", style: { "--c": plan.color } },
+      h("span", { class: "pz-k" }, ico("flag", 16), "Ziel"),
+      h("b", { class: "pz-t", id: "pz-text", text: g.text, title: g.hidden ? `${g.hidden === 1 ? "Eine Zielkarte" : g.hidden + " Zielkarten"} aus den Spalten genommen` : null }),
+      g.due ? h("span", { class: "hpill" + (g.late ? " bad" : ""), id: "pz-due", text: `bis ${fmtD(g.due, { weekday: "short", day: "numeric", month: "short" })} · ${g.daysText}` }) : null,
+      m ? h("span", { class: "wgoal" + (m.reached ? " ok" : ""), id: "pz-mess" },
+        h("span", { class: "wg-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(m.frac * 100)) }, h("i", { style: { width: `${Math.round(m.frac * 100)}%` } })),
+        h("span", { class: "wg-txt", text: m.text })) : null,
+      m ? h("button", { type: "button", class: "btn sm", id: "pz-now", onclick: () => editNow(plan) }, "Stand heute") : null,
+      g.hidden > 1 ? h("span", { class: "pz-n", text: `+${g.hidden - 1} weitere Zielkarte${g.hidden > 2 ? "n" : ""}` }) : null,
+      h("span", { class: "sp" }), more);
+  }
+  function editGoal(plan) {
+    const cur = plan.goal || {}, card = k.goalCards(plan, P.cards())[0];
+    return ask({ title: "Ziel des Plans", ok: "Speichern", build: (box) => {
+      const inp = (id, val, extra = {}) => h("input", { type: "text", id, value: val == null ? "" : String(val).replace(".", ","), ...extra });
+      const text = inp("pz-f-text", cur.text || "", { maxlength: "120", placeholder: card ? k.goalTitle(card.title) : "zum Beispiel Masterarbeit abgeben" });
+      const due = h("input", { type: "date", id: "pz-f-due", value: cur.due || "" });
+      const unit = inp("pz-f-unit", cur.unit || "", { maxlength: "12", placeholder: "kg, km, Seiten" });
+      const start = inp("pz-f-start", cur.start, { inputmode: "decimal", maxlength: "12", placeholder: "optional" });
+      const now = inp("pz-f-now", cur.now, { inputmode: "decimal", maxlength: "12" });
+      const target = inp("pz-f-target", cur.target, { inputmode: "decimal", maxlength: "12" });
+      box.append(field("Ziel", text), field("Zieltermin", due),
+        h("div", { class: "fld" }, h("span", { text: "Messwert (optional)" }), h("div", { class: "acts" }, start, now, target, unit)),
+        h("p", { class: "info", text: "Felder: Start, Stand heute, Zielwert, Einheit. Ohne Start zählt der Weg ab 0; mit Start geht es auch abwärts, etwa 90 → 80 kg." }),
+        h("p", { class: "info", text: card ? `Die Zielkarte „${card.title}“ steht nicht mehr in den Spalten und wird nicht eingeplant. Sie bleibt gespeichert.` : "Karten mit „Ziel:“ vorn oder dem Label „Ziel“ zählen als Zielkarten: Sie stehen hier statt in den Spalten." }));
+      for (const [el, lbl] of [[start, "Start"], [now, "Stand heute"], [target, "Zielwert"], [unit, "Einheit"]]) el.setAttribute("aria-label", lbl);
+      return () => ({ text: text.value, due: due.value, unit: unit.value, start: start.value, now: now.value, target: target.value });
+    } }).then((f) => {
+      if (!f) return;
+      const g = k.goalFromForm(f, cur.cardId);
+      const { goal: _, ...rest } = plan;
+      P.savePlan(g ? { ...plan, goal: g } : rest);
+    });
+  }
+  function editNow(plan) {
+    const g = plan.goal || {};
+    return ask({ title: "Stand heute", ok: "Speichern", build: (box) => {
+      const now = h("input", { type: "text", inputmode: "decimal", id: "pz-f-nowq", maxlength: "12", value: g.now == null ? "" : String(g.now).replace(".", ","), "aria-label": "Stand heute" });
+      box.append(field(`Stand heute${g.unit ? " (" + g.unit + ")" : ""}`, now));
+      return () => k.measureNum(now.value);
+    } }).then((v) => { if (v != null) P.savePlan({ ...plan, goal: { ...g, now: v } }); });
+  }
+  /** Zielkarte wieder normal zeigen: „Ziel:“ und Label „Ziel“ weg, Verweis im Plan lösen. */
+  function goalBack(plan, card) {
+    P.patchCard(card.id, k.unGoalPatch(card, plan));
+    if (plan.goal?.cardId === card.id) P.savePlan({ ...plan, goal: { ...plan.goal, cardId: null } });
+    toast("Die Karte steht wieder in ihrer Spalte.");
+  }
+  /** Ziel entfernen: Felder weg; Zielkarten werden wieder normale Karten (nichts wird gelöscht). */
+  function goalRemove(plan, g) {
+    for (const c of k.goalCards(plan, P.cards())) P.patchCard(c.id, k.unGoalPatch(c, plan));
+    const { goal: _, ...rest } = plan;
+    P.savePlan(rest);
+    toast(g.card ? "Ziel entfernt, die Zielkarten stehen wieder in den Spalten." : "Ziel entfernt.");
+  }
+
   function renderBody() {
     const a = document.activeElement;
     const typing = a && body.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && /^(text|search|url)$/.test(a.type))) && a.value !== a.defaultValue;
@@ -558,6 +628,7 @@ export function initPlaner(ctx) {
     else if (r.kind === "meine") P.views.meine(body);
     else {
       const plan = P.plan(r.id);
+      if (plan) body.append(goalRow(plan));
       if (plan) ({ board: renderBoard, raster: P.views.raster, zeitplan: P.views.zeitplan, diagramme: P.views.diagramme })[r.view](body, plan);
     }
     for (const [sk, l, t] of scroll) { const n = body.querySelector(`[data-sk="${CSS.escape(sk)}"]`); if (n) { n.scrollLeft = l; n.scrollTop = t; } }
@@ -652,7 +723,8 @@ export function initPlaner(ctx) {
   }
 
   // ---------- Board ----------
-  const visible = (plan) => P.cardsOf(plan.id).filter((c) => k.matchFilter(c, T.filter, S.today));
+  // Zielkarten stehen im Plan-Kopf (Zeile „Ziel“), nicht in den Spalten
+  const visible = (plan) => P.cardsOf(plan.id).filter((c) => !k.isGoalCard(c, plan) && k.matchFilter(c, T.filter, S.today));
 
   function renderBoard(_, plan) {
     const byBucket = T.group === "bucket";
@@ -971,6 +1043,7 @@ export function initPlaner(ctx) {
         ausfuehren: () => P.patchCard(c.id, { bucket: b.id, order: P.cardsOf(plan.id).filter((x) => x.bucket === b.id).reduce((m, x) => Math.max(m, x.order), 0) + k.ORDER_STEP }) })) },
       { titel: "In Plan verschieben", symbol: "planer", untermenue: () => P.plans().map((pl) => ({ titel: pl.name, haken: c.plan === pl.id, deaktiviert: !pl.buckets.length,
         ausfuehren: () => { if (pl.id !== c.plan) P.patchCard(c.id, { plan: pl.id, bucket: pl.buckets[0].id, labels: [] }); } })) },
+      { titel: "Als Ziel des Plans", symbol: "flagge", deaktiviert: !plan || k.isGoalCard(c, plan), ausfuehren: () => P.savePlan({ ...plan, goal: { ...(plan.goal || {}), cardId: c.id } }) },
       { titel: "Kopie anlegen", symbol: "kopieren", ausfuehren: () => { const n = P.createCard({ ...c, title: c.title + " (Kopie)" }); if (n) P.patchCard(n.id, { checklist: c.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), labels: c.labels, links: c.links, showChecklist: c.showChecklist }); } },
       ...(c.discarded && k.isEmptyCard(c) ? [] : ["-"]),
       ...(c.discarded ? [] : [{ titel: "Verwerfen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.discardCard(c) }]),

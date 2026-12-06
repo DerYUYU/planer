@@ -476,6 +476,34 @@ try {
   await key("Escape"); await wait(200);
   await evalJs("document.querySelector('.tile.big .nums').click()"); await wait(400);
   ok("Übersicht: Klick auf die Kachel öffnet den Plan", (await evalJs("!!document.querySelector('.board') && document.getElementById('pl-top').textContent.includes('Eingang')")) === true);
+
+  // Ziel als Kopf des Plans (Entwurf Quest-Idee 10): Karte mit „Ziel:“ verschwindet aus den Spalten und steht in der Zeile „Ziel“
+  ok("Ziel: ohne Ziel leiser Knopf „Ziel festlegen“", (await evalJs("!!document.querySelector('#pl-ziel.none #pz-add')")) === true);
+  const zN = await evalJs("document.querySelectorAll('.board .kcard').length");
+  const zk = await box(".board .kcard");
+  await click(zk.x + 90, zk.y + 14); await wait(300);
+  const zT = await evalJs("document.getElementById('k-title')?.value || ''");
+  await evalJs("(() => { const t = document.getElementById('k-title'); t.value = 'Ziel: Test abgeben'; t.dispatchEvent(new Event('change')); })()"); await wait(300);
+  await key("Escape"); await wait(300);
+  const zr = await evalJs(`(() => ({ n: document.querySelectorAll('.board .kcard').length, txt: document.getElementById('pz-text')?.textContent || '', inCols: [...document.querySelectorAll('.board .kcard')].some((n) => n.textContent.includes('Test abgeben')) }))()`);
+  ok("Ziel: Karte „Ziel: …“ steht im Plan-Kopf statt in der Spalte", zr.n === zN - 1 && zr.txt === "Test abgeben" && !zr.inCols, JSON.stringify({ zN, zT, ...zr }));
+  const zDue = await evalJs(`(() => { const d = new Date(Date.now() + 10 * 864e5); return d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }); })()`);
+  await evalJs("document.getElementById('pz-more').click()"); await wait(200); await evalJs("document.getElementById('pz-edit').click()"); await wait(300);
+  await evalJs(`(() => { const set = (id, v) => { document.getElementById(id).value = v; }; set('pz-f-due', '${zDue}'); set('pz-f-start', '90'); set('pz-f-now', '86'); set('pz-f-target', '80'); set('pz-f-unit', 'kg'); document.getElementById('ask-ok').click(); })()`); await wait(400);
+  const zm = await evalJs("({ due: document.getElementById('pz-due')?.textContent || '', mess: document.getElementById('pz-mess')?.textContent || '', bar: document.querySelector('#pz-mess .wg-bar')?.getAttribute('aria-valuenow') })");
+  ok("Ziel: Termin mit Resttagen und Messwert „Stand heute“", /noch 10 Tage/.test(zm.due) && zm.mess.includes("Stand heute 86 kg · Ziel 80 kg") && zm.bar === "40", JSON.stringify(zm));
+  await evalJs("document.getElementById('pz-now').click()"); await wait(300);
+  await evalJs("(() => { document.getElementById('pz-f-nowq').value = '84,5'; document.getElementById('ask-ok').click(); })()"); await wait(400);
+  ok("Ziel: Knopf „Stand heute“ trägt den neuen Wert ein", (await evalJs("document.getElementById('pz-mess')?.textContent || ''")).includes("Stand heute 84,5 kg"));
+  await shot("16d-ziel-im-plankopf");
+  await evalJs("document.getElementById('pz-more').click()"); await wait(200); await evalJs("document.getElementById('pz-back').click()"); await wait(400);
+  const zb = await evalJs("({ n: document.querySelectorAll('.board .kcard').length, back: [...document.querySelectorAll('.board .kcard')].some((n) => n.textContent.includes('Test abgeben')), row: !!document.getElementById('pz-text') })");
+  ok("Ziel: „Wieder als Karte in die Spalte“ zeigt die Karte wieder (ohne „Ziel:“), Messwert bleibt im Kopf", zb.n === zN && zb.back && zb.row, JSON.stringify(zb));
+  await evalJs("document.getElementById('pz-more').click()"); await wait(200); await evalJs("document.getElementById('pz-del').click()"); await wait(400);
+  // alten Titel zurück, spätere Prüfungen suchen die Karte
+  const zk2 = await evalJs("(() => { const e = [...document.querySelectorAll('.board .kcard')].find((n) => n.textContent.includes('Test abgeben')); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top }; })()");
+  if (zk2) { await click(zk2.x + 90, zk2.y + 14); await wait(300); await evalJs(`(() => { const t = document.getElementById('k-title'); t.value = ${JSON.stringify(zT)}; t.dispatchEvent(new Event('change')); })()`); await wait(300); await key("Escape"); await wait(300); }
+  ok("Ziel: entfernen lässt nur den Knopf „Ziel festlegen“", (await evalJs("!!document.getElementById('pz-add') && !document.getElementById('pz-text')")) === true);
   await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
 
   // Kalender: Block und Marke öffnen die Karte
