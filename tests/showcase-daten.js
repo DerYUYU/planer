@@ -235,7 +235,10 @@
     list_calendars: () => ({ calendars: cals }),
     list_events: (i) => ({ accessRole: "owner", events: events.filter((e) => e.cal === i.calendarId && (e.start.dateTime || e.start.date) < i.endTime && (e.end.dateTime || e.end.date) > i.startTime) }),
     get_event: (i) => ({ event: events.find((x) => x.id === i.eventId) }),
-    create_event: (i) => i, update_event: (i) => i, delete_event: () => ({}), respond_to_event: () => ({}),
+    create_event: (i) => { // für tests/demo-gif.mjs: neue Termine bleiben nach dem Neuladen sichtbar
+      const t = (x) => (i.allDay ? x.slice(0, 10) : x + "+01:00");
+      events.push(ev(i.calendarId, i.summary, t(i.startTime), t(i.endTime))); return i;
+    }, update_event: (i) => i, delete_event: () => ({}), respond_to_event: () => ({}),
   };
   const watchers = new Set();
   const mcp = {

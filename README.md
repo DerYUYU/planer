@@ -4,6 +4,10 @@
 
 ![Planer: calendar week, My Day timeline and plan overview](docs/hero.png)
 
+![Planer in action: command bar, My Day, board](docs/demo.gif)
+
+<sub>Made-up sample data: an event created from the command bar, My Day, a card dragged on a board, the inbox and the overview.</sub>
+
 The interface is in German. All screenshots use made-up sample data (see [`tests/showcase-daten.js`](tests/showcase-daten.js)).
 
 ## Features
@@ -75,7 +79,7 @@ The browser check runs Playwright's headless Chromium shell (set another path wi
 node tests/showcase.mjs
 ```
 
-The script starts the test server on port 8795 and loads `/showcase.html`, which uses the sample data in `tests/showcase-daten.js` with the clock fixed at Wednesday, 9 December 2026, 11:40. It captures each view at 1440 × 900 (2× scale) and frames the captures with `tests/showcase-rahmen.html` into `docs/*.png`.
+The script starts the test server on port 8795 and loads `/showcase.html`, which uses the sample data in `tests/showcase-daten.js` with the clock fixed at Wednesday, 9 December 2026, 11:40. It captures each view at 1440 × 900 (2× scale) and frames the captures with `tests/showcase-rahmen.html` into `docs/*.png`. `node tests/demo-gif.mjs` records the demo GIF the same way (port 8796, CDP screencast with a drawn pointer and key hints) and builds `docs/demo.gif` with two ffmpeg passes (`palettegen`, `paletteuse`); ffmpeg must be on the PATH.
 
 ## License
 

@@ -52,6 +52,13 @@ if (v === "hero") {
   win("kalender", 620, 64, 920, 720, 1);
   win("meintag", 92, 372, 720, 650, 2);
   win("uebersicht", 760, 478, 740, 560, 3);
+} else if (v === "demo") {
+  // Hintergrund für das Demo-GIF (tests/demo-gif.mjs): leeres Fenster ?w=&h=&pad=&t=<Titel>, die Bilder setzt ffmpeg ein
+  const w = +q.get("w"), h = +q.get("h"), pad = +q.get("pad");
+  const el = document.createElement("div"); el.className = "win";
+  Object.assign(el.style, { left: pad + "px", top: pad + "px", width: w + 2 + "px" });
+  el.innerHTML = `<div class="bar"><i></i><i></i><i></i><span>Planer — ${q.get("t")}</span></div><div class="shot" style="height:${h}px"></div>`;
+  document.getElementById("stage").append(el);
 } else {
   const pad = 60;
   win(v, pad, pad, 1440, +(q.get("crop") || 900));
