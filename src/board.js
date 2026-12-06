@@ -158,9 +158,43 @@ export function initPlaner(ctx) {
     document.body.append(spentBox);
     document.addEventListener("keydown", spentKey, true);
   };
-  // ---------- Eingang: Schnell-Eingabe (Strg+Umschalt+Leertaste), jede Zeile wird eine Karte ----------
+  // ---------- Eingang: Schnell-Eingabe (Strg+Umschalt+E), jede Zeile wird eine Karte ----------
   let inBox = null, inBack = null;
-  const closeEingang = () => { if (!inBox) return; inBox.remove(); inBox = null; if (inBack?.isConnected) inBack.focus?.(); inBack = null; };
+  // systemweit: in der installierten App meldet der Planer Strg+Umschalt+E bei Windows an (Erlaubnis „Kürzel“).
+  // Kam der Druck aus einem anderen Programm, geht das Fenster nach dem Notieren wieder weg.
+  const EG_KUERZEL = "Control+Shift+E";
+  let egDesk = null, egGlobal = false, egAusSystem = false;
+  const closeEingang = () => {
+    if (!inBox) return; inBox.remove(); inBox = null; if (inBack?.isConnected) inBack.focus?.(); inBack = null;
+    if (egAusSystem) { egAusSystem = false; egDesk?.window?.hide?.().catch(() => {}); }
+  };
+  /** Meldet das Kürzel bei Windows an. fragen: nur nach einem Klick darf die App um Erlaubnis bitten.
+   *  Antwort: granted, prompt (noch nicht erlaubt), denied, busy (schon belegt) oder unavailable (keine App). */
+  P.eingangSystem = async (fragen) => {
+    try { egDesk = await window.claude?.use?.("desktop"); } catch { egDesk = null; }
+    const d = egDesk;
+    if (!d?.globalShortcut?.register || !d.permissions?.state) return "unavailable";
+    if (egGlobal) return "granted";
+    let st = "unavailable";
+    try { st = await d.permissions.state("shortcuts"); } catch { /* bleibt unavailable */ }
+    if (st === "unavailable" || st === "denied" || (st === "prompt" && !fragen)) return st;
+    try {
+      egGlobal = !!(await d.globalShortcut.register(EG_KUERZEL, async () => {
+        const vorne = document.hasFocus();
+        await d.window.show().catch(() => {});
+        if (inBox) { inBox.querySelector("textarea").focus(); return; }
+        P.openEingang(); egAusSystem = !vorne;
+      }));
+    } catch (e) { return /^EPERM/.test(String(e?.message)) ? "denied" : "unavailable"; }
+    return egGlobal ? "granted" : "busy";
+  };
+  P.eingangSystemAus = async () => { if (egGlobal) await egDesk?.globalShortcut?.unregister(EG_KUERZEL).catch(() => {}); egGlobal = false; };
+  P.eingangSystemAn = () => egGlobal;
+  P.eingangSystemRechte = () => egDesk?.permissions?.manage?.().catch(() => {});
+  if (ctx.pref.eingangSystem) P.eingangSystem(false).then((r) => {
+    // nach einem Update fragt die App die Erlaubnis neu ab
+    if (r === "prompt") toast("Strg+Umschalt+E für ganz Windows bitte einmal in den Einstellungen unter App wieder einschalten.");
+  });
   P.openEingang = () => {
     if (inBox) { inBox.querySelector("textarea").focus(); return; }
     const ziel = k.eingangZiel(P.plans());
@@ -173,8 +207,10 @@ export function initPlaner(ctx) {
     const save = () => {
       const titles = k.braindump(ta.value);
       if (!titles.length) { closeEingang(); return; }
+      // gibt es weder „Allgemeine To-dos“ noch „Eingang“, entsteht der Plan „Eingang“, damit kein Einfall verloren geht
+      if (!k.eingangZiel(P.plans())) createPlan(k.EINGANG_SPALTE);
       const z = k.eingangZiel(P.plans(), p.newId().replace(/^t/, "b"));
-      if (!z) { toast(`Kein Plan „${k.EINGANG_PLAN}“ gefunden. Bitte erst anlegen.`); return; }
+      if (!z) { toast("Der Eingang ließ sich nicht anlegen."); return; }
       if (z.buckets) P.savePlan({ ...z.plan, buckets: z.buckets });
       const keep = ctx.pref.lastPlan; // die Schnell-Eingabe soll den zuletzt genutzten Plan nicht verstellen
       const made = titles.map((title) => P.createCard({ title, plan: z.plan.id, bucket: z.bucket })).filter(Boolean);
@@ -184,7 +220,7 @@ export function initPlaner(ctx) {
     };
     inBox = h("div", { class: "spent-ask eingang", id: "eingang-box", role: "dialog", "aria-label": "In den Eingang" },
       h("div", { class: "sa-t" }, ico("plus", 14), " In den Eingang",
-        h("span", { class: "eg-ziel", text: ziel ? `${ziel.plan.name} · ${k.EINGANG_SPALTE}` : `Plan „${k.EINGANG_PLAN}“ fehlt` })),
+        h("span", { class: "eg-ziel", text: ziel ? `${ziel.plan.name} · ${k.EINGANG_SPALTE}` : `neuer Plan „${k.EINGANG_SPALTE}“` })),
       ta,
       h("div", { class: "sa-r" },
         h("span", { class: "eg-hint", text: "Enter speichert, Umschalt+Enter neue Zeile" }),
@@ -195,7 +231,8 @@ export function initPlaner(ctx) {
   };
   // gilt in allen Bereichen, auch in Eingabefeldern; offene Fenster (Dialoge) haben Vorrang
   window.addEventListener("keydown", (ev) => {
-    if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || (ev.code !== "Space" && ev.key !== " ")) return;
+    if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || (ev.code !== "KeyE" && ev.key?.toLowerCase() !== "e")) return;
+    if (egGlobal) { ev.preventDefault(); return; } // das systemweite Kürzel übernimmt
     if (document.querySelector("dialog[open]")) return;
     ev.preventDefault(); ev.stopPropagation();
     if (inBox) closeEingang(); else P.openEingang();
@@ -1053,7 +1090,7 @@ export function initPlaner(ctx) {
       { id: "p-meine", titel: "Meine Aufgaben", gruppe: "Navigation", symbol: "aufgabe", ausfuehren: () => { ctx.setArea("planer"); go({ kind: "meine" }); } },
       ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
       { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
-      { id: "p-eingang", titel: "In den Eingang notieren", gruppe: "Planer", kuerzel: "Strg+Umschalt+Leertaste", symbol: "plus", stichworte: ["eingang", "braindump", "einfall", "notiz", "inbox"], ausfuehren: () => P.openEingang() },
+      { id: "p-eingang", titel: "In den Eingang notieren", gruppe: "Planer", kuerzel: "Strg+Umschalt+E", symbol: "plus", stichworte: ["eingang", "braindump", "einfall", "notiz", "inbox"], ausfuehren: () => P.openEingang() },
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
       { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
       { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },

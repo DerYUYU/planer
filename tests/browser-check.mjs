@@ -495,6 +495,8 @@ try {
   // Einstellungen: Wochenende aus
   await evalJs("document.getElementById('b-settings').click()"); await wait(300);
   ok("Einstellungen öffnen", (await evalJs("!!document.querySelector('dialog.settings[open], dialog[open] #st-h')")) === true);
+  // Eingang systemweit: Schalter da, außerhalb der App ohne Wirkung und nicht angehakt
+  ok("Einstellungen: Schalter Strg+Umschalt+E in ganz Windows", (await evalJs("(() => { const c = document.getElementById('st-eingang-system'); return !!c && c.checked === false; })()")) === true);
   await shot("18-einstellungen");
   await evalJs("document.getElementById('st-weekends').click()"); await wait(200);
   await evalJs("document.getElementById('st-close').click()"); await wait(300);
@@ -757,8 +759,8 @@ try {
   await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))"); await wait(300);
   ok("Logbuch: Taste L blendet aus", (await evalJs("document.getElementById('b-logbuch').getAttribute('aria-pressed') === 'false' && !document.querySelector('.logblk')")) === true);
 
-  // Eingang: Strg+Umschalt+Leertaste im Kalender öffnet die Schnell-Eingabe, jede Zeile wird eine Karte in der Spalte „Eingang“
-  const egKey = "window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))";
+  // Eingang: Strg+Umschalt+E im Kalender öffnet die Schnell-Eingabe, jede Zeile wird eine Karte in der Spalte „Eingang“
+  const egKey = "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))";
   await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
   await evalJs(egKey); await wait(200);
   const eg0 = await evalJs("(() => { const b = document.getElementById('eingang-box'); return { da: !!b, fokus: document.activeElement?.id || '', ziel: b?.querySelector('.eg-ziel')?.textContent || '', bereich: document.getElementById('app').dataset.area }; })()");
