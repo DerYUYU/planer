@@ -127,11 +127,21 @@ export function initMine(P) {
     const busy = p.busyFrom(r.events.filter((e) => !movable.has(e.id)));
     const freeMin = keys.reduce((sum, key) => sum + p.freeSlots({ dayKey: key, nowMs: Date.now(), busy, workStart: st.workStart, workEnd: st.workEnd })
       .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0), 0);
-    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay: st.autoMax || k.AUTO_MAX, ...p.AUTO });
+    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay: st.autoMax || k.AUTO_MAX, ...p.AUTO,
+      tier: (t, key) => k.planTier(t, P.plans(), key) }); // Wichtigste, dann Zielarbeit-Pläne in Rangfolge
     T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin };
     T.day = { key: rg.from, n: 1, events: r.events.filter((e) => e.startMs < z.wallToMs(z.addDays(rg.from, 1), 0)), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
+  };
+  /** Karte als Wichtigste von heute setzen oder lösen (je Tag eine). */
+  P.toggleTop = (id) => {
+    const xs = k.toggleTop(P.cards(), id, S.today);
+    if (!xs.length) return;
+    const before = xs.map((x) => [x.id, { wichtig: P.card(x.id)?.wichtig || null }]);
+    for (const x of xs) P.patchCard(x.id, x.patch);
+    const on = P.card(id)?.wichtig === S.today;
+    toast(on ? "Als Wichtigste für heute markiert." : "Nicht mehr die Wichtigste.", () => { for (const [i, pt] of before) P.patchCard(i, pt); });
   };
   function dropPlan() { T.dayPlan = null; ctx.setPreview(null); P.render(); }
   P.dropPlan = dropPlan;
@@ -238,8 +248,13 @@ export function initMine(P) {
     const mine = open.filter((c) => c.myDay === S.today && c.due !== S.today && !k.isLate(c, S.today));
     // Unerledigtes von gestern: Block ist vorbei, Karte noch offen
     const missed = open.filter((c) => { const b = P.blockOf(c); return b && b.endMs <= now && z.diffDays(z.dayKey(b.startMs), S.today) > 0 && !late.includes(c) && !today.includes(c); });
+    // die Wichtigste des Tages ganz oben, auch wenn sie schon einen Block im Zeitstrahl hat
+    const top = k.topCard(open, S.today);
+    if (top) lists.append(h("section", { class: "day-sec day-top", id: "tag-wichtigste" },
+      h("h3", {}, ico("flag", 16), " Wichtigste heute"),
+      h("ul", { class: "mlist" }, row(top, { myDay: true }))));
     const list = (title, cards, cls, hint) => {
-      cards = cards.filter(notInLine);
+      cards = cards.filter((c) => notInLine(c) && c !== top);
       if (!cards.length) return;
       lists.append(h("section", { class: "day-sec" }, h("h3", { class: cls }, title, h("small", { text: String(cards.length) })), hint ? h("p", { class: "info", text: hint }) : null,
         h("ul", { class: "mlist" }, cards.map((c) => row(c, { myDay: true })))));
@@ -249,7 +264,7 @@ export function initMine(P) {
     // Karten aus Plänen ohne „Zählt als Zielarbeit“ eingeklappt darunter; überfällig und heute fällig bleiben oben
     const mineSplit = k.splitSonstiges(mine, plansById, S.today);
     const missedSplit = k.splitSonstiges(missed, plansById, S.today);
-    const sonstiges = [...missedSplit.sonstiges, ...mineSplit.sonstiges].filter(notInLine);
+    const sonstiges = [...missedSplit.sonstiges, ...mineSplit.sonstiges].filter((c) => notInLine(c) && c !== top);
     list("Von gestern offen", missedSplit.oben, "", "Der Block ist vorbei, die Karte noch offen. „Automatisch einplanen“ schlägt sie wieder vor.");
     list("Für heute vorgemerkt", mineSplit.oben);
     if (sonstiges.length) {
@@ -614,6 +629,12 @@ export function initMine(P) {
       const on = c.myDay === S.today;
       acts.append(h("button", { type: "button", class: "ib sm", "aria-pressed": String(on), "aria-label": on ? "Aus Mein Tag nehmen" : "Für heute vormerken", title: on ? "Aus Mein Tag nehmen" : "Für heute vormerken",
         style: on ? { color: "var(--acc)" } : null, onclick: (ev) => { ev.stopPropagation(); P.patchCard(c.id, { myDay: on ? null : S.today }); } }, ico("sun", 16)));
+    }
+    if (myDay && !c.done) {
+      const on = c.wichtig === S.today;
+      acts.append(h("button", { type: "button", class: "ib sm top-btn", "aria-pressed": String(on), "aria-label": on ? "Nicht mehr die Wichtigste" : "Als Wichtigste für heute markieren",
+        title: on ? "Nicht mehr die Wichtigste" : "Als Wichtigste für heute markieren: steht im Fokus und hier zuerst, „Automatisch einplanen“ nimmt sie vor allen anderen",
+        style: on ? { color: "var(--acc)" } : null, onclick: (ev) => { ev.stopPropagation(); P.toggleTop(c.id); } }, ico("flag", 16)));
     }
     if (!c.done && !futureBlock(c)) acts.append(h("button", { type: "button", class: "ib sm", "aria-label": "Zeit im Kalender blocken", title: "Einplanen in die nächste freie Lücke", onclick: async (ev) => {
       ev.stopPropagation();

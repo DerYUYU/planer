@@ -184,9 +184,10 @@ export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(
  * zum Ende des letzten Blocks; als am Stück gilt ein Abstand unter runGap Minuten, die
  * Pause zählt also mit hinein. Längere Aufgaben werden mit split in Teile bis zu dieser
  * Länge zerlegt (Teile mindestens minChunk Minuten).
+ * tier(task, dayKey): optionale Stufe je Tag, kleinere zuerst, vor dem Rang (etwa Wichtigste, dann Zielarbeit).
  * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId], noDur: [taskId]}.
  */
-export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0, maxRunMin = 0, runGap = 30 }) {
+export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0, maxRunMin = 0, runGap = 30, tier = null }) {
   const last = dayKeys[dayKeys.length - 1];
   const left = new Map();
   const seen = new Set();
@@ -213,9 +214,9 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
     let used = 0; // an diesem Tag schon eingeplant (ms)
     const cap = () => (maxDay > 0 ? Math.max(0, Math.floor((maxDay * 6e4 - used) / stepMs) * stepMs) : Infinity);
     const todo = pool.filter((t) => left.get(t.id) !== 0)
-      .map((t) => ({ t, k: rank(t, dayKey) }))
+      .map((t) => ({ t, k: rank(t, dayKey), s: tier ? tier(t, dayKey) : 0 }))
       .filter((x) => x.k[0] !== 2 || (x.t.prio || 0) >= 3 || z.diffDays(x.t.due, last) >= 0)
-      .sort((a, b) => cmp(a.k, b.k)).map((x) => x.t);
+      .sort((a, b) => a.s - b.s || cmp(a.k, b.k)).map((x) => x.t);
     for (const t of todo) {
       seen.add(t.id);
       let need = left.get(t.id) ?? planDur(t, defaultMin, buffer, step);

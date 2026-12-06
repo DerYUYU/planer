@@ -403,6 +403,8 @@
 .day h3 small{font-size:12px;font-weight:500;color:var(--mute)}
 .day h3 .late{color:var(--bad)}
 .day-sec{margin-bottom:18px}
+.day-top h3{color:var(--acc)}
+.day-top .mlist{border-left:3px solid var(--acc);border-radius:8px;background:var(--hover)}
 .tl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .tl li{display:grid;grid-template-columns:104px 10px minmax(0,1fr);gap:10px;align-items:center;min-height:38px;padding:6px 8px;border-radius:8px;font-size:14px}
 .tl li.card{cursor:pointer}
@@ -548,6 +550,7 @@
 .fo-top{display:flex;align-items:center;gap:12px;width:100%;max-width:760px;color:var(--mute);font-size:13px}
 .fo-top .sp{flex:1}
 .fo-plan{display:inline-flex;align-items:center;gap:6px}
+.fo-top-tag{display:inline-flex;align-items:center;gap:4px;color:var(--acc);font-weight:600}
 .fo-title{margin:6vh 0 0;font-size:clamp(24px,4vw,40px);font-weight:600;text-align:center;max-width:760px;overflow-wrap:anywhere}
 .fo-body{width:100%;max-width:640px;overflow:auto;flex:0 1 auto;min-height:0}
 .fo-cl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:17px}
