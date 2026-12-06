@@ -559,6 +559,9 @@
 .fo-plan{display:inline-flex;align-items:center;gap:6px}
 .fo-top-tag{display:inline-flex;align-items:center;gap:4px;color:var(--acc);font-weight:600}
 .fo-title{margin:6vh 0 0;font-size:clamp(24px,4vw,40px);font-weight:600;text-align:center;max-width:760px;overflow-wrap:anywhere}
+.fo-next{margin:0;max-width:640px;padding:6px 14px;border-radius:10px;background:var(--soft);color:var(--mute);font-size:14px;text-align:center;overflow-wrap:anywhere}
+.fo-next.warn{color:var(--ink);background:color-mix(in srgb,var(--bad) 14%,var(--elev));border:1px solid color-mix(in srgb,var(--bad) 40%,var(--line))}
+.fo-next[hidden]{display:none}
 .fo-body{width:100%;max-width:640px;overflow:auto;flex:0 1 auto;min-height:0}
 .fo-cl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:17px}
 .fo-cl label{display:flex;gap:10px;align-items:center;cursor:pointer}

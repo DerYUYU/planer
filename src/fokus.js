@@ -1,8 +1,11 @@
 // Fokus-Ansicht: Vollbild mit genau einer Karte aus der Warteschlange (Reihenfolge: karten.js focusQueue).
 // Beim Öffnen und beim Weiterschalten läuft der Timer der aktuellen Karte. Esc schließt, ohne den Timer zu stoppen.
 // Uhr umschaltbar: Stoppuhr oder Rest bis zur geplanten Dauer, Sekunden ausblendbar (Vorliebe im Browser, karten.js focusClock).
+// Unter dem Titel steht der nächste Termin von heute; läuft die geplante Dauer hinein, wird die Zeile zum Hinweis.
+import * as ts from "./tagstrahl.js";
+
 export function initFocus(P) {
-  const { T, k, h, ico, ctx } = P;
+  const { T, k, h, ico, ctx, z, p, durText } = P;
   const { S, toast } = ctx;
   let cur = null; // {id, dlg, tick}
 
@@ -46,6 +49,35 @@ export function initFocus(P) {
     if (el.textContent !== u.text) el.textContent = u.text;
     el.classList.toggle("over", u.over);
     if (sub && sub.textContent !== u.sub) { sub.textContent = u.sub; sub.classList.toggle("over", u.over); }
+    const nx = cur?.dlg.querySelector("#fo-next");
+    if (nx && c) {
+      const n = nextInfo(c);
+      if (nx.textContent !== n.text) nx.textContent = n.text;
+      nx.hidden = !n.text;
+      nx.classList.toggle("warn", n.warn);
+    }
+  }
+
+  /** Termine von heute: die für Mein Tag geladenen und die des Kalenders, ohne Doppelte. */
+  function todayEvents() {
+    const seen = new Set(), out = [];
+    for (const e of [...(T.day?.key === S.today ? T.day.events || [] : []), ...ctx.allEvents()]) {
+      const id = e.key || e.id;
+      if (seen.has(id)) continue;
+      seen.add(id); out.push(e);
+    }
+    return out;
+  }
+  /** Zeile „Nächster Termin in 40 Min“ und ob die geplante Dauer der Karte in diesen Termin läuft. */
+  function nextInfo(card) {
+    const now = Date.now();
+    const planEndMs = ts.focusPlanEnd({ nowMs: now, durMin: card.durMin, loggedMs: k.loggedMs(card, now), block: P.blockOf(card) });
+    const x = ts.focusNextEvent({ events: todayEvents(), nowMs: now, dayEndMs: z.wallToMs(z.addDays(S.today, 1), 0), planEndMs, isBlock: (e) => !!p.taskIdOf(e.raw) });
+    if (!x) return { text: "", warn: false };
+    const head = `Nächster Termin ${x.inMin < 1 ? "jetzt" : "in " + durText(x.inMin)}: ${x.title} um ${z.hhmm(x.startMs)}`;
+    if (!x.overMin) return { text: head, warn: false };
+    const rest = Math.max(1, Math.ceil((planEndMs - now) / 6e4));
+    return { text: `${head}. Die geplante Zeit (noch ${durText(rest)}) läuft ${durText(x.overMin)} in den Termin.`, warn: true };
   }
 
   function go(next) {
@@ -102,6 +134,7 @@ export function initFocus(P) {
         card.wichtig === S.today ? h("span", { class: "fo-top-tag", id: "fo-wichtigste" }, ico("flag", 14), " Wichtigste heute") : null,
         h("span", { class: "sp" }), h("small", { class: "fo-count", text: `${n} offen` }), closeBtn),
       h("h2", { class: "fo-title", text: card.title || "(Ohne Titel)" }),
+      nextLine(card),
       body,
       h("div", { class: "fo-clock" + (u.over ? " over" : ""), "aria-label": u.label, role: "timer", text: u.text }),
       h("p", { class: "fo-sub" + (u.over ? " over" : ""), role: "status", text: u.sub }),
@@ -116,6 +149,10 @@ export function initFocus(P) {
           ico(run ? "pause" : "play", 18), run ? " Pause" : " Fortsetzen"),
         h("button", { type: "button", class: "btn pri", id: "fo-done", title: "Abhaken und weiter (Strg+Enter)", onclick: finish }, ico("check", 18), " Fertig"),
         h("button", { type: "button", class: "btn", id: "fo-skip", title: "Zur nächsten Karte, diese bleibt offen", disabled: !k.focusNext(pos, card.id), onclick: skip }, ico("right", 18), " Überspringen"))));
+  }
+  function nextLine(card) {
+    const n = nextInfo(card);
+    return h("p", { class: "fo-next" + (n.warn ? " warn" : ""), id: "fo-next", role: "status", hidden: !n.text, text: n.text });
   }
   void T;
 }

@@ -133,3 +133,30 @@ export function navClock(cards, nowMs, clockText) {
   const ms = Math.max(0, nowMs - c.runningSince), title = String(c.title || "") || "(Ohne Titel)", text = clockText(ms);
   return { id: c.id, title, ms, text, label: `Timer läuft: ${title} · ${text}` };
 }
+
+/**
+ * Fokus: geplantes Ende der Arbeit an der Karte. Läuft gerade ihr Zeitblock, dessen Ende;
+ * sonst jetzt plus die restliche geplante Dauer (durMin minus erfasste Zeit, nie unter jetzt).
+ * Ohne Block und ohne Dauer: null (dann gibt es keinen Hinweis auf eine Überschneidung).
+ */
+export function focusPlanEnd({ nowMs, durMin = null, loggedMs = 0, block = null }) {
+  if (block && block.startMs <= nowMs && block.endMs > nowMs) return block.endMs;
+  if (!(durMin > 0)) return null;
+  return nowMs + Math.max(0, durMin * MIN - Math.max(0, loggedMs || 0));
+}
+
+/**
+ * Fokus: nächster Termin bis Tagesende. Weggelassen werden ganztägige, als „frei“ markierte,
+ * abgelehnte, schon begonnene Termine und eigene Zeitblöcke (isBlock).
+ * Ergebnis null oder {title, startMs, inMin, overMin}: inMin = ganze Minuten bis zum Beginn (aufgerundet),
+ * overMin = so viele Minuten läuft das geplante Ende (planEndMs) in den Termin, sonst 0.
+ */
+export function focusNextEvent({ events = [], nowMs, dayEndMs, planEndMs = null, isBlock = () => false }) {
+  const ok = (e) => !e.allDay && e.startMs >= nowMs && e.startMs < dayEndMs && !isBlock(e)
+    && e.raw?.transparency !== "transparent"
+    && !(e.raw?.attendees || []).some((a) => a?.self && a.responseStatus === "declined");
+  const e = events.filter(ok).sort((a, b) => a.startMs - b.startMs)[0];
+  if (!e) return null;
+  const over = planEndMs != null && planEndMs > e.startMs ? Math.ceil((planEndMs - e.startMs) / MIN) : 0;
+  return { title: e.title || "(Ohne Titel)", startMs: e.startMs, inMin: Math.ceil((e.startMs - nowMs) / MIN), overMin: over };
+}

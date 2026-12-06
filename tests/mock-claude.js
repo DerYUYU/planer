@@ -29,6 +29,8 @@
     ev(cals[2].id, "Gedenktag", day(5), day(6)),
     ev(cals[0].id, "Einladung von jemand anderem", t(4, 16), t(4, 17), { organizer: { self: false }, attendees: [{ email: "x@example.org", self: true, responseStatus: "declined" }] }),
   ];
+  // Zusätzliche Termine einer einzelnen Prüfung (window.__mockExtra: [[Titel, Beginn-ISO, Ende-ISO]])
+  for (const [title, s, e] of window.__mockExtra || []) events.push(ev(cals[0].id, title, s, e));
   // Abonnierter Kalender „Kalenderwochen“ wie bei Google: ein Ganztagstermin je Woche (soll im Raster nicht erscheinen)
   const kw = (i) => { const d = new Date(mon); d.setDate(mon.getDate() + i + 3); const j = new Date(d.getFullYear(), 0, 4); return 1 + Math.round((d - j) / 864e5 - 3 + ((j.getDay() + 6) % 7)) / 7 | 0; };
   for (let w = -7; w <= 35; w += 7) events.push(ev(cals[3].id, `Kalenderwoche ${kw(w)} ${day(w).slice(0, 4)}`, day(w), day(w + 7), { organizer: { self: false } }));
