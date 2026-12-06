@@ -96,3 +96,40 @@ export function planStats(plan, cards, today) {
     next: nextCard(cs, today), nextDue: upcoming[0] || null,
   };
 }
+
+// ---------- Wochenbrett (Tagesliste ohne Uhrzeit) ----------
+/**
+ * Plantag einer Karte im Wochenbrett: {day, from}. Plantag ist myDay, sonst die Fälligkeit.
+ * Offene Karten mit vergangenem Plantag rücken auf heute (automatischer Übertrag), from ist dann der alte Tag.
+ * day = null: ohne Tag.
+ */
+export function weekPlace(card, today) {
+  const day = card?.myDay || card?.due || null;
+  if (!day) return { day: null, from: null };
+  if (!card.done && z.diffDays(day, today) > 0) return { day: today, from: day };
+  return { day, from: null };
+}
+
+/** Sieben Tage ab from (Montag): {keys, days: {key: [...]}, none: [...]}; Karten außerhalb der Woche fehlen. */
+export function weekBoard(cards, from, today) {
+  const keys = Array.from({ length: 7 }, (_, i) => z.addDays(from, i));
+  const days = Object.fromEntries(keys.map((key) => [key, []]));
+  const none = [];
+  const sorted = [...cards].sort((a, b) => (!!a.done - !!b.done) || (b.prio || 0) - (a.prio || 0) || String(a.due || "~").localeCompare(String(b.due || "~")) || (a.order || 0) - (b.order || 0));
+  for (const c of sorted) {
+    const { day } = weekPlace(c, today);
+    if (!day) none.push(c);
+    else if (days[day]) days[day].push(c);
+  }
+  return { keys, days, none };
+}
+
+/** Ablegen im Wochenbrett: {myDay} oder null. "none" entfernt den Plantag, vergangene Tage nehmen nichts an. Die Fälligkeit bleibt. */
+export function weekDrop(key, today) {
+  if (key === "none") return { myDay: null };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(key)) || z.diffDays(today, key) < 0) return null;
+  return { myDay: key };
+}
+
+/** „Von gestern offen“ ohne Block: offen, mit Plantag vor heute. */
+export const carriedOver = (card, today) => !card.done && !!card.myDay && z.diffDays(card.myDay, today) > 0;

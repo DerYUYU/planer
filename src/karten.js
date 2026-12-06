@@ -452,7 +452,8 @@ export function focusQueue(cards, plans, today, blockOf = () => null, now = Date
   const timed = open.filter((c) => { const b = blk(c); return b && z.dayKey(b.startMs) === today; }).sort((a, b) => blk(a).startMs - blk(b).startMs || byOrder(a, b));
   const late = open.filter((c) => isLate(c, today)).sort(byOrder);
   const due = open.filter((c) => c.due === today);
-  const missed = open.filter((c) => { const b = blk(c); return b && b.endMs <= now && z.diffDays(z.dayKey(b.startMs), today) > 0 && !late.includes(c) && !due.includes(c); });
+  // vorbei: Block an einem früheren Tag oder Plantag (myDay) vor heute
+  const missed = open.filter((c) => { const b = blk(c); return ((b && b.endMs <= now && z.diffDays(z.dayKey(b.startMs), today) > 0) || (!!c.myDay && z.diffDays(c.myDay, today) > 0)) && c.myDay !== today && !late.includes(c) && !due.includes(c); });
   const mine = all.filter((c) => c.myDay === today && c.due !== today && !isLate(c, today) && !c.done);
   const m = splitSonstiges(mine, plans, today), ms = splitSonstiges(missed, plans, today);
   const seen = new Set(), out = [];
