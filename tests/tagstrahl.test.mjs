@@ -67,3 +67,29 @@ test("Als Nächstes: Blöcke nach Uhrzeit, dann Termine, höchstens drei, ohne V
   assert.deepEqual(r.map((x) => x.id || x.title), ["k1", "k2", "Training"]);
   assert.deepEqual(r.map((x) => x.kind), ["block", "block", "event"]);
 });
+
+test("Fokus: geplantes Ende aus laufendem Block, sonst aus der restlichen Dauer", () => {
+  assert.equal(t.focusPlanEnd({ nowMs: at(14), block: { startMs: at(13, 30), endMs: at(14, 45) }, durMin: 120 }), at(14, 45));
+  // Block noch nicht begonnen: zählt die Dauer
+  assert.equal(t.focusPlanEnd({ nowMs: at(14), block: { startMs: at(16), endMs: at(17) }, durMin: 60, loggedMs: 15 * M }), at(14, 45));
+  assert.equal(t.focusPlanEnd({ nowMs: at(14), durMin: 30, loggedMs: 50 * M }), at(14)); // schon überzogen
+  assert.equal(t.focusPlanEnd({ nowMs: at(14), durMin: null }), null);
+});
+
+test("Fokus: nächster Termin heute, ohne ganztägige, freie, abgelehnte, begonnene und eigene Blöcke", () => {
+  const events = [
+    { title: "Läuft schon", startMs: at(13, 30), endMs: at(15) },
+    { title: "Urlaub", startMs: D, endMs: D + 24 * H, allDay: true },
+    { title: "Frei", startMs: at(14, 10), endMs: at(15), raw: { transparency: "transparent" } },
+    { title: "Abgelehnt", startMs: at(14, 15), endMs: at(15), raw: { attendees: [{ self: true, responseStatus: "declined" }] } },
+    { title: "Block", startMs: at(14, 20), endMs: at(15), blk: true },
+    { title: "Schicht", startMs: at(14, 40), endMs: at(18) },
+    { title: "Morgen", startMs: at(25), endMs: at(26) },
+  ];
+  const base = { events, nowMs: at(14), dayEndMs: D + 24 * H, isBlock: (e) => !!e.blk };
+  assert.deepEqual(t.focusNextEvent(base), { title: "Schicht", startMs: at(14, 40), inMin: 40, overMin: 0 });
+  assert.equal(t.focusNextEvent({ ...base, planEndMs: at(14, 40) }).overMin, 0); // endet genau zum Beginn
+  assert.equal(t.focusNextEvent({ ...base, planEndMs: at(14, 55) }).overMin, 15);
+  assert.equal(t.focusNextEvent({ ...base, nowMs: at(14, 39, 0) + 30e3 }).inMin, 1); // aufgerundet
+  assert.equal(t.focusNextEvent({ ...base, nowMs: at(19) }), null); // nur noch morgen
+});

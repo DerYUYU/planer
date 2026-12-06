@@ -766,6 +766,36 @@ try {
     ok(`Breite ${w} ${area}: kein seitliches Scrollen`, sw <= w, `scrollWidth ${sw}`);
     await shot(`22-breite-${w}-${area}`);
   }
+  // Fokus: nächster Termin von heute, Hinweis, wenn die geplante Dauer hineinläuft (Seite neu mit einem Termin in 10 Minuten)
+  await send("Emulation.clearDeviceMetricsOverride");
+  if (new Date().getHours() * 60 + new Date().getMinutes() < 23 * 60 + 40) {
+    const s0 = Date.now() + 10 * 6e4;
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mockExtra = [["Schicht im Laden", ${JSON.stringify(new Date(s0).toISOString())}, ${JSON.stringify(new Date(s0 + 2 * 3600e3).toISOString())}]];` });
+    await send("Page.navigate", { url: `${base}/pruef.html${hell}` }); await wait(1500);
+    await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+    await evalJs("document.getElementById('ps-tag').click()"); await wait(600);
+    await evalJs("document.getElementById('tag-focus').click()"); await wait(500);
+    // Rest der geplanten Dauer: Dauer minus erfasster Zeit (die Karten der Attrappe haben schon Einträge)
+    const foInfo = () => evalJs(`(() => { const n = document.getElementById('fo-next'); const t = document.querySelector('.fokus .fo-title')?.textContent || '';
+      const d = Object.values(window.__db.docs).find((x) => x.title === t) || {}, now = Date.now();
+      const logged = (d.timeLog || []).reduce((s, e) => s + e.end - e.start, 0) + (d.runningSince ? now - d.runningSince : 0);
+      return { text: n?.textContent || '', hidden: !n || n.hidden, warn: !!n?.classList.contains('warn'), title: t, restMin: d.durMin ? Math.round((d.durMin * 6e4 - logged) / 6e4) : null,
+        unterTitel: !!n && n.getBoundingClientRect().top > document.querySelector('.fokus .fo-title').getBoundingClientRect().bottom }; })()`);
+    const fo = await foInfo();
+    ok("Fokus: Zeile „Nächster Termin in … Min“ unter dem Titel", !fo.hidden && fo.unterTitel && /^Nächster Termin in (9|10) Min: Schicht im Laden um \d\d:\d\d/.test(fo.text), JSON.stringify(fo));
+    ok("Fokus: ohne Überschneidung kein Hinweis", fo.restMin == null || fo.restMin <= 9 ? !fo.warn && !/in den Termin/.test(fo.text) : true, JSON.stringify(fo));
+    await evalJs("document.getElementById('fo-close').click()"); await wait(200);
+    // Dauer der Karte auf 4 Std setzen: jetzt läuft sie in den Termin
+    await evalJs(`document.querySelector('.day [data-id][tabindex="0"]')?.click()`); await wait(400);
+    const foId = await evalJs("(() => { const s = document.getElementById('k-dur'); if (!s) return ''; s.value = '240'; s.dispatchEvent(new Event('change')); return document.getElementById('k-title').value; })()"); await wait(300);
+    await evalJs("document.getElementById('k-close')?.click()"); await wait(200);
+    await evalJs("document.getElementById('tag-focus').click()"); await wait(500);
+    const fo2 = await foInfo();
+    ok("Fokus: Hinweis, wenn die geplante Dauer in den Termin läuft", !!foId && fo2.title === foId && fo2.warn && /^Nächster Termin in (9|10) Min: Schicht im Laden um \d\d:\d\d\. Die geplante Zeit \(noch .+\) läuft .+ in den Termin\.$/.test(fo2.text), `${foId} ${JSON.stringify(fo2)}`);
+    await shot("31-fokus-naechster-termin");
+    await evalJs("document.getElementById('fo-close').click()"); await wait(200);
+  } else ok("Fokus: nächster Termin übersprungen, es ist kurz vor Mitternacht", true);
+
   const errs = errors.filter((x) => !String(x).includes("favicon.ico"));
   ok("Keine Fehler in der Konsole", errs.length === 0, errs.join(" || ").slice(0, 600));
 } catch (e) {
