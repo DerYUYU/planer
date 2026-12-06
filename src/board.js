@@ -6,6 +6,7 @@ import * as p from "./planer.js";
 import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
 import * as lb from "./logbuch.js";
+import * as lg from "./logbuch.js";
 import { openStore } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
@@ -124,7 +125,8 @@ export function initPlaner(ctx) {
     return n;
   };
   /** Timer der Karte starten oder stoppen; ein anderer laufender Timer wird dabei beendet. */
-  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch); };
+  // Logbuch-Regel: beim Stoppen verschmelzen Pausen unter 10 Min. mit dem vorigen Eintrag
+  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch.timeLog ? { ...x.patch, timeLog: lg.mergeLog(x.patch.timeLog) } : x.patch); };
   P.timerBtn = (card, size = 14) => {
     const run = k.runningCard([card]) ? card.runningSince : null;
     if (card.done && !run) return null;
@@ -995,6 +997,8 @@ export function initPlaner(ctx) {
   }
   /** Rechtsklick im Planer oder auf eine Fälligkeitsmarke: Einträge oder null. */
   function menuAt(target) {
+    const logN = target.closest(".lg-blk[data-id]");
+    if (logN && P.logMenu) return P.logMenu(logN);
     const cardN = target.closest(".kcard[data-id], .mrow[data-id], .zchip[data-id], .zitem[data-id], tr[data-id], [data-card]");
     if (cardN) return cardMenu(cardN.dataset.id || cardN.dataset.card);
     const col = target.closest(".bcol[data-g]");
@@ -1043,7 +1047,7 @@ export function initPlaner(ctx) {
     doneMarks: (dayKey, pxMin = 1) => { const m = k.doneOnDay(P.cards(), dayKey).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", ms: c.doneAt, color: P.plan(c.plan)?.color || "var(--acc)" })); const l = k.markLanes(m.map((x) => z.wallMinutes(x.ms) * pxMin), 14); return m.map((x, i) => ({ ...x, lane: l[i] })); },
     /** Logbuch-Ebene: erfasste Läufe des Tages [{id, title, startMs, endMs, running, color, plan}] und Tagessumme in Minuten. */
     logDay: (dayKey, now = Date.now()) => {
-      const entries = lb.dayEntries(P.cards(), { dayStartMs: z.wallToMs(dayKey, 0), dayEndMs: z.wallToMs(z.addDays(dayKey, 1), 0), now })
+      const entries = lb.calendarEntries(P.cards(), { dayStartMs: z.wallToMs(dayKey, 0), dayEndMs: z.wallToMs(z.addDays(dayKey, 1), 0), now })
         .map((e) => ({ ...e, color: P.plan(e.plan)?.color || "var(--acc)", plan: P.plan(e.plan)?.name || "" }));
       return { entries, sum: lb.sumMin(entries) };
     },
@@ -1051,7 +1055,7 @@ export function initPlaner(ctx) {
     logState: (e, now = Date.now()) => {
       const id = p.taskIdOf(e.raw), c = id && T.cards.get(id);
       if (!c) return null;
-      return lb.blockState(e, lb.dayEntries([c], { dayStartMs: e.startMs, dayEndMs: e.endMs, now }), now);
+      return lb.blockState(e, lb.calendarEntries([c], { dayStartMs: e.startMs, dayEndMs: e.endMs, now }), now);
     },
     onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick, menuAt, commands, searchCards, quickCard,
     openCards: () => P.cards().filter((c) => !c.done && !P.blockOf(c)).sort(k.byOrder).slice(0, 15).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)" })),

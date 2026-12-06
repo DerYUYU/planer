@@ -322,6 +322,37 @@ try {
   await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(1300);
   ok("Jetzt dran: Start lässt die große Uhr laufen", /^\d\d:\d\d$/.test(await evalJs("document.querySelector('#tag-hero .hero-clock.on')?.textContent || ''")) && (await evalJs("document.getElementById('tag-hero-timer').getAttribute('aria-pressed')")) === "true");
   await evalJs("document.getElementById('tag-hero-timer')?.click()"); await wait(200);
+  // Logbuch (Quest-Idee 4): Spur im Zeitstrahl, Nachtragen per Ziehen mit Kartensuche, Rechtsklick „Anderer Karte zuweisen“
+  const heroT = await evalJs("document.getElementById('tag-hero')?.dataset.id || ''");
+  const logOf = (id) => evalJs(`JSON.stringify(window.__db.docs[Object.keys(window.__db.docs).find((k) => k.endsWith('/${id}'))]?.timeLog || [])`).then(JSON.parse);
+  ok("Logbuch: Spur rechts im Zeitstrahl zeigt den eben gestoppten Lauf", (await evalJs(`(() => { const l = document.getElementById('tag-logbuch'); return !!l && !!l.querySelector('.lg-blk[data-id="${heroT}"]') && l.getBoundingClientRect().left > document.querySelector('#tag-zeitstrahl .tg-blk').getBoundingClientRect().left; })()`)) === true);
+  const lane = await box("#tag-logbuch");
+  const fut = await box("#tag-logbuch .lg-future");
+  const pastPx = fut ? fut.y - lane.y : lane.h;
+  if (pastPx > 90) {
+    const heroTitle = await evalJs(`document.querySelector('#tag-hero .hero-t')?.textContent || ''`);
+    const vorher = (await logOf(heroT)).length;
+    const y1 = lane.y + pastPx - 80;
+    await drag(lane.x + lane.w / 2, y1, lane.x + lane.w / 2, y1 + 50);
+    const such = await evalJs("!!document.getElementById('lg-such') && !!document.querySelector('#tag-logbuch .lg-blk.ghost')");
+    await type("#lg-such", heroTitle.slice(0, 12));
+    await evalJs("document.getElementById('lg-such').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))"); await wait(300);
+    const nach = await logOf(heroT);
+    ok("Logbuch: in der Vergangenheit ziehen öffnet die Kartensuche und trägt nach", such && nach.length === vorher + 1 && nach.every((e) => e.end <= Date.now()), `${vorher} -> ${nach.length}`);
+    // Rechtsklick auf den nachgetragenen Eintrag: anderer Karte zuweisen
+    const ziel = await evalJs(`(() => { const b = [...document.querySelectorAll('#tag-logbuch .lg-blk[data-id="${heroT}"]')].sort((a, b) => b.offsetHeight - a.offsetHeight)[0]; if (!b) return null;
+      const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 })); return b.dataset.i; })()`);
+    await wait(250);
+    const hatMenue = await evalJs("[...document.querySelectorAll('[role=menuitem]')].some((m) => m.textContent.includes('Anderer Karte zuweisen'))");
+    await evalJs("[...document.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.includes('Anderer Karte zuweisen'))?.click()"); await wait(300);
+    const andere = await evalJs("document.querySelector('#lg-treffer button')?.dataset.id || ''");
+    const vorAndere = andere ? (await logOf(andere)).length : 0;
+    await evalJs("document.querySelector('#lg-treffer button')?.click()"); await wait(300);
+    const naHero = await logOf(heroT), naAndere = andere ? await logOf(andere) : [];
+    ok("Logbuch: Rechtsklick „Anderer Karte zuweisen“ verschiebt den Eintrag zur gewählten Karte", ziel != null && hatMenue && !!andere && andere !== heroT && naHero.length === nach.length - 1 && naAndere.length >= Math.max(1, vorAndere), `${hatMenue} ${andere} ${naHero.length}/${naAndere.length}`);
+    const undo = await evalJs("(() => { const b = [...document.querySelectorAll('#toast button, .toast button')].find((x) => /Rückgängig/.test(x.textContent)); b?.click(); return !!b; })()"); await wait(300);
+    ok("Logbuch: Rückgängig holt den Eintrag zurück", undo && (await logOf(heroT)).length === nach.length);
+  } else ok("Logbuch: Nachtragen übersprungen, der Tag hat noch zu wenig Vergangenheit im Raster", true, String(pastPx));
   await shot("15b-mein-tag-zeitstrahl");
   await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 900, deviceScaleFactor: 1, mobile: false }); await wait(300);
   ok("Mein Tag schmal: eine Spalte, „Jetzt dran“ vor dem Zeitstrahl", (await evalJs("document.getElementById('tag-hero').getBoundingClientRect().top < document.getElementById('tag-zeitstrahl').getBoundingClientRect().top")) === true);
