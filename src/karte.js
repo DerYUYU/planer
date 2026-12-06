@@ -2,6 +2,7 @@
 // Jede Änderung wird sofort gespeichert. Texte nur als Text in die Seite.
 import { closePopover } from "./dom.js";
 import { istAbschliessen } from "./kuerzel.js";
+import * as w from "./wiederholung.js";
 
 export function initCard(P) {
   const { T, z, p, k, h, ico, select, popover, menu, ask, field, durText, ctx } = P;
@@ -195,7 +196,24 @@ export function initCard(P) {
     const prioSel = select({ id: "k-prio", onchange: (ev) => patch({ prio: +ev.target.value }) }, k.PRIO_ORDER.map((v) => [v, k.PRIOS[v]]), card.prio);
     const startIn = h("input", { type: "date", id: "k-start", value: card.start || "", onchange: (ev) => patch({ start: ev.target.value || null }) });
     const dueIn = h("input", { type: "date", id: "k-due", value: card.due || "", class: k.isLate(card, S.today) ? "late" : "", onchange: (ev) => patch({ due: ev.target.value || null }) });
-    const repSel = select({ id: "k-repeat", onchange: (ev) => patch({ repeat: ev.target.value || null }) }, k.REPEATS, card.repeat || "");
+    const repSel = select({ id: "k-repeat", onchange: (ev) => {
+      const v = ev.target.value || null;
+      const extra = {};
+      // Wochentage: Tag der Fälligkeit (oder heute) vorbelegen; x-mal pro Woche: dreimal, fällig am Sonntag
+      if (v === "days" && !card.repeatDays?.length) extra.repeatDays = [z.weekday(card.due || card.start || S.today)];
+      if (v === "perweek") Object.assign(extra, { perWeek: card.perWeek || 3, round: 1, due: card.due || w.weekEnd(S.today) });
+      patch({ repeat: v, ...extra });
+    } }, k.REPEATS, card.repeat || "");
+    const repDays = card.repeat === "days" ? h("div", { class: "wdays", id: "k-repdays", role: "group", "aria-label": "Wochentage" }, w.WD_SHORT.map((t, i) => {
+      const on = (card.repeatDays || []).includes(i);
+      return h("button", { type: "button", class: "wday", "aria-pressed": on ? "true" : "false", text: t, onclick: () => {
+        const next = on ? card.repeatDays.filter((x) => x !== i) : [...(card.repeatDays || []), i].sort();
+        if (next.length) patch({ repeatDays: next });
+      } });
+    }), h("button", { type: "button", class: "wday wide", text: "Arbeitstage", title: "Nur Montag bis Freitag", onclick: () => patch({ repeatDays: [0, 1, 2, 3, 4] }) })) : "";
+    const perWeek = card.repeat === "perweek" ? h("div", { class: "row2" },
+      field("Wie oft pro Woche", select({ id: "k-perweek", onchange: (ev) => patch({ perWeek: +ev.target.value, round: Math.min(card.round || 1, +ev.target.value) }) }, [1, 2, 3, 4, 5, 6, 7].map((n) => [n, n + "-mal"]), card.perWeek || 3)),
+      h("p", { class: "info", id: "k-perweektext", text: w.perWeekText(card.round, card.perWeek) + ". Fällig bis Sonntag, der Tag ist egal." })) : "";
     const durSel = select({ id: "k-dur", onchange: (ev) => patch({ durMin: +ev.target.value || null }) }, [["", "ohne Schätzung"], ...[15, 30, 45, 60, 90, 120, 180, 240, 360, 480].map((m) => [m, durText(m)])], card.durMin || "");
     const spentIn = h("input", { type: "number", id: "k-spent", min: "1", max: "1440", step: "5", placeholder: "Min.", value: card.spentMin || "", onchange: (ev) => patch({ spentMin: k.spentOk(ev.target.value) }) });
     const sLine = k.spentLine(card);
@@ -203,7 +221,7 @@ export function initCard(P) {
       field("Plan", planSel), field("Spalte", bucketSel),
       h("div", { class: "row2" }, field("Fortschritt", progSel), field("Priorität", prioSel)),
       h("div", { class: "row2" }, field("Start", startIn), field("Fällig", dueIn)),
-      field("Wiederholen", repSel),
+      field("Wiederholen", repSel), repDays, perWeek,
       card.repeat && !card.due && !card.start ? h("p", { class: "info", text: "Ohne Datum beginnt die Wiederholung beim Erledigen ab heute." }) : "",
       h("div", { class: "row2" }, field("Dauer (für das Einplanen)", durSel), field("Gebraucht (Min.)", spentIn)),
       sLine ? h("p", { class: "info", id: "k-spentline", text: sLine }) : "",

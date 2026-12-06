@@ -106,6 +106,17 @@ try {
   await type("#f-title", "Test aus der Prüfung");
   await enter(); await wait(400);
   const w3 = await writes();
+  // Wiederholen benutzerdefiniert (Entwurf Quest-Idee 21): nur an Arbeitstagen, mit Enddatum
+  await drag(cols.x + colW * 6 + 30, cols.y + 13 * H + 2, cols.x + colW * 6 + 30, cols.y + 14 * H);
+  await evalJs("{ const r = document.getElementById('f-repeat'); r.value = 'custom'; r.dispatchEvent(new Event('input', { bubbles: true })); }");
+  ok("Wiederholen: „Benutzerdefiniert“ zeigt Intervall, Wochentage und Ende", (await evalJs("!document.getElementById('w-repmore').hidden && document.querySelectorAll('#f-repdays .wday[data-d]').length")) === 7);
+  await evalJs("{ [...document.querySelectorAll('#f-repdays .wday')].find((b) => b.textContent === 'Arbeitstage').click(); const e = document.getElementById('f-repend'); e.value = 'until'; e.dispatchEvent(new Event('input', { bubbles: true })); const u = document.getElementById('f-repuntil'); u.value = '2027-03-31'; u.dispatchEvent(new Event('input', { bubbles: true })); }");
+  ok("Wiederholen: Text „an Arbeitstagen, bis …“", (await evalJs("document.getElementById('f-reptext').textContent")) === "Jede Woche an Arbeitstagen, bis 31.03.2027");
+  await shot("02b-wiederholen-benutzerdefiniert");
+  await type("#f-title", "Training Arbeitstage");
+  await evalJs("document.getElementById('a-save').click()"); await wait(400);
+  const rr = JSON.parse(await writes()).filter((w) => w.tool === "create_event").at(-1);
+  ok("Wiederholen: Regel geht an create_event", rr?.input.recurrenceData?.[0] === "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270331T235959Z", JSON.stringify(rr?.input.recurrenceData));
   ok("Enter im Titel speichert", w3.includes("create_event") && w3.includes("Test aus der Prüfung") && (await evalJs("document.getElementById('d-form').hidden")) === true, w3.slice(-200));
 
   // Einfacher Termin: Löschen sofort mit Rückgängig
@@ -152,6 +163,15 @@ try {
   const ser = await evBox("Trading-Retro");
   await click(ser.x + 10, ser.y + 6);
   ok("Serientermin bietet „nur dieser oder alle“", (await evalJs("!document.getElementById('w-scope').hidden")) === true);
+  ok("Serientermin bietet auch „Dieser und alle künftigen“", (await evalJs("!document.getElementById('f-scope-future').parentElement.hidden")) === true);
+  await shot("04b-serie-kuenftige");
+  await evalJs("document.getElementById('f-title').value = 'Trading-Retro neu'; document.getElementById('f-scope-future').checked = true; document.getElementById('a-save').click()");
+  await wait(600);
+  const fw = JSON.parse(await writes());
+  const cutW = fw.filter((w) => w.tool === "update_event" && w.input.eventId === "serie1").at(-1);
+  const newW = fw.filter((w) => w.tool === "create_event").at(-1);
+  ok("Künftige: alte Serie endet am Vortag", /^RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=\d{8}T235959Z$/.test(cutW?.input.recurrenceData?.[0] || ""), JSON.stringify(cutW?.input));
+  ok("Künftige: neue Serie ab diesem Termin", newW?.input.summary === "Trading-Retro neu" && newW?.input.recurrenceData?.[0] === "RRULE:FREQ=WEEKLY;BYDAY=SU", JSON.stringify(newW?.input).slice(0, 200));
   await evalJs("document.getElementById('d-close').click()");
 
   // Ansichten
@@ -207,6 +227,16 @@ try {
   const blk = JSON.parse(await writes()).filter((w) => w.tool === "create_event").at(-1);
   ok("Zeit im Kalender blocken", blk && /\[planer:[a-z0-9]+\]/.test(blk.input.description) && blk.input.summary === "Bericht schreiben" && (Date.parse(blk.input.endTime) - Date.parse(blk.input.startTime)) / 6e4 === 45, JSON.stringify(blk?.input).slice(0, 240));
   await shot("09-karte");
+  // Wiederholen an Karten (Entwurf Quest-Idee 21): x-mal pro Woche und Wochentage
+  const setRep = (v) => evalJs(`{ const r = document.getElementById('k-repeat'); r.value = '${v}'; r.dispatchEvent(new Event('change', { bubbles: true })); }`);
+  await setRep("perweek"); await wait(150);
+  const pwv = await evalJs("document.getElementById('k-perweek')?.value + ' ' + document.getElementById('k-perweektext')?.textContent + ' | ' + document.getElementById('k-repeat')?.value");
+  ok("Karte: „x-mal pro Woche“ mit Anzahl und Stand", pwv.startsWith("3 Diese Woche: 1 von 3"), pwv);
+  await setRep("days"); await wait(150);
+  await evalJs("[...document.querySelectorAll('#k-repdays .wday')].find((b) => b.textContent === 'Arbeitstage').click()"); await wait(150);
+  ok("Karte: Wochentage, „Arbeitstage“ wählt Mo bis Fr", (await evalJs("[...document.querySelectorAll('#k-repdays .wday[aria-pressed=true]')].map((b) => b.textContent).join()")) === "Mo,Di,Mi,Do,Fr");
+  await shot("09b-karte-wochentage");
+  await setRep(""); await wait(150);
   await evalJs("document.getElementById('k-close').click()");
   await wait(200);
   // Ansichten

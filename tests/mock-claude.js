@@ -24,6 +24,8 @@
     ev(cals[1].id, "Kurz", t(2, 10, 15), t(2, 10, 30)),
     ev(cals[1].id, "Parallel", t(2, 10, 0), t(2, 12, 0)),
     ev(cals[0].id, "Trading-Retro", t(6, 18), t(6, 18, 45), { recurringEventId: "serie1" }),
+    // Hauptereignis der Serie (liegt vier Wochen zurück), für „Dieser und alle künftigen“
+    { ...ev(cals[0].id, "Trading-Retro", t(-22, 18), t(-22, 18, 45), { recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=SU"] }), id: "serie1" },
     ev(cals[0].id, "Nachtschicht", t(3, 22), t(4, 2)),
     ev(cals[0].id, "Urlaub", day(4), day(7)),
     ev(cals[2].id, "Gedenktag", day(5), day(6)),
@@ -42,7 +44,7 @@
     create_event: (i) => { const e = ev(i.calendarId, i.summary, i.allDay ? i.startTime.slice(0, 10) : i.startTime + "+01:00", i.allDay ? i.endTime.slice(0, 10) : i.endTime + "+01:00", { description: i.description, colorId: i.colorId, organizer: { self: true } }); events.push(e); return e; },
     get_event: (i) => { const e = events.find((x) => x.id === i.eventId && x.cal === i.calendarId); if (!e) throw { code: "tool_error", message: "Not Found" }; return { event: e }; },
     respond_to_event: (i) => { const e = events.find((x) => x.id === i.eventId); const me = e?.attendees?.find((a) => a.self); if (me) me.responseStatus = i.responseStatus; return e; },
-    update_event: (i) => { const e = events.find((x) => x.id === i.eventId); if (i.description !== undefined) e.description = i.description; if (i.location !== undefined) e.location = i.location; if (i.startTime) { e.start = i.allDay ? { date: i.startTime.slice(0, 10) } : { dateTime: i.startTime + "+01:00" }; e.end = i.allDay ? { date: i.endTime.slice(0, 10) } : { dateTime: i.endTime + "+01:00" }; } if (i.summary) e.summary = i.summary; return e; },
+    update_event: (i) => { const e = events.find((x) => x.id === i.eventId); if (i.description !== undefined) e.description = i.description; if (i.location !== undefined) e.location = i.location; if (i.startTime) { e.start = i.allDay ? { date: i.startTime.slice(0, 10) } : { dateTime: i.startTime + "+01:00" }; e.end = i.allDay ? { date: i.endTime.slice(0, 10) } : { dateTime: i.endTime + "+01:00" }; } if (i.summary) e.summary = i.summary; if (i.recurrenceData) e.recurrence = i.recurrenceData; return e; },
     delete_event: (i) => { const k = events.findIndex((x) => x.id === i.eventId); events.splice(k, 1); return {}; },
   };
   const watchers = new Set();
