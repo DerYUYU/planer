@@ -65,22 +65,62 @@
 .swb[aria-checked=true]{box-shadow:0 0 0 2px var(--elev),0 0 0 4px var(--ink)}
 
 /* Übersicht */
-.hub{overflow:auto;padding:20px 20px 40px;display:flex;flex-direction:column;gap:18px}
+.hub{overflow:auto;padding:22px 26px 40px;display:flex;flex-direction:column;gap:16px}
 .hub-empty{max-width:520px;display:flex;flex-direction:column;gap:12px;align-items:flex-start;padding:28px 4px}
 .hub-empty h2{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em}
 .hub-empty p{margin:0;color:var(--mute);font-size:15px}
-.hub h3{margin:6px 0 -6px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:12px}
-.tile{display:flex;flex-direction:column;gap:8px;min-height:112px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--pane);text-align:left;color:var(--ink);position:relative;overflow:hidden}
-.tile:hover{background:var(--hover);border-color:color-mix(in srgb,var(--acc) 35%,var(--line))}
-.tile::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c,var(--acc))}
-.tile b{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:8px}
-.tile .tm{font-size:13px;color:var(--mute)}
-.tile .tm .late{color:var(--bad);font-weight:600}
-.tile .bar{margin-top:auto;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
-.tile .bar i{display:block;height:100%;background:var(--c,var(--acc));border-radius:3px}
-.tile.add{border-style:dashed;align-items:center;justify-content:center;color:var(--mute);background:transparent;flex-direction:row;font-weight:500}
-.tile.add::before{display:none}
+.hub h3{margin:8px 0 -4px;font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}
+.hub .late{color:var(--bad);font-weight:600}
+/* gemeinsame Bausteine wie in Mein Tag: Pille, Ring */
+.hpill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mute);background:var(--soft);border-radius:999px;padding:2px 9px;white-space:nowrap;flex:none}
+.hpill.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.hpill.ok{color:var(--c,var(--acc));background:color-mix(in srgb,var(--c,var(--acc)) 14%,transparent)}
+.ring{flex:none;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c,var(--acc)) 0 var(--p),var(--line) var(--p) 100%)}
+.ring>span{border-radius:50%;background:var(--ri,var(--pane));display:grid;place-items:center;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ring.lg{width:86px;height:86px}
+.ring.lg>span{width:68px;height:68px;--ri:var(--elev);font-size:14px}
+.ring.sm{width:38px;height:38px}
+.ring.sm>span{width:28px;height:28px;font-size:10px}
+/* Kopf: Einstieg in Mein Tag und Meine Aufgaben */
+.hub-top{display:flex;flex-wrap:wrap;gap:10px}
+.hub-go{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--elev);color:var(--ink);font:inherit;cursor:pointer}
+.hub-go:hover{border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
+.hub-go svg{color:var(--acc)}
+.hub-go b{font-weight:600}
+.hub-go .tm{font-size:13px;color:var(--mute)}
+/* große Kacheln */
+.hub-big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:1200px){.hub-big{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.hub-big{grid-template-columns:minmax(0,1fr)}}
+.tile.big{border-radius:18px;padding:20px;background:linear-gradient(160deg,color-mix(in srgb,var(--c) 22%,var(--elev)) 0%,var(--elev) 70%);border:1px solid color-mix(in srgb,var(--c) 35%,var(--line));gap:14px;min-height:240px;cursor:pointer}
+.tile.big::before{display:none}
+.tile.big:hover{border-color:color-mix(in srgb,var(--c) 60%,var(--line));background:linear-gradient(160deg,color-mix(in srgb,var(--c) 28%,var(--elev)) 0%,var(--elev) 70%)}
+.big-h{display:flex;align-items:center;gap:10px;min-width:0}
+.big-h .pdot{width:9px;height:9px;background:var(--c)}
+.big-h .nm{flex:1;min-width:0;border:0;background:none;padding:0;color:var(--ink);font:inherit;font-size:18px;font-weight:700;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.big-mid{display:flex;align-items:center;gap:18px}
+.big-mid .nums{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+.big-mid .nums b{color:var(--ink);font-variant-numeric:tabular-nums}
+.big-mid .nums .late b,.big-mid .nums .late{color:var(--bad)}
+.hub-nx{margin-top:auto;font-size:13px;border-top:1px solid var(--line);padding-top:10px;display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}
+.hub-nx .kt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hub-nx .ktimer{margin-left:0;width:26px;height:26px;padding:0;justify-content:center;border-radius:50%;border-color:var(--line);background:var(--elev)}
+.hub-nx .ktimer.on{width:auto;padding:0 8px;border-radius:13px;background:var(--acc)}
+.hub-nx.none{color:var(--mute);cursor:default}
+/* kleine Kacheln */
+.hub-small{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:1200px){.hub-small{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:900px){.hub-small{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.hub-small{grid-template-columns:minmax(0,1fr)}}
+.tile{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--pane);text-align:left;color:var(--ink);position:relative;overflow:hidden}
+.tile .tm{font-size:12px;color:var(--mute)}
+.tile.sm{flex-direction:row;align-items:center;gap:10px;padding:12px 14px;min-height:64px;border-color:transparent;cursor:pointer}
+.tile.sm:hover{background:var(--hover);border-color:color-mix(in srgb,var(--c) 35%,var(--line))}
+.sm-t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sm-t .nm{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-t .tm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile.add{border:1px dashed var(--line);align-items:center;justify-content:center;color:var(--mute);background:transparent;flex-direction:row;font-weight:500;min-height:64px;cursor:pointer}
+.tile.add:hover{color:var(--ink);border-color:var(--acc)}
 
 /* Board */
 .board{flex:1;min-height:0;display:flex;gap:12px;align-items:flex-start;padding:14px 16px 16px;overflow:auto}
@@ -246,6 +286,38 @@
 .mrow .kmeta{grid-column:2/-1}
 .mrow .where{font-size:12px;color:var(--mute);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .mrow .side-act{display:flex;gap:2px;align-items:center}
+/* Meine Aufgaben: Ansichtsschalter und Board nach Zeit */
+.mine-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mine-tools.wide{max-width:none}
+.mine-bar .mine-add{flex:1;min-width:280px}
+.mine-bar .seg{margin-left:auto}
+.mine-bar .seg button{min-height:34px;padding:0 14px;font-weight:600}
+.tboard{display:grid;grid-template-columns:repeat(5,minmax(168px,1fr));gap:12px;overflow-x:auto;padding-bottom:4px;flex:none}
+.tcol{background:var(--pane);border:1px solid transparent;border-radius:14px;padding:12px;min-height:320px;display:flex;flex-direction:column;min-width:0}
+.tcol h4{margin:0 0 10px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.tcol.late h4{color:var(--bad)}
+.tcol-list{display:flex;flex-direction:column;gap:8px;flex:1}
+.tcard{background:var(--elev);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:10px;padding:10px;font-size:13px;cursor:grab;touch-action:none;user-select:none}
+.tcard:hover{border-color:color-mix(in srgb,var(--c) 45%,var(--line));border-top-color:var(--c)}
+.tcard:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.tcard .tt{font-weight:600;margin-bottom:6px;overflow-wrap:anywhere}
+.tcard .trow{display:flex;align-items:center;gap:6px;min-height:22px}
+.tcard .trow .sp{flex:1}
+.tcard .ktimer{margin-left:0}
+.tcard.done{opacity:.5}
+.tcard.done .tt{text-decoration:line-through}
+.tcard.dragging{opacity:.35}
+.tdrop{border:1px dashed var(--line);border-radius:10px;padding:10px;text-align:center;color:var(--mute);font-size:12px}
+.tdrop.off{border-style:dotted;opacity:.7}
+[data-tcol].dropcol{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+[data-tcol].dropcol .tdrop{border-color:var(--acc);color:var(--acc)}
+[data-tcol].nodrop{border-color:color-mix(in srgb,var(--bad) 50%,transparent)}
+.tnone{background:var(--pane);border:1px solid var(--line);border-radius:14px;flex:none}
+.tnone-tg{display:flex;align-items:center;gap:10px;width:100%;padding:12px 16px;border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;text-align:left}
+.tnone-tg .sp{flex:1}
+.tnone-tg .tm{font-size:12px;color:var(--mute)}
+.tnone-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:0 12px 12px}
+.tnone-list>p{margin:0;font-size:13px;color:var(--mute)}
 .m-empty{padding:14px 8px;color:var(--mute);font-size:14px;max-width:860px}
 /* Mein Tag als Zeitstrahl: links der Tag, rechts „Jetzt dran“, „Als Nächstes“, Zahlen und Listen */
 .day{flex:1;min-height:0;overflow:hidden;display:grid;grid-template-columns:minmax(300px,420px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}

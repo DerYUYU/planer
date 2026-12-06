@@ -3,6 +3,7 @@
 // Geplant wird mit den Terminen, die für die Zieltage gezielt geladen werden,
 // nicht mit dem, was der Kalender gerade zeigt (Befund 5).
 import * as ts from "./tagstrahl.js";
+import * as zb from "./zeitboard.js";
 
 export function initMine(P) {
   const { T, z, p, k, h, ico, select, popover, durText, ctx } = P;
@@ -399,6 +400,7 @@ export function initMine(P) {
 
   // ---------- Meine Aufgaben ----------
   const LISTS = [["*", "Alle"], ["ueberfaellig", "Überfällig"], ["heute", "Heute"], ["morgen", "Morgen"], ["bald", "Bald"], ["spaeter", "Später"], ["ohne", "Ohne Datum"]];
+  const mineView = () => (ctx.pref.mineView === "liste" ? "liste" : "board");
   P.views.meine = (body) => {
     const my = T.my;
     const plans = P.plans();
@@ -409,23 +411,29 @@ export function initMine(P) {
       body.append(box);
       return;
     }
+    const view = mineView(), board = view === "board";
     const target = plans.some((x) => x.id === my.plan) ? my.plan : plans[0].id;
     const quick = h("input", { type: "text", id: "mine-quick", maxlength: "500", placeholder: "Neue Karte, zum Beispiel: Bericht schreiben 45m !3 morgen", "aria-label": "Neue Karte", autocomplete: "off", data: { fk: "mine-quick" } });
-    box.append(h("form", { class: "mine-add", onsubmit: (ev) => {
+    const setView = (v) => { if (v === view) return; ctx.pref.mineView = v; ctx.savePref(true); P.renderBody(); };
+    box.append(h("div", { class: "mine-bar" }, h("form", { class: "mine-add", onsubmit: (ev) => {
       ev.preventDefault();
       const q = p.parseQuick(quick.value, S.today);
       quick.value = "";
       if (!q.title) return;
-      const due = q.due || ({ heute: S.today, morgen: z.addDays(S.today, 1) }[my.list] ?? null);
+      const due = q.due || (board ? null : ({ heute: S.today, morgen: z.addDays(S.today, 1) }[my.list] ?? null));
       P.createCard({ ...q, due, prio: q.prio || 2, plan: target });
-    } }, quick, select({ id: "mine-plan", "aria-label": "Plan für neue Karten", onchange: (ev) => { my.plan = ev.target.value; } }, plans.map((x) => [x.id, x.name]), target)));
-    box.append(h("div", { class: "mine-tools" },
-      LISTS.map(([v, n]) => h("button", { type: "button", class: "pill", "aria-selected": String(my.list === v), id: "ml-" + v, onclick: () => { my.list = v; P.renderBody(); } }, n,
+    } }, quick, select({ id: "mine-plan", "aria-label": "Plan für neue Karten", onchange: (ev) => { my.plan = ev.target.value; } }, plans.map((x) => [x.id, x.name]), target)),
+    h("div", { class: "seg", id: "mine-view", role: "group", "aria-label": "Ansicht" },
+      h("button", { type: "button", id: "mv-liste", "aria-pressed": String(!board), onclick: () => setView("liste") }, "Liste"),
+      h("button", { type: "button", id: "mv-board", "aria-pressed": String(board), onclick: () => setView("board") }, "Board"))));
+    box.append(h("div", { class: "mine-tools" + (board ? " wide" : "") },
+      board ? null : LISTS.map(([v, n]) => h("button", { type: "button", class: "pill", "aria-selected": String(my.list === v), id: "ml-" + v, onclick: () => { my.list = v; P.renderBody(); } }, n,
         v !== "*" ? h("span", { class: "pn", text: String(P.cards().filter((c) => !c.done && p.inList(c, v, S.today)).length) }) : null)),
       h("span", { class: "sp" }),
-      select({ id: "mine-sort", "aria-label": "Sortieren", onchange: (ev) => { my.sort = ev.target.value; P.renderBody(); } }, [["faellig", "nach Fälligkeit"], ["prio", "nach Priorität"], ["neu", "neueste zuerst"], ["titel", "nach Titel"]], my.sort),
+      board ? null : select({ id: "mine-sort", "aria-label": "Sortieren", onchange: (ev) => { my.sort = ev.target.value; P.renderBody(); } }, [["faellig", "nach Fälligkeit"], ["prio", "nach Priorität"], ["neu", "neueste zuerst"], ["titel", "nach Titel"]], my.sort),
       h("label", { class: "chk" }, h("input", { type: "checkbox", id: "mine-done", checked: my.done, onchange: (ev) => { my.done = ev.target.checked; P.renderBody(); } }), "Erledigte")));
     const cards = P.cards().filter((c) => k.matchFilter(c, T.filter, S.today));
+    if (board) { timeBoard(box, my.done ? cards : cards.filter((c) => !c.done)); body.append(box); return; }
     const sorted = p.sortTasks(cards, { by: my.sort, dayKey: S.today, showDone: my.done, list: my.list === "*" ? null : my.list });
     if (my.list === "*" && my.sort === "faellig") {
       for (const [v, n] of LISTS.slice(1)) {
@@ -438,6 +446,43 @@ export function initMine(P) {
     if (!sorted.length) box.append(h("p", { class: "m-empty", text: k.filterCount(T.filter) || T.filter.q ? "Keine Karte passt zum Filter." : "Hier ist nichts offen." }));
     body.append(box);
   };
+
+  // Board nach Zeit: Spalten Überfällig bis Später, darunter „Ohne Datum“. Ziehen setzt die Fälligkeit (board.js).
+  const COL_ICON = { late: "⚠", today: "☀", tomorrow: "→", week: "📅", later: "🕓" };
+  const DROP_HINT = { today: "hierher ziehen = heute", tomorrow: "hierher ziehen = morgen", week: "hierher ziehen = übermorgen", later: "hierher ziehen = nächster Montag" };
+  function tcardPill(c, col) {
+    const b = P.blockOf(c);
+    const time = b && z.dayKey(b.startMs) === c.due ? z.hhmm(b.startMs) : "";
+    const dur = c.durMin > 0 ? durText(c.durMin) : "";
+    const day = !c.due ? "" : col === "week" ? fmtD(c.due, { weekday: "short" }).replace(".", "") : col === "late" || col === "later" ? fmtD(c.due, { day: "2-digit", month: "2-digit", ...(c.due.slice(0, 4) === S.today.slice(0, 4) ? {} : { year: "2-digit" }) }) : "";
+    const text = [day, time, dur].filter(Boolean).join(" · ");
+    return text ? h("span", { class: "hpill" + (col === "late" && !c.done ? " bad" : ""), text }) : null;
+  }
+  function tcard(c, col) {
+    const pl = P.plan(c.plan);
+    return h("article", { class: "tcard" + (c.done ? " done" : ""), tabindex: "0", data: { id: c.id, card: c.id }, style: { "--c": pl?.color || "var(--acc)" }, title: pl ? pl.name : null },
+      h("div", { class: "tt", text: c.title || "(Ohne Titel)" }),
+      h("div", { class: "trow" }, tcardPill(c, col), h("span", { class: "sp" }), P.timerBtn(c)));
+  }
+  function timeBoard(box, cards) {
+    const g = zb.timeBoard(cards, S.today);
+    const cols = h("div", { class: "tboard", id: "mine-board", data: { sk: "tboard" } });
+    for (const [key, name] of zb.TIME_COLS) {
+      const n = g[key].filter((c) => !c.done).length;
+      const accepts = !!zb.dropDue(key, S.today);
+      cols.append(h("section", { class: "tcol" + (key === "late" ? " late" : "") + (accepts ? "" : " closed"), data: { tcol: key }, "aria-label": name },
+        h("h4", {}, h("span", { "aria-hidden": "true", text: COL_ICON[key] }), name, h("span", { class: "hpill" + (key === "late" && n ? " bad" : ""), text: String(n) })),
+        h("div", { class: "tcol-list", data: { sk: "tcol:" + key } }, g[key].map((c) => tcard(c, key)),
+          accepts ? h("div", { class: "tdrop", text: DROP_HINT[key] }) : key === "week" ? h("div", { class: "tdrop off", text: "Diese Woche ist kein Tag nach morgen mehr frei." }) : null)));
+    }
+    const on = !!ctx.pref.mineOhneOffen, none = g.none;
+    const nOpen = none.filter((c) => !c.done).length;
+    box.append(cols, h("section", { class: "tnone" + (on ? " open" : ""), data: { tcol: "none" }, "aria-label": "Ohne Datum" },
+      h("button", { type: "button", class: "tnone-tg", id: "mine-ohne-toggle", "aria-expanded": String(on), "aria-controls": "mine-ohne",
+        onclick: () => { ctx.pref.mineOhneOffen = !on; ctx.savePref(true); P.renderBody(); } }, h("b", { text: `∅ Ohne Datum · ${nOpen}` }), h("span", { class: "sp" }), h("span", { class: "tm", text: on ? "zuklappen" : "aufklappen" }), ico(on ? "up" : "down", 16)),
+      on ? h("div", { class: "tnone-list", id: "mine-ohne" }, none.length ? none.map((c) => tcard(c, "none")) : h("p", { class: "tm", text: "Keine Karte ohne Datum. Hierher ziehen entfernt das Datum." })) : null));
+    if (!cards.length) box.append(h("p", { class: "m-empty", text: k.filterCount(T.filter) || T.filter.q ? "Keine Karte passt zum Filter." : "Hier ist nichts offen." }));
+  }
 
   function row(c, { where = true, sun = false, myDay = false } = {}) {
     const plan = P.plan(c.plan);

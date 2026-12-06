@@ -374,8 +374,78 @@ try {
   await evalJs("document.getElementById('st-close').click()"); await wait(200);
   await evalJs("document.getElementById('tag-heute').click()"); await wait(200);
   await evalJs("document.getElementById('ps-meine').click()"); await wait(400);
+  ok("Meine Aufgaben: Standard ist das Board nach Zeit", (await evalJs("!!document.getElementById('mine-board') && document.getElementById('mv-board').getAttribute('aria-pressed') === 'true'")) === true);
+  const tcols = await evalJs("[...document.querySelectorAll('#mine-board .tcol')].map((c) => c.dataset.tcol + ':' + c.querySelector('h4 .hpill').textContent)");
+  ok("Board: Spalten Überfällig, Heute, Morgen, Diese Woche, Später mit Zahl", tcols.map((x) => x.split(":")[0]).join() === "late,today,tomorrow,week,later" && tcols.every((x) => /:\d+$/.test(x)), JSON.stringify(tcols));
+  await evalJs("document.getElementById('mv-liste').click()"); await wait(300);
   ok("Meine Aufgaben listet alle offenen", (await evalJs("document.querySelectorAll('.mrow').length")) >= 3);
   await shot("16-meine-aufgaben");
+  await evalJs("document.getElementById('mv-board').click()"); await wait(300);
+  ok("Ansicht gespeichert", (await evalJs("JSON.parse(localStorage.getItem('planer.v1')).mineView")) === "board");
+  if (!(await evalJs("!!document.getElementById('mine-ohne')"))) { await evalJs("document.getElementById('mine-ohne-toggle').click()"); await wait(300); }
+  ok("Ohne Datum: aufklappbar, Zustand gespeichert", (await evalJs("!!document.querySelector('#mine-ohne .tcard') && JSON.parse(localStorage.getItem('planer.v1')).mineOhneOffen === true")) === true);
+  const berlin = (n) => evalJs(`(() => { const d = new Date(Date.now() + ${n} * 864e5); return d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }); })()`);
+  const dueOf = (title) => evalJs(`Object.values(window.__db.docs).find((d) => d.title === ${JSON.stringify(title)})?.due ?? null`);
+  const dragTo = async (title, col) => {
+    const pos = await evalJs(`(() => { const c = [...document.querySelectorAll('.tcard')].find((n) => n.querySelector('.tt').textContent === ${JSON.stringify(title)}); const t = document.querySelector('[data-tcol="${col}"]');
+      if (!c || !t) return null; c.scrollIntoView({ block: 'center' }); const a = c.getBoundingClientRect(), b = t.getBoundingClientRect(); return { x: a.left + 30, y: a.top + 10, tx: b.left + b.width / 2, ty: b.top + Math.min(b.height / 2, 60) }; })()`);
+    if (!pos) return false;
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pos.x, y: pos.y, button: "left", buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= 6; i++) { await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pos.x + (pos.tx - pos.x) * i / 6, y: pos.y + (pos.ty - pos.y) * i / 6, button: "left", buttons: 1 }); await wait(30); }
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pos.tx, y: pos.ty, button: "left", buttons: 0, clickCount: 1 });
+    await wait(400);
+    return true;
+  };
+  const heute = await berlin(0);
+  await dragTo("Block A", "today");
+  ok("Board: Ziehen nach Heute setzt die Fälligkeit auf heute", (await dueOf("Block A")) === heute && (await evalJs("[...document.querySelectorAll('[data-tcol=\"today\"] .tcard .tt')].some((n) => n.textContent === 'Block A')")) === true, String(await dueOf("Block A")));
+  ok("Board: Rückgängig-Toast nach dem Ziehen", (await evalJs("!document.getElementById('t-undo').hidden")) === true);
+  await evalJs("document.getElementById('t-undo').click()"); await wait(300);
+  ok("Board: Rückgängig nimmt das Datum wieder weg", (await dueOf("Block A")) === null);
+  await dragTo("Block A", "tomorrow");
+  ok("Board: Ziehen nach Morgen setzt morgen", (await dueOf("Block A")) === (await berlin(1)), String(await dueOf("Block A")));
+  await dragTo("Block A", "later");
+  const spaeter = await dueOf("Block A");
+  ok("Board: Ziehen nach Später setzt Montag der nächsten Woche", !!spaeter && new Date(spaeter + "T12:00:00Z").getUTCDay() === 1 && spaeter > heute, String(spaeter));
+  await dragTo("Block A", "late");
+  ok("Board: Überfällig nimmt nichts an", (await dueOf("Block A")) === spaeter);
+  await dragTo("Block A", "none");
+  ok("Board: nach „Ohne Datum“ ziehen entfernt das Datum", (await dueOf("Block A")) === null);
+  await evalJs("[...document.querySelectorAll('.tcard')].find((n) => n.querySelector('.tt').textContent === 'Block B').click()"); await wait(100);
+  const bpos = await evalJs("(() => { const r = [...document.querySelectorAll('.tcard')].find((n) => n.querySelector('.tt').textContent === 'Block B').getBoundingClientRect(); return { x: r.left + 30, y: r.top + 10 }; })()");
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: bpos.x, y: bpos.y, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: bpos.x, y: bpos.y, button: "left", buttons: 0, clickCount: 1 }); await wait(400);
+  ok("Board: Klick auf eine Karte öffnet sie", (await evalJs("document.querySelector('dialog.kdlg[open]') && document.getElementById('k-title').value")) === "Block B");
+  await key("Escape"); await wait(200);
+  await shot("16b-meine-aufgaben-board");
+  await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 900, deviceScaleFactor: 1, mobile: false }); await wait(300);
+  ok("Board schmal: Spalten waagrecht scrollbar", (await evalJs("(() => { const b = document.getElementById('mine-board'); return b.scrollWidth > b.clientWidth && getComputedStyle(b).overflowX === 'auto'; })()")) === true);
+  await send("Emulation.clearDeviceMetricsOverride"); await wait(300);
+
+  // Übersicht: aktive Pläne groß, die übrigen klein
+  if ((await evalJs("document.querySelectorAll('#pl-side .ps').length")) && !(await evalJs("[...document.querySelectorAll('#pl-side .ps')].some((b) => b.textContent.includes('Nebenbei'))"))) {
+    await evalJs("document.getElementById('ps-hub').click()"); await wait(300);
+    await evalJs("document.getElementById('hub-add').click()"); await wait(300);
+    await evalJs("(() => { const n = document.getElementById('plan-name'); n.value = 'Nebenbei'; n.dispatchEvent(new Event('input')); const g = document.getElementById('plan-goal'); if (g.checked) g.click(); document.getElementById('ask-ok').click(); })()"); await wait(500);
+  }
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Eingang')).click()"); await wait(300);
+  await evalJs("document.getElementById('pl-planmenu').click()"); await wait(200); await evalJs("document.getElementById('pm-edit').click()"); await wait(300);
+  await evalJs("(() => { const g = document.getElementById('plan-goal'); g.click(); if (!g.checked) g.click(); document.getElementById('ask-ok').click(); })()"); await wait(400);
+  await evalJs("document.getElementById('ps-hub').click()"); await wait(400);
+  const hub = await evalJs(`(() => { const big = [...document.querySelectorAll('.hub-big .tile.big')], sm = [...document.querySelectorAll('.hub-small .tile.sm')];
+    return { big: big.map((t) => t.querySelector('.big-h .nm').textContent), bigOk: big.every((t) => t.querySelector('.ring.lg') && t.querySelector('.big-h .hpill') && t.querySelector('.nums') && t.querySelector('.hub-nx')),
+      sm: sm.map((t) => t.querySelector('.nm').textContent), smOk: sm.every((t) => t.querySelector('.ring.sm') && t.querySelector('.tm')),
+      ids: ['hub-tag', 'hub-meine', 'hub-add'].every((id) => document.getElementById(id)), addLast: document.querySelector('.hub-small').lastElementChild.id === 'hub-add' }; })()`);
+  ok("Übersicht: aktiver Plan als große Kachel mit Ring, Pille, Zahlen und nächster Karte", hub.big.includes("Eingang") && hub.bigOk, JSON.stringify(hub));
+  ok("Übersicht: weitere Pläne als kleine Kacheln mit Ring, „Neuer Plan“ am Ende", hub.sm.includes("Nebenbei") && !hub.sm.includes("Eingang") && hub.smOk && hub.ids && hub.addLast, JSON.stringify(hub));
+  await shot("16c-uebersicht-kacheln");
+  const nxT = await evalJs("document.querySelector('.tile.big .hub-nx .kt')?.textContent || ''");
+  await evalJs("document.querySelector('.tile.big .hub-nx .kt')?.click()"); await wait(400);
+  ok("Übersicht: Klick auf die nächste Karte öffnet die Karte", !!nxT && (await evalJs("document.querySelector('dialog.kdlg[open]') && document.getElementById('k-title').value")) === nxT, nxT);
+  await key("Escape"); await wait(200);
+  await evalJs("document.querySelector('.tile.big .nums').click()"); await wait(400);
+  ok("Übersicht: Klick auf die Kachel öffnet den Plan", (await evalJs("!!document.querySelector('.board') && document.getElementById('pl-top').textContent.includes('Eingang')")) === true);
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
 
   // Kalender: Block und Marke öffnen die Karte
   await evalJs("document.getElementById('a-kalender').click()"); await wait(400);
@@ -514,7 +584,7 @@ try {
   ok("Suche findet Karten", (await evalJs("[...document.querySelectorAll('.pb-gruppe')].some((g) => g.textContent.includes('Karten') && g.textContent.includes('Steuer prüfen'))")) === true);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(250);
   ok("Esc schließt die Befehlszeile", (await evalJs("!document.querySelector('.pb-eingabe') || !document.querySelector('.pb-eingabe').getClientRects().length")) === true);
-  const rc = await evalJs("(() => { const n = document.querySelector('.mrow'); const r = n.getBoundingClientRect(); return { x: r.left + 40, y: r.top + 10 }; })()");
+  const rc = await evalJs("(() => { const n = document.querySelector('.mrow, .tcard'); const r = n.getBoundingClientRect(); return { x: r.left + 40, y: r.top + 10 }; })()");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: rc.x, y: rc.y, button: "right", buttons: 2, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rc.x, y: rc.y, button: "right", buttons: 0, clickCount: 1 });
   await wait(300);

@@ -4,6 +4,7 @@
 import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import * as k from "./karten.js";
+import * as zb from "./zeitboard.js";
 import { openStore } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
@@ -562,7 +563,8 @@ export function initPlaner(ctx) {
   P.renderBody = renderBody;
   body.addEventListener("focusout", () => { if (T.pending) setTimeout(() => { if (T.pending && !T.drag) { T.pending = false; render(); } }, 0); });
 
-  // ---------- Übersicht ----------
+  // ---------- Übersicht: aktive Pläne als große Kacheln, die übrigen klein ----------
+  const ring = (frac, label, cls) => h("span", { class: "ring " + cls, style: { "--p": `${Math.round(frac * 100)}%` }, title: `${Math.round(frac * 100)} %` }, h("span", { text: label }));
   function renderHub() {
     const plans = P.plans();
     const box = h("div", { class: "hub" });
@@ -576,17 +578,36 @@ export function initPlaner(ctx) {
     }
     const all = P.cards(), open = all.filter((c) => !c.done);
     const late = open.filter((c) => k.isLate(c, S.today)).length, today = open.filter((c) => c.due === S.today).length;
-    const tile = (route, color, title, meta, share, id) => h("button", { type: "button", class: "tile", id, style: { "--c": color }, onclick: () => go(route) },
-      h("b", {}, title), h("span", { class: "tm" }, meta), share == null ? null : h("span", { class: "bar", title: `${Math.round(share * 100)} % erledigt` }, h("i", { style: { width: `${Math.round(share * 100)}%` } })));
     const lateBit = (n) => (n ? [" · ", h("span", { class: "late", text: `${n} überfällig` })] : []);
-    box.append(h("div", { class: "tiles" },
-      tile({ kind: "tag" }, "var(--acc)", [ico("sun", 16), "Mein Tag"], [`${today} heute fällig`, ...lateBit(late)], null, "hub-tag"),
-      tile({ kind: "meine" }, "var(--acc)", [ico("tasks", 16), "Meine Aufgaben"], [`${open.length} offen in ${plans.length === 1 ? "einem Plan" : plans.length + " Plänen"}`], null, "hub-meine")),
-    h("h3", { text: "Pläne" }),
-    h("div", { class: "tiles" }, plans.map((pl) => {
-      const cs = all.filter((c) => c.plan === pl.id), op = cs.filter((c) => !c.done);
-      return tile({ kind: "plan", id: pl.id, view: "board" }, pl.color, [h("span", { class: "nm", text: pl.name })],
-        [cs.length ? `${op.length} offen von ${cs.length}` : "Noch keine Karten", ...lateBit(op.filter((c) => k.isLate(c, S.today)).length)], cs.length ? (cs.length - op.length) / cs.length : 0);
+    box.append(h("div", { class: "hub-top" },
+      h("button", { type: "button", class: "hub-go", id: "hub-tag", onclick: () => go({ kind: "tag" }) }, ico("sun", 16), h("b", { text: "Mein Tag" }), h("span", { class: "tm" }, `${today} heute fällig`, ...lateBit(late))),
+      h("button", { type: "button", class: "hub-go", id: "hub-meine", onclick: () => go({ kind: "meine" }) }, ico("tasks", 16), h("b", { text: "Meine Aufgaben" }),
+        h("span", { class: "tm", text: `${open.length} offen in ${plans.length === 1 ? "einem Plan" : plans.length + " Plänen"}` }))));
+    const stats = new Map(plans.map((pl) => [pl.id, zb.planStats(pl, all, S.today)]));
+    const active = plans.filter((pl) => zb.isActivePlan(pl, S.today)), rest = plans.filter((pl) => !zb.isActivePlan(pl, S.today));
+    const toPlan = (pl) => go({ kind: "plan", id: pl.id, view: "board" });
+    if (active.length) {
+      box.append(h("h3", { text: "Aktiv · zählt als Zielarbeit" }), h("div", { class: "hub-big" }, active.map((pl) => {
+        const s = stats.get(pl.id), nx = s.next;
+        return h("article", { class: "tile big", data: { plan: pl.id }, style: { "--c": pl.color }, onclick: (ev) => { if (!ev.target.closest("button, .hub-nx")) toPlan(pl); } },
+          h("div", { class: "big-h" }, h("i", { class: "pdot" }), h("button", { type: "button", class: "nm", title: "Plan öffnen", onclick: () => toPlan(pl), text: pl.name }),
+            h("span", { class: "hpill" + (s.goal?.reached ? " ok" : ""), title: s.goal ? `Wochenziel: ${s.goal.text}` : null, text: s.goal ? `Woche ${s.pill}` : s.pill })),
+          h("div", { class: "big-mid" }, ring(s.frac, s.ring, "lg"),
+            h("div", { class: "nums" },
+              h("div", {}, h("b", { text: String(s.open) }), " offen"),
+              h("div", { class: s.late ? "late" : "" }, h("b", { text: String(s.late) }), " überfällig"),
+              h("div", {}, h("b", { text: String(s.doneWeek) }), " erledigt diese Woche"))),
+          nx ? h("div", { class: "hub-nx", data: { card: nx.id }, title: "Karte öffnen", onclick: (ev) => { if (!ev.target.closest("button")) P.openCard(nx.id); } },
+            P.checkBtn(nx), h("span", { class: "kt", text: nx.title || "(Ohne Titel)" }),
+            nx.due ? h("span", { class: "hpill" + (k.isLate(nx, S.today) ? " bad" : ""), text: k.isLate(nx, S.today) ? "überfällig" : dueText(nx.due) }) : null, P.timerBtn(nx))
+            : h("div", { class: "hub-nx none", text: s.total ? "Alles erledigt." : "Noch keine Karten." }));
+      })));
+    }
+    box.append(h("h3", { text: active.length ? "Weitere Pläne" : "Pläne" }), h("div", { class: "hub-small" }, rest.map((pl) => {
+      const s = stats.get(pl.id);
+      const line = s.total ? [`${s.open} offen`, ...lateBit(s.late), s.nextDue ? ` · nächster Termin ${dueText(s.nextDue)}` : ""] : ["Noch keine Karten"];
+      return h("button", { type: "button", class: "tile sm", data: { plan: pl.id }, style: { "--c": pl.color }, onclick: () => toPlan(pl) },
+        ring(s.frac, `${Math.round(s.frac * 100)}%`, "sm"), h("span", { class: "sm-t" }, h("b", { class: "nm", text: pl.name }), h("span", { class: "tm" }, ...line)));
     }), h("button", { type: "button", class: "tile add", id: "hub-add", onclick: () => editPlan(null) }, ico("plus"), "Neuer Plan")));
     body.append(box);
   }
@@ -734,8 +755,17 @@ export function initPlaner(ctx) {
 
   // Ziehen: Karten zwischen und in Spalten, Spalten am Kopf
   body.addEventListener("pointerdown", (ev) => {
-    if (ev.button !== 0 || T.route.kind !== "plan" || T.route.view !== "board") return;
+    if (ev.button !== 0) return;
     if (ev.target.closest("button, input, select, textarea, a, label")) return;
+    // Meine Aufgaben, Board nach Zeit: Karte in eine andere Spalte ziehen setzt die Fälligkeit
+    const tc = T.route.kind === "meine" ? ev.target.closest(".tcard") : null;
+    if (tc) {
+      const r = tc.getBoundingClientRect();
+      T.drag = { kind: "tcard", pid: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: ev.clientX - r.left, dy: ev.clientY - r.top, el: tc, moved: false, id: tc.dataset.id, from: tc.closest("[data-tcol]")?.dataset.tcol, target: null };
+      body.setPointerCapture(ev.pointerId);
+      return;
+    }
+    if (T.route.kind !== "plan" || T.route.view !== "board") return;
     const cardN = ev.target.closest(".kcard");
     const head = !cardN && T.group === "bucket" ? ev.target.closest(".bcol-head") : null;
     if (!cardN && !head) return;
@@ -752,7 +782,7 @@ export function initPlaner(ctx) {
       d.moved = true;
       closePopover();
       const r = d.el.getBoundingClientRect();
-      if (d.kind === "card") {
+      if (d.kind === "card" || d.kind === "tcard") {
         d.ghost = d.el.cloneNode(true); d.ghost.classList.add("kghost"); d.ghost.style.width = `${r.width}px`;
         d.ph = h("div", { class: "drop-ph", style: { height: `${r.height}px` } });
         d.el.parentNode.insertBefore(d.ph, d.el);
@@ -763,8 +793,19 @@ export function initPlaner(ctx) {
       document.body.append(d.ghost);
       d.el.classList.add("dragging");
     }
-    const off = d.kind === "card" ? [-d.dx, -d.dy] : [12, 8];
+    const off = d.kind === "col" ? [12, 8] : [-d.dx, -d.dy];
     d.ghost.style.left = `${ev.clientX + off[0]}px`; d.ghost.style.top = `${ev.clientY + off[1]}px`;
+    if (d.kind === "tcard") {
+      const tb = body.querySelector(".tboard");
+      if (tb) { const br = tb.getBoundingClientRect(); if (ev.clientX < br.left + 48) tb.scrollLeft -= 18; else if (ev.clientX > br.right - 48) tb.scrollLeft += 18; }
+      for (const c of body.querySelectorAll("[data-tcol].dropcol, [data-tcol].nodrop")) c.classList.remove("dropcol", "nodrop");
+      const col = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-tcol]");
+      if (!col || !body.contains(col) || col.dataset.tcol === d.from) { d.target = null; return; }
+      const ok = !!zb.dropDue(col.dataset.tcol, S.today);
+      col.classList.add(ok ? "dropcol" : "nodrop");
+      d.target = { key: col.dataset.tcol };
+      return;
+    }
     const board = body.querySelector(".board");
     if (!board) return;
     const br = board.getBoundingClientRect();
@@ -801,9 +842,10 @@ export function initPlaner(ctx) {
     T.drag = null;
     try { body.releasePointerCapture(ev.pointerId); } catch { /* schon frei */ }
     d.ghost?.remove(); d.ph?.remove(); d.el.classList.remove("dragging");
-    for (const c of body.querySelectorAll(".dropcol")) c.classList.remove("dropcol");
+    for (const c of body.querySelectorAll(".dropcol, .nodrop")) c.classList.remove("dropcol", "nodrop");
     const plan = P.plan(T.route.id);
-    if (!cancel && plan) {
+    if (d.kind === "tcard") { if (!cancel) { if (!d.moved) P.openCard(d.id); else if (d.target) dropOnDay(d.id, d.target.key); } }
+    else if (!cancel && plan) {
       if (!d.moved) { if (d.kind === "card") P.openCard(d.id); }
       else if (d.target && d.kind === "col") P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, plan.buckets.findIndex((b) => b.id === d.from), d.target.index) });
       else if (d.target) dropCard(plan, d);
@@ -811,6 +853,18 @@ export function initPlaner(ctx) {
     T.pending = false;
     render();
   }
+  /** Meine Aufgaben: Karte in eine Zeitspalte legen. Nur die Fälligkeit ändert sich, Zeitblöcke bleiben. */
+  function dropOnDay(id, key) {
+    const card = P.card(id);
+    if (!card) return;
+    const patch = zb.dropDue(key, S.today);
+    if (!patch) { toast(key === "late" ? "In „Überfällig“ lässt sich nichts ablegen." : "Diese Woche ist kein Tag nach morgen mehr frei."); return; }
+    if (patch.due === card.due) return;
+    const prev = { due: card.due, start: card.start };
+    if (!P.patchCard(id, patch)) return;
+    toast(patch.due ? `Fällig ${dueText(patch.due)}` : "Datum entfernt", () => P.patchCard(id, prev));
+  }
+  P.dropOnDay = dropOnDay;
   function dropCard(plan, d) {
     const card = P.card(d.id);
     if (!card) return;
@@ -826,7 +880,7 @@ export function initPlaner(ctx) {
   body.addEventListener("pointerup", (ev) => endDrag(ev, false));
   body.addEventListener("pointercancel", (ev) => endDrag(ev, true));
   body.addEventListener("keydown", (ev) => {
-    const cardN = ev.target.closest?.(".kcard, .mrow");
+    const cardN = ev.target.closest?.(".kcard, .mrow, .tcard");
     if (cardN && ev.target === cardN && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); P.openCard(cardN.dataset.id); }
   });
 
