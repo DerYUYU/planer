@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Rahmen für die README-Bilder (tests/showcase.mjs): setzt Rohbilder aus scratch/showcase-roh
+     als Fenster mit Schatten auf einen violetten Verlauf. ?v=<ansicht>&crop=<css-höhe> oder ?v=hero -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{width:100%;height:100%;overflow:hidden}
+body{font-family:Inter,system-ui,sans-serif;color:#ececf1;background:#0d0a18;position:relative}
+.bg{position:absolute;inset:0;background:
+  radial-gradient(1100px 700px at 12% -10%,rgba(124,77,255,.45),transparent 65%),
+  radial-gradient(900px 700px at 105% 110%,rgba(167,139,250,.32),transparent 60%),
+  radial-gradient(700px 500px at 80% 10%,rgba(76,29,149,.35),transparent 70%),
+  linear-gradient(160deg,#171030 0%,#0e0b1c 55%,#120c26 100%)}
+.bg::after{content:"";position:absolute;inset:0;opacity:.5;background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:26px 26px;mask-image:linear-gradient(180deg,#000,transparent 80%)}
+.win{position:absolute;border-radius:14px;overflow:hidden;background:#0c0c0f;border:1px solid rgba(255,255,255,.10);
+  box-shadow:0 40px 90px -20px rgba(0,0,0,.75),0 18px 40px -12px rgba(20,6,50,.6),0 0 0 1px rgba(0,0,0,.4)}
+.bar{height:34px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#16161b;border-bottom:1px solid #23242a;position:relative}
+.bar i{width:11px;height:11px;border-radius:50%;background:#3a3b44}
+.bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+.bar span{position:absolute;left:0;right:0;text-align:center;font-size:12.5px;font-weight:500;color:#9b9ca8;pointer-events:none}
+.shot{display:block;width:100%;overflow:hidden}
+.shot img{display:block;width:100%}
+.brand{position:absolute;left:92px;top:84px;width:560px}
+.brand .row{display:flex;align-items:center;gap:18px}
+.brand img{width:64px;height:64px;filter:drop-shadow(0 8px 24px rgba(124,77,255,.5))}
+.brand h1{font-size:64px;font-weight:800;letter-spacing:-.03em}
+.brand p{margin-top:18px;font-size:22px;line-height:1.45;color:#c9c3e6;font-weight:400}
+.brand p b{color:#fff;font-weight:600}
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div id="stage"></div>
+<script>
+const q = new URLSearchParams(location.search), v = q.get("v");
+const TITLE = { kalender: "Calendar · Week", board: "Planner · Board", meintag: "Planner · My Day", uebersicht: "Planner · Overview",
+  aufgaben: "Planner · My Tasks", mail: "Mail · Inbox", befehlszeile: "Calendar · Command bar (Ctrl+K)" };
+// Fenster: Rohbild 1440 × 900 CSS-Pixel, oben bis crop zugeschnitten, auf Breite w skaliert
+function win(view, x, y, w, crop = 900, z = 1) {
+  const el = document.createElement("div"); el.className = "win";
+  Object.assign(el.style, { left: x + "px", top: y + "px", width: w + "px", zIndex: z });
+  el.innerHTML = `<div class="bar"><i></i><i></i><i></i><span>Planer — ${TITLE[view]}</span></div>
+    <div class="shot" style="height:${Math.round(crop * w / 1440)}px"><img src="/scratch/showcase-roh/${view}.png" alt=""></div>`;
+  document.getElementById("stage").append(el);
+}
+if (v === "hero") {
+  document.getElementById("stage").innerHTML = `<div class="brand"><div class="row"><img src="/logo.svg" alt=""><h1>Planer</h1></div>
+    <p><b>Calendar, task boards and mail</b> in one dark, keyboard-friendly workspace.</p></div>`;
+  win("kalender", 620, 64, 920, 720, 1);
+  win("meintag", 92, 372, 720, 650, 2);
+  win("uebersicht", 760, 478, 740, 560, 3);
+} else {
+  const pad = 60;
+  win(v, pad, pad, 1440, +(q.get("crop") || 900));
+}
+</script>
+</body>
+</html>
