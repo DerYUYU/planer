@@ -2,6 +2,7 @@
 // Planer (src/board.js) und Mail (src/mail/). Werte aus Verbindungen nur per textContent.
 import * as z from "./zeit.js";
 import * as p from "./planer.js";
+import * as lb from "./logbuch.js";
 import { initPlaner } from "./board.js";
 import * as nv from "./navverlauf.js";
 import { mountBefehle, kontextmenue, filtere } from "./befehle/befehle.js";
@@ -33,7 +34,7 @@ const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Nu
 // ---------- Vorlieben: im Browser für den schnellen Start, zusätzlich im Artefakt-Speicher ----------
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
-const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "sets", "navSmall", "winFull", "planGroup"];
+const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup"];
 function cleanPref() {
   pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
   pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
@@ -357,6 +358,7 @@ function render() {
   if (S.drag) { S.dirty = true; return; }
   for (const b of document.querySelectorAll("#calview .seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view || (b.dataset.v === "x" && /^t\d$/.test(S.view))));
   $("v-x").textContent = `${pref.ndays.slice(1)} Tage`;
+  $("b-logbuch").setAttribute("aria-pressed", String(pref.logbuch === true));
   const { from, days } = z.viewRange(S.view, S.anchor);
   const t = $("title");
   t.textContent = ""; t.removeAttribute("title");
@@ -538,8 +540,13 @@ function fitEv(box, h) {
   return false;
 }
 
+/** Logbuch-Ebene an (nur Tag, mehrere Tage, Woche; braucht den Planer). */
+const logOn = () => pref.logbuch === true && !!planer?.logDay;
+function toggleLogbuch() { pref.logbuch = !(pref.logbuch === true); savePref(); render(); toast(pref.logbuch ? "Logbuch eingeblendet" : "Logbuch ausgeblendet"); }
+
 function renderWeek(v, days) {
   const n = days.length;
+  const LB = logOn() ? new Map(days.map((k) => [k, planer.logDay(k)])) : null;
   const wk = el("div", "wk");
   wk.style.setProperty("--n", n);
   const head = el("div", "wk-head");
@@ -550,6 +557,13 @@ function renderWeek(v, days) {
     b.type = "button"; b.dataset.k = k;
     b.setAttribute("aria-label", fmtD(k, { weekday: "long", day: "numeric", month: "long" }) + ", Tagesansicht");
     b.append(el("span", "wd", fmtD(k, { weekday: "short" }).replace(".", "")), el("span", "dn", String(+k.slice(8))));
+    if (LB) {
+      const L0 = LB.get(k), sum = lb.sumText(L0.sum) || (L0.entries.length ? "< 1 Min." : "");
+      const s = el("span", "lbsum", sum);
+      s.title = sum ? `Erfasst an diesem Tag: ${sum}` : "An diesem Tag nichts erfasst";
+      b.append(s);
+      b.setAttribute("aria-label", b.getAttribute("aria-label") + (sum ? `, erfasst ${sum}` : ""));
+    }
     head.append(b);
   });
   const all = el("div", "wk-all");
@@ -617,10 +631,17 @@ function renderWeek(v, days) {
       const h = evH(s.from, s.to);
       // breiter als die eigene Spalte, wie in Google Kalender: spätere Spalten liegen darüber
       const span = L.col + L.span < L.cols ? Math.min(L.cols - L.col, L.span * 1.7) : L.span;
+      // mit Logbuch: geplante Termine links (58 %), die erfassten Blöcke rechts daneben
+      const W = LB ? 0.58 : 1;
       box.style.top = `${s.from * PXMIN + 1}px`;
       box.style.height = `${h}px`;
-      box.style.left = `calc(${(L.col / L.cols) * 100}% + 1px)`;
-      box.style.width = `calc(${(span / L.cols) * 100}% - ${L.col + span < L.cols ? 0 : 6}px)`;
+      box.style.left = `calc(${(L.col / L.cols) * 100 * W}% + 1px)`;
+      box.style.width = `calc(${(span / L.cols) * 100 * W}% - ${L.col + span < L.cols ? 0 : 6}px)`;
+      if (LB && box.classList.contains("blk")) {
+        const st = planer.logState?.(s.e);
+        box.classList.add("umriss");
+        if (st) { box.classList.add("lb-" + st); box.title += { ja: ", fand statt", teil: ", teilweise erfasst", nein: ", nichts erfasst", offen: "" }[st]; }
+      }
       if (L.cols > 1) box.style.zIndex = String(1 + L.col);
       const one = fitEv(box, h);
       box.append(el("b", null, (s.e.title || "(Ohne Titel)") + (one ? "," : "")), el("span", null, evTimeText(s.e, s.seg, k)));
@@ -660,6 +681,20 @@ function renderWeek(v, days) {
       d.onclick = (ev) => { ev.stopPropagation(); setArea("planer"); planer?.showCard(m.id); };
       d.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/></svg>';
       col.append(d);
+    }
+    for (const x of LB?.get(k).entries || []) {
+      const a = z.wallMinutes(x.startMs), b = z.dayKey(x.endMs - 1) === k ? z.wallMinutes(x.endMs - 1) + 1 : 1440;
+      const lbx = el("button", "logblk" + (x.running ? " run" : ""), b - a >= 20 ? x.title : "");
+      lbx.type = "button";
+      lbx.dataset.id = x.id;
+      lbx.style.top = `${a * PXMIN + 1}px`;
+      lbx.style.height = `${Math.max(3, (b - a) * PXMIN - 1)}px`;
+      lbx.style.setProperty("--c", x.color);
+      if (x.color.startsWith("#")) lbx.style.setProperty("--fg", fgFor(x.color));
+      lbx.title = `Erfasst: ${x.title}${x.plan ? " (" + x.plan + ")" : ""}, ${z.hhmm(x.startMs)} – ${x.running ? "läuft" : z.hhmm(x.endMs)} (Klick öffnet die Karte)`;
+      lbx.setAttribute("aria-label", lbx.title);
+      lbx.onclick = (ev) => { ev.stopPropagation(); setArea("planer"); planer?.showCard(x.id); };
+      col.append(lbx);
     }
     if (k === S.today) { const now = el("div", "now"); now.style.top = `${z.wallMinutes(Date.now()) * PXMIN}px`; col.append(now); }
     cols.append(col);
@@ -1571,6 +1606,7 @@ for (const b of document.querySelectorAll(".nv[data-area]")) b.onclick = () => s
 function applyNav() { $("app").classList.toggle("navsmall", !!pref.navSmall); $("b-fold").setAttribute("aria-label", pref.navSmall ? "Navigation ausklappen" : "Navigation einklappen"); $("b-fold").title = pref.navSmall ? "Ausklappen" : "Einklappen"; }
 $("b-fold").onclick = () => { pref.navSmall = !pref.navSmall; savePref(); applyNav(); };
 $("b-settings").onclick = () => planer?.openSettings();
+$("b-logbuch").onclick = () => toggleLogbuch();
 applyNav();
 
 document.addEventListener("keydown", (ev) => {
@@ -1604,6 +1640,7 @@ document.addEventListener("keydown", (ev) => {
   else if (k === "c" || k === "n") $("b-new").click();
   else if (k === "q") { setArea("planer"); planer?.focusQuick(); }
   else if (k === "p") { setArea("planer"); planer?.planDay(); }
+  else if (k === "l") toggleLogbuch();
   else return;
   ev.preventDefault();
 });
@@ -1771,6 +1808,7 @@ function calCommands() {
     { id: "k-weiter", titel: "Weiter", gruppe: "Kalender", kuerzel: "→", symbol: "navigation", sichtbar: inCal(), ausfuehren: () => step(1) },
     { id: "k-neu", titel: "Neuer Termin", gruppe: "Kalender", kuerzel: "N", symbol: "termin", ausfuehren: go(() => $("b-new").click()) },
     { id: "k-datum", titel: "Zu Datum springen", gruppe: "Kalender", symbol: "springen", stichworte: ["gehe zu", "datum"], ausfuehren: () => setTimeout(() => bz?.oeffnen("gehe zu "), 0) },
+    { id: "k-logbuch", titel: pref.logbuch === true ? "Logbuch ausblenden" : "Logbuch einblenden (erfasste Zeit neben dem Plan)", gruppe: "Kalender", kuerzel: "L", symbol: "kalender", ausfuehren: go(() => toggleLogbuch()) },
     { id: "k-wochenende", titel: pref.weekends === false ? "Wochenenden zeigen" : "Wochenenden ausblenden", gruppe: "Kalender", symbol: "kalender", ausfuehren: go(() => { pref.weekends = pref.weekends === false; savePref(); render(); }) },
     ...S.cals.map((c) => ({ id: "k-cal-" + c.id, titel: `${hidden(c.id) ? "Kalender einblenden" : "Kalender ausblenden"}: ${String(c.summary ?? c.id)}`, gruppe: "Kalender", symbol: "kalender",
       ausfuehren: () => { pref.hidden = hidden(c.id) ? pref.hidden.filter((x) => x !== c.id) : [...pref.hidden, c.id]; savePref(); syncWatches(); renderSide(); render(); } })),

@@ -450,6 +450,12 @@ try {
   // Kalender: Block und Marke öffnen die Karte
   await evalJs("document.getElementById('a-kalender').click()"); await wait(400);
   ok("Zeitblöcke im Kalender", (await evalJs("document.querySelectorAll('.ev.blk').length")) >= 1);
+  await evalJs("document.getElementById('b-logbuch').click()"); await wait(300);
+  const umr = await evalJs(`(() => { const b = [...document.querySelectorAll('.ev.blk')]; const c = b[0]?.parentElement.getBoundingClientRect(), r = b[0]?.getBoundingClientRect();
+    return { blk: b.length, umriss: b.filter((n) => n.classList.contains('umriss')).length, links: r ? r.right <= c.left + c.width * 0.6 + 1 : false, stand: b.map((n) => [...n.classList].find((x) => x.startsWith('lb-')) || '').join() }; })()`);
+  ok("Logbuch: geplante Zeitblöcke als Umriss in der linken Spaltenhälfte, mit Stand", umr.blk >= 1 && umr.umriss === umr.blk && umr.links && !umr.stand.split(",").includes(""), JSON.stringify(umr));
+  await shot("17b-logbuch-umriss");
+  await evalJs("document.getElementById('b-logbuch').click()"); await wait(300);
   await evalJs("document.querySelector('.chip.due').click()"); await wait(300);
   ok("Klick auf Fälligkeitsmarke öffnet die Karte", (await evalJs("!!document.querySelector('dialog.kdlg[open]')")) === true);
   await key("Escape"); await wait(200);
@@ -698,6 +704,27 @@ try {
   await shot("29-kartendetails-1440");
   await klick("#k-close");
   await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+
+  // Logbuch-Ebene: Timer einer Karte starten, im Kalender erscheint der erfasste Block rechts neben dem Plan
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  const lbId = await evalJs("(() => { const b = document.querySelector('#planview .ktimer:not(.on)'); if (!b) return ''; b.click(); return b.dataset.id; })()"); await wait(400);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  await evalJs("document.getElementById('v-woche').click()"); await wait(200);
+  await evalJs("document.getElementById('b-today').click()"); await wait(300);
+  ok("Logbuch: aus als Standard", (await evalJs("document.getElementById('b-logbuch').getAttribute('aria-pressed') === 'false' && !document.querySelector('.logblk, .dh .lbsum')")) === true);
+  await evalJs("document.getElementById('b-logbuch').click()"); await wait(400);
+  const lbs = await evalJs(`(() => { const l = document.querySelector('.col.today .logblk.run'); const blk = document.querySelectorAll('.ev.blk'); const r = l?.getBoundingClientRect(), c = l?.parentElement.getBoundingClientRect();
+    return { on: document.getElementById('b-logbuch').getAttribute('aria-pressed'), id: l?.dataset.id || '', rechts: r ? r.left > c.left + c.width / 2 : false,
+      sums: document.querySelectorAll('.dh .lbsum').length, dh: document.querySelectorAll('.dh').length, blk: blk.length, umriss: document.querySelectorAll('.ev.blk.umriss').length }; })()`);
+  ok("Logbuch: Knopf an, laufende Erfassung als Block rechts in der heutigen Spalte", lbId && lbs.on === "true" && lbs.id === lbId && lbs.rechts, JSON.stringify(lbs));
+  ok("Logbuch: Tagessumme in jedem Spaltenkopf, Zeitblöcke als Umriss", lbs.sums === lbs.dh && lbs.dh > 0 && lbs.umriss === lbs.blk, JSON.stringify(lbs));
+  await shot("30-logbuch-woche");
+  await evalJs("document.getElementById('a-planer').click()"); await wait(300);
+  await evalJs(`document.querySelector('#planview .ktimer.on[data-id="${lbId}"]')?.click()`); await wait(400);
+  await evalJs("document.getElementById('a-kalender').click()"); await wait(300);
+  ok("Logbuch: nach dem Stoppen bleibt der erfasste Block stehen", (await evalJs(`!!document.querySelector('.col.today .logblk:not(.run)[data-id="${lbId}"]')`)) === true);
+  await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))"); await wait(300);
+  ok("Logbuch: Taste L blendet aus", (await evalJs("document.getElementById('b-logbuch').getAttribute('aria-pressed') === 'false' && !document.querySelector('.logblk')")) === true);
 
   // schmale Breiten
   for (const [w, h] of [[720, 900], [400, 800]]) for (const area of ["kalender", "planer"]) {
