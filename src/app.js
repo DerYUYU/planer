@@ -1530,9 +1530,17 @@ for (const t of ["mousedown", "pointerdown", "mouseup", "pointerup", "auxclick"]
   window.addEventListener(t, (ev) => {
     if (!seitentaste(ev)) return;
     ev.preventDefault(); // sonst navigiert der Browser die Elternseite
-    if (t === "mouseup") navigiere(ev.button === 3 ? -1 : 1); // ausgelöst wird einmal beim Loslassen
+    // ausgelöst wird einmal beim Loslassen, über pointerup: preventDefault auf pointerdown
+    // unterdrückt in Chromium die Ereignisse mousedown/mouseup ganz (am echten Gerät gemessen)
+    if (t === "pointerup") navigiere(ev.button === 3 ? -1 : 1);
   }, true);
 }
+// Maus-Programme, die die Seitentasten als Tastatur-Taste „Browser zurück/vor“ senden
+window.addEventListener("keydown", (ev) => {
+  if (ev.key !== "BrowserBack" && ev.key !== "BrowserForward") return;
+  ev.preventDefault();
+  navigiere(ev.key === "BrowserBack" ? -1 : 1);
+}, true);
 window.addEventListener("keydown", (ev) => {
   if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
   if (ev.target.closest?.("input, textarea, select, [contenteditable]")) return;
