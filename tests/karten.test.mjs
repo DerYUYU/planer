@@ -281,6 +281,36 @@ test("Automatisch einplanen: Spalten Erledigt, Gelesen, Später, Irgendwann, Ide
   assert.equal(k.autoPlannable(card("g", { bucket: "b1" }), null), false); // Plan gibt es nicht
 });
 
+test("Plan-Status: aktiv, später, abgeschlossen; nicht aktive fallen aus Einplanen, Karten bleiben", () => {
+  assert.equal(k.planState({}), "aktiv");
+  assert.equal(k.planState({ status: "kaputt" }), "aktiv");
+  assert.equal(k.planState({ status: "spaeter" }), "spaeter");
+  assert.equal(k.planStateName({ status: "abgeschlossen" }), "Abgeschlossen");
+  assert.equal(k.isOpenPlan(null), false);
+  const pl = { id: "p1", name: "Firma", buckets: [{ id: "b1", name: "To do" }] };
+  assert.equal(k.autoPlannable(card("a", { bucket: "b1" }), { ...pl, status: "spaeter" }), false);
+  assert.equal(k.autoPlannable(card("a", { bucket: "b1" }), { ...pl, status: "abgeschlossen" }), false);
+  assert.equal(k.autoPlannable(card("a", { bucket: "b1" }), { ...pl, status: "aktiv" }), true);
+  // Status setzen: Feld kommt und geht, sonst bleibt alles
+  const fertig = k.withPlanState(pl, "abgeschlossen", 50);
+  assert.deepEqual(fertig, { ...pl, status: "abgeschlossen", statusAt: 50 });
+  const wieder = k.withPlanState(fertig, "aktiv", 60);
+  assert.equal("status" in wieder, false);
+  assert.equal(wieder.statusAt, 60);
+  assert.deepEqual(wieder.buckets, pl.buckets);
+  assert.equal(k.withPlanState(pl, "aktiv", 70), pl); // schon aktiv: unverändert
+  assert.equal(k.withPlanState(pl, "weg", 70), pl); // unbekannter Status
+  // Trennen: später vor abgeschlossen, innerhalb zuletzt geänderte zuerst
+  const ps = [{ id: "a" }, { id: "b", status: "abgeschlossen", statusAt: 1 }, { id: "c", status: "spaeter", statusAt: 1 }, { id: "d", status: "abgeschlossen", statusAt: 9 }, { id: "e", status: "aktiv" }];
+  const s = k.splitPlanStates(ps);
+  assert.deepEqual(s.aktiv.map((x) => x.id), ["a", "e"]);
+  assert.deepEqual(s.ruhend.map((x) => x.id), ["c", "d", "b"]);
+  assert.deepEqual(k.splitPlanStates(null), { aktiv: [], ruhend: [] });
+  // Regel: höchstens drei aktive
+  assert.equal(k.activeLimitText([{}, {}, {}, { status: "spaeter" }]), "");
+  assert.match(k.activeLimitText([{}, {}, {}, {}]), /^4 Pläne sind aktiv\. Die Regel sind höchstens 3/);
+});
+
 test("Planungszeit: Standard 08:00 bis 22:00, alter ungewählter Standard rückt nach, Gewähltes bleibt", () => {
   assert.deepEqual([k.planSettings(undefined).workStart, k.planSettings(undefined).workEnd], [480, 1320]);
   // früher beim Speichern einer anderen Einstellung mitgeschrieben

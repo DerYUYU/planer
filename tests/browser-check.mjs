@@ -476,6 +476,28 @@ try {
   await key("Escape"); await wait(200);
   await evalJs("document.querySelector('.tile.big .nums').click()"); await wait(400);
   ok("Übersicht: Klick auf die Kachel öffnet den Plan", (await evalJs("!!document.querySelector('.board') && document.getElementById('pl-top').textContent.includes('Eingang')")) === true);
+
+  // Plan-Status: abschließen nimmt den Plan aus der Navigation, unter „Abgeschlossen“ bleibt er auffindbar
+  const aktivNamen = "[...document.querySelectorAll('#pl-side .ps')].filter((b) => !b.classList.contains('ruht') && !b.id).map((b) => b.querySelector('.nm').textContent)";
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Nebenbei')).click()"); await wait(300);
+  const nKarten = await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length");
+  await evalJs("document.getElementById('pl-planmenu').click()"); await wait(200);
+  await evalJs("document.getElementById('pm-fertig').click()"); await wait(400);
+  const fertig = await evalJs(`(() => ({ side: ${aktivNamen}, arch: !!document.getElementById('ps-archiv'), pill: document.getElementById('pl-state')?.textContent || '', re: !!document.getElementById('pl-reaktiv'),
+    db: JSON.stringify(window.__db.docs).includes('abgeschlossen'), undo: !document.getElementById('t-undo').hidden }))()`);
+  ok("Plan abschließen: raus aus der Navigation, Kopf zeigt „Abgeschlossen“ und „Wieder aktivieren“, gespeichert, mit Rückgängig",
+    !fertig.side.includes("Nebenbei") && fertig.side.includes("Eingang") && fertig.arch && fertig.pill === "Abgeschlossen" && fertig.re && fertig.db && fertig.undo, JSON.stringify(fertig));
+  ok("Plan abschließen: Karten bleiben erhalten", (await evalJs("Object.keys(window.__db.docs).filter((k) => k.includes('/tasks/')).length")) === nKarten);
+  await evalJs("document.getElementById('ps-hub').click()"); await wait(400);
+  const hubA = await evalJs("({ arch: [...document.querySelectorAll('#hub-archiv .tile .nm')].map((n) => n.textContent), sm: [...document.querySelectorAll('.hub-small:not(.hub-arch) .tile .nm')].map((n) => n.textContent), tm: document.querySelector('#hub-archiv .tile .tm')?.textContent || '' })");
+  ok("Übersicht: abgeschlossener Plan unter „Abgeschlossen“, nicht bei den weiteren Plänen", hubA.arch.includes("Nebenbei") && !hubA.sm.includes("Nebenbei") && hubA.tm.startsWith("Abgeschlossen"), JSON.stringify(hubA));
+  await evalJs("if (document.getElementById('ps-archiv').getAttribute('aria-expanded') !== 'true') document.getElementById('ps-archiv').click()"); await wait(200);
+  await shot("16d-plan-abgeschlossen");
+  ok("Seitenleiste: „Abgeschlossen“ klappt auf und zeigt den Plan", (await evalJs("[...document.querySelectorAll('#pl-side .ps.ruht')].some((b) => b.textContent.includes('Nebenbei'))")) === true);
+  await evalJs("[...document.querySelectorAll('#pl-side .ps.ruht')].find((b) => b.textContent.includes('Nebenbei')).click()"); await wait(300);
+  await evalJs("document.getElementById('pl-reaktiv').click()"); await wait(400);
+  const wieder = await evalJs(`({ side: ${aktivNamen}, pill: !!document.getElementById('pl-state'), arch: !!document.getElementById('ps-archiv') })`);
+  ok("Wieder aktivieren: Plan zurück in der Navigation", wieder.side.includes("Nebenbei") && !wieder.pill && !wieder.arch, JSON.stringify(wieder));
   await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
 
   // Kalender: Block und Marke öffnen die Karte
