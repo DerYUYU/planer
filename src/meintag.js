@@ -5,6 +5,7 @@
 import * as ts from "./tagstrahl.js";
 import * as zb from "./zeitboard.js";
 import * as lg from "./logbuch.js";
+import * as pf from "./planfilter.js";
 
 export function initMine(P) {
   const { T, z, p, k, h, ico, select, popover, durText, ctx } = P;
@@ -189,13 +190,18 @@ export function initMine(P) {
     const cardBlocks = items.filter((x) => x.card && !x.prev).map((x) => ({ id: x.card.id, startMs: x.startMs, endMs: x.endMs, done: x.done }));
     const inLine = new Set(cardBlocks.filter((b) => !b.done).map((b) => b.id));
 
-    const queue = k.focusQueue(all, plansById, S.today, (c) => P.blockOf(c));
+    // Filter-Chips: ausgeblendete Pläne fehlen in den Listen und in der Reihenfolge; der Zeitstrahl bleibt vollständig
+    const shown = new Set(pf.filterCards(all, P.chipHidden("tag")).map((c) => c.id));
+    const vis = (c) => shown.has(c.id);
+    const queue = k.focusQueue(all, plansById, S.today, (c) => P.blockOf(c)).filter(vis);
     const box = h("div", { class: "day", data: { sk: "day-outer" } });
     const main = h("div", { class: "day-main", data: { sk: "day" } });
     const logs = lg.dayEntries(all, { fromMs: dayStartMs, toMs: dayEndMs, nowMs: now }).filter((x) => P.card(x.id));
     const tl = timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st, logs });
     box.append(main, tl);
 
+    const chips = P.chipBar("tag");
+    if (chips) main.append(chips);
     // Vorschlag oder Hinweis ganz oben rechts
     if (T.dayPlan?.plan) main.append(previewBox());
     else if (T.dayPlan?.busy) main.append(h("p", { class: "info", text: "Termine werden geladen und der Vorschlag berechnet." }));
@@ -219,8 +225,8 @@ export function initMine(P) {
       }))));
 
     // Zahlen: erledigt, frei, überfällig, Wochenziele
-    const late = open.filter((c) => k.isLate(c, S.today)).sort(k.byOrder);
-    const doneList = k.doneToday(all, S.today);
+    const late = open.filter((c) => k.isLate(c, S.today) && vis(c)).sort(k.byOrder);
+    const doneList = k.doneToday(all, S.today).filter(vis);
     const total = doneList.length + queue.length;
     const bar = (frac, color) => h("div", { class: "fact-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)), style: color ? { "--c": color } : null }, h("i", { style: { width: `${Math.round(frac * 100)}%` } }));
     const fact = (v, label, extra, cls = "") => h("div", { class: "fact " + cls }, h("b", { text: v }), h("span", { text: label }), extra || null);
@@ -233,7 +239,7 @@ export function initMine(P) {
 
     // Listen ohne Uhrzeit; Karten mit Block im Zeitstrahl stehen dort und nicht noch einmal hier
     const lists = h("div", { class: "day-lists" });
-    const notInLine = (c) => !inLine.has(c.id);
+    const notInLine = (c) => !inLine.has(c.id) && vis(c);
     const today = open.filter((c) => c.due === S.today);
     const mine = open.filter((c) => c.myDay === S.today && c.due !== S.today && !k.isLate(c, S.today));
     // Unerledigtes von gestern: Block ist vorbei, Karte noch offen
@@ -548,13 +554,16 @@ export function initMine(P) {
     h("div", { class: "seg", id: "mine-view", role: "group", "aria-label": "Ansicht" },
       h("button", { type: "button", id: "mv-liste", "aria-pressed": String(!board), onclick: () => setView("liste") }, "Liste"),
       h("button", { type: "button", id: "mv-board", "aria-pressed": String(board), onclick: () => setView("board") }, "Board"))));
+    const chips = P.chipBar("meine");
+    if (chips) box.append(chips);
+    const hiddenPlans = P.chipHidden("meine");
     box.append(h("div", { class: "mine-tools" + (board ? " wide" : "") },
       board ? null : LISTS.map(([v, n]) => h("button", { type: "button", class: "pill", "aria-selected": String(my.list === v), id: "ml-" + v, onclick: () => { my.list = v; P.renderBody(); } }, n,
-        v !== "*" ? h("span", { class: "pn", text: String(P.cards().filter((c) => !c.done && p.inList(c, v, S.today)).length) }) : null)),
+        v !== "*" ? h("span", { class: "pn", text: String(pf.filterCards(P.cards(), hiddenPlans).filter((c) => !c.done && p.inList(c, v, S.today)).length) }) : null)),
       h("span", { class: "sp" }),
       board ? null : select({ id: "mine-sort", "aria-label": "Sortieren", onchange: (ev) => { my.sort = ev.target.value; P.renderBody(); } }, [["faellig", "nach Fälligkeit"], ["prio", "nach Priorität"], ["neu", "neueste zuerst"], ["titel", "nach Titel"]], my.sort),
       h("label", { class: "chk" }, h("input", { type: "checkbox", id: "mine-done", checked: my.done, onchange: (ev) => { my.done = ev.target.checked; P.renderBody(); } }), "Erledigte")));
-    const cards = P.cards().filter((c) => k.matchFilter(c, T.filter, S.today));
+    const cards = pf.filterCards(P.cards(), hiddenPlans).filter((c) => k.matchFilter(c, T.filter, S.today));
     if (board) { timeBoard(box, my.done ? cards : cards.filter((c) => !c.done)); body.append(box); return; }
     const sorted = p.sortTasks(cards, { by: my.sort, dayKey: S.today, showDone: my.done, list: my.list === "*" ? null : my.list });
     if (my.list === "*" && my.sort === "faellig") {
@@ -565,7 +574,7 @@ export function initMine(P) {
           h("ul", { class: "mlist" }, part.map((c) => row(c, { where: true, sun: true }))));
       }
     } else box.append(h("ul", { class: "mlist" }, sorted.map((c) => row(c, { where: true, sun: true }))));
-    if (!sorted.length) box.append(h("p", { class: "m-empty", text: k.filterCount(T.filter) || T.filter.q ? "Keine Karte passt zum Filter." : "Hier ist nichts offen." }));
+    if (!sorted.length) box.append(h("p", { class: "m-empty", text: k.filterCount(T.filter) || T.filter.q || hiddenPlans.length ? "Keine Karte passt zum Filter." : "Hier ist nichts offen." }));
     body.append(box);
   };
 
@@ -603,7 +612,7 @@ export function initMine(P) {
       h("button", { type: "button", class: "tnone-tg", id: "mine-ohne-toggle", "aria-expanded": String(on), "aria-controls": "mine-ohne",
         onclick: () => { ctx.pref.mineOhneOffen = !on; ctx.savePref(true); P.renderBody(); } }, h("b", { text: `∅ Ohne Datum · ${nOpen}` }), h("span", { class: "sp" }), h("span", { class: "tm", text: on ? "zuklappen" : "aufklappen" }), ico(on ? "up" : "down", 16)),
       on ? h("div", { class: "tnone-list", id: "mine-ohne" }, none.length ? none.map((c) => tcard(c, "none")) : h("p", { class: "tm", text: "Keine Karte ohne Datum. Hierher ziehen entfernt das Datum." })) : null));
-    if (!cards.length) box.append(h("p", { class: "m-empty", text: k.filterCount(T.filter) || T.filter.q ? "Keine Karte passt zum Filter." : "Hier ist nichts offen." }));
+    if (!cards.length) box.append(h("p", { class: "m-empty", text: k.filterCount(T.filter) || T.filter.q || P.chipHidden("meine").length ? "Keine Karte passt zum Filter." : "Hier ist nichts offen." }));
   }
 
   function row(c, { where = true, sun = false, myDay = false } = {}) {

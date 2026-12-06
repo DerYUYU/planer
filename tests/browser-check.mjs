@@ -478,6 +478,41 @@ try {
   ok("Übersicht: Klick auf die Kachel öffnet den Plan", (await evalJs("!!document.querySelector('.board') && document.getElementById('pl-top').textContent.includes('Eingang')")) === true);
   await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
 
+  // Ruhigere Ansichten (Quest-Idee 24): Plan-Gruppe, Filter-Chips, Oberflächengröße
+  await evalJs("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Nebenbei')).click()"); await wait(300);
+  await evalJs("document.getElementById('pl-planmenu').click()"); await wait(200); await evalJs("document.getElementById('pm-edit').click()"); await wait(300);
+  await evalJs("(() => { document.getElementById('plan-group').value = '  Leben '; document.getElementById('ask-ok').click(); })()"); await wait(400);
+  const grp = await evalJs(`({ db: window.__db.docs['data/users/pruefer/planer'].plans.find((p) => p.name === 'Nebenbei')?.group, side: [...document.querySelectorAll('#pl-side .ps-grp')].map((n) => n.textContent),
+    nachGruppe: document.querySelector('#pl-side .ps-grp')?.nextElementSibling?.textContent.includes('Nebenbei') })`);
+  ok("Plan-Gruppe: gespeichert und in der Seitenleiste als Überschrift über dem Plan", grp.db === "Leben" && grp.side.join() === "Leben" && grp.nachGruppe === true, JSON.stringify(grp));
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
+  const nTc = () => evalJs("document.querySelectorAll('#planview .tcard').length");
+  const alle = await nTc();
+  await evalJs("document.querySelector('#chips-meine .pill.plan[data-plan=\"eingang\"]').click()"); await wait(300);
+  const ohneEingang = await nTc();
+  const chipSt = await evalJs("({ pressed: document.querySelector('#chips-meine .pill.plan[data-plan=\"eingang\"]').getAttribute('aria-pressed'), pref: JSON.parse(localStorage.getItem('planer.v1')).chips })");
+  ok("Filter-Chips Meine Aufgaben: Plan ausblenden nimmt seine Karten weg und merkt es", alle > 0 && ohneEingang < alle && chipSt.pressed === "false" && chipSt.pref.meine.join() === "eingang", JSON.stringify({ alle, ohneEingang, chipSt }));
+  await shot("16d-filter-chips");
+  ok("Filter-Chips: ohne Eingang ist nur noch die Gruppe „Leben“ sichtbar, die Gruppe leuchtet", (await evalJs("document.querySelector('#chips-meine .pill.grp').getAttribute('aria-pressed')")) === "true");
+  await evalJs("document.getElementById('chip-meine-alle').click()"); await wait(300);
+  await evalJs("document.querySelector('#chips-meine .pill.grp').click()"); await wait(300);
+  ok("Filter-Chips: Klick auf Gruppe „Leben“ zeigt nur sie", (await evalJs("document.querySelector('#chips-meine .pill.grp').getAttribute('aria-pressed') === 'true' && document.getElementById('chip-meine-alle').getAttribute('aria-pressed') === 'false'")) === true);
+  await evalJs("document.getElementById('chip-meine-alle').click()"); await wait(300);
+  ok("Filter-Chips: „Alle“ zeigt wieder alles", (await nTc()) === alle);
+  await evalJs("document.getElementById('ps-tag').click()"); await wait(400);
+  const tagN = () => evalJs("+(document.querySelector('.day-facts .f-done b')?.textContent.split('/')[1] || 0)");
+  const tagAlle = await tagN();
+  await evalJs("document.querySelector('#chips-tag .pill.plan[data-plan=\"eingang\"]').click()"); await wait(300);
+  ok("Filter-Chips Mein Tag: eigener Zustand, Listen ohne den Plan", tagAlle > 0 && (await tagN()) < tagAlle && JSON.parse(await evalJs("JSON.stringify(JSON.parse(localStorage.getItem('planer.v1')).chips)")).meine.length === 0, String(tagAlle));
+  await evalJs("document.getElementById('chip-tag-alle').click()"); await wait(300);
+  await evalJs("document.getElementById('b-settings').click()"); await wait(300);
+  await evalJs("(() => { const s = document.getElementById('st-uisize'); s.value = '110'; s.dispatchEvent(new Event('change')); })()"); await wait(200);
+  const zoom = await evalJs("document.documentElement.style.zoom");
+  await evalJs("(() => { const s = document.getElementById('st-uisize'); s.value = '100'; s.dispatchEvent(new Event('change')); })()"); await wait(200);
+  ok("Oberflächengröße: 110 % vergrößert, 100 % setzt zurück", zoom === "1.1" && (await evalJs("document.documentElement.style.zoom")) === "" && (await evalJs("JSON.parse(localStorage.getItem('planer.v1')).uiSize")) === 100, zoom);
+  await evalJs("document.getElementById('st-close').click()"); await wait(200);
+  await evalJs("document.getElementById('ps-meine').click()"); await wait(300);
+
   // Kalender: Block und Marke öffnen die Karte
   await evalJs("document.getElementById('a-kalender').click()"); await wait(400);
   ok("Zeitblöcke im Kalender", (await evalJs("document.querySelectorAll('.ev.blk').length")) >= 1);

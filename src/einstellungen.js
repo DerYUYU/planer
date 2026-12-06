@@ -1,5 +1,6 @@
 // Einstellungen (Etappe 4): Darstellung, Kalender, Planen, Frames, App und Tastenkürzel.
 // Planen und Frames liegen im Artefakt-Speicher, die Darstellung zusätzlich im Browser.
+import { UI_SIZES } from "./planfilter.js";
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 export const KEYS = [
   ["G", "Mail und zuletzt genutzter Bereich"], ["B", "Planer und Kalender wechseln"], ["T", "Heute"], ["D W M A", "Tag, Woche, Monat, Agenda"],
@@ -44,6 +45,8 @@ export function initSettings(P) {
     sec("look", "Darstellung",
       field("Design", select({ id: "st-theme", onchange: (ev) => { pref.theme = ev.target.value; ctx.savePref(); ctx.applyTheme(); } }, [["dunkel", "Dunkel"], ["hell", "Hell"], ["system", "Wie das System"]], pref.theme)),
       h("div", { class: "fld" }, h("span", { text: "Akzentfarbe" }), acc),
+      field("Oberflächengröße", select({ id: "st-uisize", onchange: (ev) => { pref.uiSize = +ev.target.value; ctx.savePref(); ctx.applyTheme(); } }, UI_SIZES, pref.uiSize || 100)),
+      h("p", { class: "info", text: "Vergrößert oder verkleinert Schrift, Knöpfe und Abstände in der ganzen App. Gilt auf diesem Gerät und wird mit den übrigen Einstellungen gesichert." }),
       chk("st-navsmall", "Navigation links eingeklappt (nur Symbole)", !!pref.navSmall, (v) => { pref.navSmall = v; ctx.savePref(); ctx.applyNav(); }));
 
     // Kalender
