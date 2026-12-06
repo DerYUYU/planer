@@ -1257,6 +1257,7 @@ export function initPlaner(ctx) {
       ...P.plans().map((pl) => ({ id: "p-plan-" + pl.id, titel: "Plan öffnen: " + pl.name, gruppe: "Navigation", symbol: "planer", stichworte: ["plan"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "plan", id: pl.id, view: "board" }); } })),
       { id: "p-karte", titel: "Neue Karte", gruppe: "Planer", kuerzel: "Q", symbol: "karte", stichworte: ["aufgabe", "task"], ausfuehren: () => bz.oeffnen("Aufgabe ") },
       { id: "p-eingang", titel: "In den Eingang notieren", gruppe: "Planer", kuerzel: "Strg+Umschalt+E", symbol: "plus", stichworte: ["eingang", "braindump", "einfall", "notiz", "inbox"], ausfuehren: () => P.openEingang() },
+      { id: "p-wunsch", titel: "Wunsch notieren", untertitel: "Karte im Plan „Planer-Wünsche“", gruppe: "Planer", symbol: "karte", stichworte: ["wunsch", "idee", "feedback", "verbesserung"], ausfuehren: () => bz.oeffnen("Wunsch ", { amEnde: true }) },
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
       { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
       { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },
@@ -1274,6 +1275,7 @@ export function initPlaner(ctx) {
     gruppe: "Karten", ausfuehren: () => P.openCard(c.id) }));
   /** Karte aus der Befehlszeile: im Plan aus „#plan“, sonst im offenen, im zuletzt genutzten oder „Eingang“. */
   function quickCard(o) {
+    if (o.art === "wunsch") return wishCard(o.titel);
     const plans = P.plans();
     const plan = (o.projekt && P.plan(o.projekt.id)) || (T.route.kind === "plan" && P.plan(T.route.id)) || P.plan(ctx.pref.lastPlan) || P.plan(k.EINGANG) || plans[0];
     if (!plan) { toast("Erst einen Plan anlegen."); ctx.setArea("planer"); editPlan(null); return null; }
@@ -1281,6 +1283,17 @@ export function initPlaner(ctx) {
     if (!c) return null;
     toast(`Karte in „${plan.name}“ angelegt`);
     if (o.startMs && S.mcp) P.createBlock(c, o.startMs, Math.max(15, Math.round(((o.endeMs || o.startMs + 18e5) - o.startMs) / 6e4)));
+    return c;
+  }
+  /** Wunsch an den Planer: Karte im Plan „Planer-Wünsche“, den Plan bei Bedarf anlegen (ohne automatisches Einplanen). */
+  function wishCard(title) {
+    const made = !k.planByName(P.plans(), k.WUNSCH_PLAN);
+    const plan = made ? createPlan(k.WUNSCH_PLAN, null, false) : k.planByName(P.plans(), k.WUNSCH_PLAN);
+    const last = ctx.pref.lastPlan;
+    const c = P.createCard({ title, plan: plan.id });
+    ctx.pref.lastPlan = last; ctx.savePref(); // Wünsche sollen „Neue Karte“ nicht in diesen Plan lenken
+    if (!c) return null;
+    toast(made ? `Plan „${plan.name}“ angelegt, Wunsch notiert` : `Wunsch in „${plan.name}“ notiert`);
     return c;
   }
 

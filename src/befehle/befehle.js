@@ -188,6 +188,10 @@ export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen
       if (v.length) vorn.push({ gruppe: "Pläne", zeilen: v.map((x) => ({ art: "ergaenze", text: x.text, titel: "#" + L.projektKurz(x.projekt.name), untertitel: `Plan „${x.projekt.name}“ · Enter ergänzt`, symbol: "planer" })) });
     }
     if (t && anlegen && !erkannt) {
+      const w = L.leseWunsch(t);
+      if (w) { vorn.push({ gruppe: "Anlegen", zeilen: [{ art: "neu", objekt: w, titel: `Wunsch notieren: ${w.titel}`, untertitel: "Karte im Plan „Planer-Wünsche“", symbol: "karte", kuerzel: "" }] }); erkannt = true; }
+    }
+    if (t && anlegen && !erkannt) {
       const pr = L.leseProjekt(t, plaene);
       const o = L.leseEingabe(pr.text);
       if (o?.titel) {
@@ -315,7 +319,7 @@ export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen
   schicht.addEventListener("pointerdown", (ev) => { if (!fenster.contains(ev.target)) { ev.preventDefault(); schliessen(); } });
   fenster.addEventListener("keydown", (ev) => { if (ev.key === "Tab") ev.preventDefault(); });
 
-  function oeffnen(text = "") {
+  function oeffnen(text = "", { amEnde = false } = {}) {
     schliesseMenue();
     if (!S.offen) S.zurueck = document.activeElement;
     S.offen = true;
@@ -326,7 +330,8 @@ export function mountBefehle({ befehle = [], suche = null, theme = null, anlegen
     zeichne();
     frageSuche();
     eingabe.focus({ preventScroll: true });
-    eingabe.select();
+    if (amEnde) eingabe.setSelectionRange(text.length, text.length); // Vorsatz wie „Wunsch “ bleibt beim Tippen stehen
+    else eingabe.select();
   }
   function schliessen() {
     if (!S.offen) return;

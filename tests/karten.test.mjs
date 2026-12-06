@@ -644,3 +644,12 @@ test("Heute erledigt mit Tagesgrenze: nach Mitternacht Erledigtes zählt zum Vor
   assert.equal(k.planSettings({}).dayStart, 0);
   assert.equal(k.planSettings({ dayStart: 240 }).dayStart, 240);
 });
+
+test("planByName: Plan „Planer-Wünsche“ finden, sonst null", () => {
+  const plans = [{ id: "p1", name: "Arbeit" }, { id: "p2", name: " planer-wünsche " }];
+  assert.equal(k.WUNSCH_PLAN, "Planer-Wünsche");
+  assert.equal(k.planByName(plans, k.WUNSCH_PLAN)?.id, "p2");
+  assert.equal(k.planByName([{ id: "p1", name: "Arbeit" }], k.WUNSCH_PLAN), null);
+  assert.equal(k.planByName(null, k.WUNSCH_PLAN), null);
+  assert.equal(k.planByName(plans, "  "), null);
+});

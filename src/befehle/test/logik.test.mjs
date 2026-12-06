@@ -493,3 +493,15 @@ test("Uhrzeit tolerant: 9.30, 9:30, um 930, 930 Uhr und 0930", () => {
   assert.equal(lese("Raum 930 putzen").titel, "Raum 930 putzen");
   assert.equal(lese("um 2460 Test").start, null, "ungültige Zeit");
 });
+
+test("leseWunsch: Wunsch an den Planer erkennen", () => {
+  assert.deepEqual(L.leseWunsch("Wunsch Dunkles Druckbild"), { art: "wunsch", titel: "Dunkles Druckbild" });
+  assert.deepEqual(L.leseWunsch("  wunsch:  Kalender  zeigt KW "), { art: "wunsch", titel: "Kalender zeigt KW" });
+  assert.deepEqual(L.leseWunsch("Wunsch notieren Export als CSV"), { art: "wunsch", titel: "Export als CSV" });
+  assert.deepEqual(L.leseWunsch("Wunsch – morgen 15 Uhr bleibt Text"), { art: "wunsch", titel: "morgen 15 Uhr bleibt Text" });
+  assert.equal(L.leseWunsch("Wunsch "), null);
+  assert.equal(L.leseWunsch("Wunsch notieren"), null);
+  assert.equal(L.leseWunsch("Wunschzettel schreiben"), null);
+  assert.equal(L.leseWunsch("Aufgabe Wunsch prüfen"), null);
+  assert.equal(L.leseWunsch(""), null);
+});

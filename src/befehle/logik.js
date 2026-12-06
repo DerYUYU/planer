@@ -391,6 +391,18 @@ const R = {
 const minuten = (h, mi = 0) => (+h <= 23 && +mi <= 59 ? +h * 60 + +mi : null);
 
 /**
+ * Wunsch für den Planer: „Wunsch Dunkles Druckbild“, „Wunsch: …“ oder „Wunsch notieren …“.
+ * Ergebnis { art: "wunsch", titel } oder null (anderes erstes Wort oder kein Text danach).
+ * Datum, Uhrzeit und Priorität bleiben Teil des Titels, ein Wunsch ist eine Notiz.
+ */
+export function leseWunsch(text) {
+  const roh = String(text ?? "").replace(/\s+/g, " ").trim();
+  const m = /^wunsch(?=$|[\s:–-])[\s:–-]*(?:notieren\b[\s:–-]*)?(.*)$/i.exec(roh);
+  const titel = m ? m[1].trim() : "";
+  return titel ? { art: "wunsch", titel } : null;
+}
+
+/**
  * Liest eine Zeile wie „morgen 15 Uhr Zahnarzt 1h“, „Fr 10:30 Telefonat 30m“
  * oder „Aufgabe Bericht 45m !2 morgen“.
  *

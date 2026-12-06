@@ -18,6 +18,13 @@ export const LABEL_COLORS = [
 ];
 export const PLAN_COLORS = ["#a78bfa", "#3e8ee8", "#2bb7b3", "#46a758", "#e2b93b", "#f08a24", "#e5484d", "#e36bb0", "#8b8d98"];
 export const EINGANG = "eingang";
+/** Plan für Wünsche an den Planer selbst (Befehl „Wunsch notieren“). */
+export const WUNSCH_PLAN = "Planer-Wünsche";
+/** Plan nach Namen finden, ohne Rücksicht auf Groß- und Kleinschreibung und Leerraum am Rand. */
+export function planByName(plans, name) {
+  const n = String(name ?? "").trim().toLowerCase();
+  return n ? arr(plans).find((p) => String(p?.name ?? "").trim().toLowerCase() === n) || null : null;
+}
 export const ORDER_STEP = 1024;
 
 const arr = (x) => (Array.isArray(x) ? x : []);
