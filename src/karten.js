@@ -357,7 +357,7 @@ export const SKIP_BUCKETS = ["erledigt", "gelesen", "später", "spaeter", "irgen
 export const skipBucket = (name) => { const n = low(name); return SKIP_BUCKETS.some((s) => n.startsWith(s)); };
 /** Darf „Automatisch einplanen“ diese Karte nehmen? Karten ohne gültigen Plan nicht. */
 export function autoPlannable(card, plan) {
-  if (!card || card.done || !plan || !autoPlanOn(plan)) return false;
+  if (!card || card.done || !plan || !autoPlanOn(plan) || isGoalCard(card, plan)) return false;
   const b = (plan.buckets || []).find((x) => x.id === card.bucket);
   return !b || !skipBucket(b.name);
 }
@@ -500,7 +500,7 @@ export function focusClock(card, now, opt = {}, pauseMin = 0) {
  * plans: Map id → Plan; blockOf(card) → {startMs, endMs} oder null. Ergebnis: Liste von Karten.
  */
 export function focusQueue(cards, plans, today, blockOf = () => null, now = Date.now()) {
-  const all = [...cards], open = all.filter((c) => !c.done);
+  const all = [...cards].filter((c) => !isGoalCard(c, plans.get(c.plan))), open = all.filter((c) => !c.done);
   const blk = (c) => { const b = blockOf(c); return b && Number.isFinite(b.startMs) ? b : null; };
   const timed = open.filter((c) => { const b = blk(c); return b && z.dayKey(b.startMs) === today; }).sort((a, b) => blk(a).startMs - blk(b).startMs || byOrder(a, b));
   const late = open.filter((c) => isLate(c, today)).sort(byOrder);
@@ -670,4 +670,69 @@ export function discardPatch(card, reason, plan, cards, now) {
     patch.order = arr(cards).filter((x) => x.plan === card.plan && x.bucket === bucket && x.id !== card.id).reduce((m, x) => Math.max(m, x.order), 0) + ORDER_STEP;
   }
   return patch;
+}
+
+// ---------- Ziel als Kopf des Plans (Entwurf Quest-Idee 10) ----------
+// Ein Plan kann ein Ziel haben: plan.goal = {text, due, unit, start, now, target, cardId}. Zielkarten
+// (cardId, Titel „Ziel: …“ oder Label „Ziel“) bleiben gespeichert, stehen aber nicht in den Spalten
+// und werden nie automatisch eingeplant.
+const GOAL_PREFIX = /^\s*ziel\s*[:\-–]\s*/i;
+/** Zahl für einen Messwert („84,5“, 84.5) oder null; anders als goalValue auch 0, negativ und groß. */
+export const measureNum = (v) => { const n = typeof v === "string" ? Number(v.trim().replace(",", ".")) : Number(v); return v !== "" && v != null && Number.isFinite(n) && Math.abs(n) < 1e9 ? Math.round(n * 100) / 100 : null; };
+/** Ist die Karte die Zielkarte ihres Plans? */
+export function isGoalCard(card, plan) {
+  if (!card || !plan) return false;
+  if (plan.goal?.cardId && plan.goal.cardId === card.id) return true;
+  if (GOAL_PREFIX.test(card.title || "")) return true;
+  return arr(card.labels).some((i) => low(plan.labels?.[i]) === "ziel");
+}
+/** Titel ohne „Ziel:“ vorn. */
+export const goalTitle = (title) => String(title || "").replace(GOAL_PREFIX, "").trim();
+/** Änderung, die eine Zielkarte wieder zur normalen Karte macht: „Ziel:“ weg, Label „Ziel“ weg. */
+export function unGoalPatch(card, plan) {
+  return { title: goalTitle(card.title) || card.title, labels: arr(card.labels).filter((i) => low(plan?.labels?.[i]) !== "ziel") };
+}
+/** Zielkarten eines Plans, die eigene (cardId) zuerst, sonst offene vor erledigten, dann nach Reihenfolge. */
+export function goalCards(plan, cards) {
+  const id = plan?.goal?.cardId;
+  return arr(cards).filter((c) => c.plan === plan?.id && isGoalCard(c, plan))
+    .sort((a, b) => (b.id === id) - (a.id === id) || a.done - b.done || byOrder(a, b));
+}
+/** Text zur Frist: „heute“, „noch 1 Tag“, „noch 12 Tage“, „1 Tag drüber“, „5 Tage drüber“. */
+export function goalDaysText(due, today) {
+  const d = z.diffDays(today, due);
+  if (d === 0) return "heute";
+  const n = Math.abs(d);
+  return d > 0 ? `noch ${n} ${n === 1 ? "Tag" : "Tage"}` : `${n} ${n === 1 ? "Tag" : "Tage"} drüber`;
+}
+/**
+ * Messwert: {now, target, start, unit, frac, reached, text}. Ohne Start zählt der Weg ab 0;
+ * mit Start auch abwärts (Gewicht 90 → 80). null, wenn Stand oder Zielwert fehlt.
+ */
+export function goalMeasure(g) {
+  const now = measureNum(g?.now), target = measureNum(g?.target), start = measureNum(g?.start);
+  if (now == null || target == null) return null;
+  const from = start ?? 0, span = target - from;
+  const frac = span === 0 ? (now === target ? 1 : 0) : Math.max(0, Math.min(1, (now - from) / span));
+  const unit = String(g.unit || "").trim(), u = unit ? " " + unit : "";
+  return { now, target, start, unit, frac, reached: span >= 0 ? now >= target : now <= target, text: `Stand heute ${deNum(now)}${u} · Ziel ${deNum(target)}${u}` };
+}
+/**
+ * Ziel-Zeile eines Plans oder null ohne Ziel: {text, due, daysText, late, measure, card, hidden}.
+ * Text und Termin aus plan.goal, sonst von der ersten Zielkarte. hidden: Zahl der ausgeblendeten Zielkarten.
+ */
+export function planGoal(plan, cards, today) {
+  const g = plan?.goal && typeof plan.goal === "object" ? plan.goal : {};
+  const list = goalCards(plan, cards), card = list[0] || null;
+  const text = String(g.text || "").trim() || goalTitle(card?.title);
+  const due = g.due || card?.due || null;
+  const measure = goalMeasure(g);
+  if (!text && !due && !measure) return null;
+  return { text: text || "Ohne Titel", due, daysText: due ? goalDaysText(due, today) : "", late: !!due && z.diffDays(today, due) < 0 && !card?.done, measure, card, hidden: list.length };
+}
+/** plan.goal aus den Feldern des Dialogs; leeres Ziel ohne Karte ergibt null. */
+export function goalFromForm(f, cardId = null) {
+  const g = { text: String(f.text || "").trim(), due: /^\d{4}-\d{2}-\d{2}$/.test(f.due || "") ? f.due : null, unit: String(f.unit || "").trim().slice(0, 12),
+    start: measureNum(f.start), now: measureNum(f.now), target: measureNum(f.target), cardId: cardId || null };
+  return g.text || g.due || g.now != null || g.target != null || g.cardId ? g : null;
 }

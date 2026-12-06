@@ -652,3 +652,13 @@
 .rb-st.part{color:#f6bf26;border-color:color-mix(in srgb,#f6bf26 45%,transparent)}
 .rb-st.miss{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
 @media (max-width:700px){.rb{padding:16px 12px 32px}.rb-days{gap:4px}.rb-when{width:auto}.rb-bar{display:none}}
+/* Ziel als Kopf des Plans (Entwurf Quest-Idee 10) */
+.pgoal{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 16px 0;padding:8px 10px 8px 12px;border-radius:12px;background:var(--soft);border-left:3px solid var(--c,var(--acc));flex:none}
+.pgoal.none{background:none;border-left:0;padding:0 4px;margin-top:6px}
+.pgoal.none .linkbtn{display:inline-flex;align-items:center;gap:6px;color:var(--mute);font-size:13px}
+.pgoal .pz-k{display:inline-flex;align-items:center;gap:5px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.pgoal .pz-k svg{color:var(--c,var(--acc))}
+.pgoal .pz-t{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}
+.pgoal.ok .pz-t{color:var(--c,var(--acc))}
+.pgoal .pz-n{font-size:12px;color:var(--mute)}
+.pgoal .sp{flex:1}

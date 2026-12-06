@@ -2,7 +2,7 @@
 export function initViews(P) {
   const { T, z, k, h, ico, select, popover, ctx } = P;
   const { S, fmtD } = ctx;
-  const visible = (plan) => P.cardsOf(plan.id).filter((c) => k.matchFilter(c, T.filter, S.today));
+  const visible = (plan) => P.cardsOf(plan.id).filter((c) => !k.isGoalCard(c, plan) && k.matchFilter(c, T.filter, S.today));
 
   // ---------- Raster ----------
   const COLS = [["title", "Titel", "c-title"], ["bucket", "Spalte", "c-sel"], ["progress", "Fortschritt", "c-sel"], ["prio", "Priorität", "c-sel"], ["start", "Start", "c-date"], ["due", "Fällig", "c-date"], [null, "Labels", "c-lab"], ["check", "Checkliste", "c-num"]];
