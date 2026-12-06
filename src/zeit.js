@@ -61,6 +61,20 @@ export function isoLocal(ms) {
 }
 export const isoDay = (key) => `${key}T00:00:00`;
 
+// ---------- Tagesgrenze für Nachtarbeit ----------
+// „Tag beginnt um“ (Minuten ab Mitternacht, 0 bis 6 Uhr): was davor liegt, zählt zum Vortag.
+const dayStartOk = (min) => Math.max(0, Math.min(360, Math.round(+min || 0)));
+/** Tag, zu dem der Zeitpunkt ms gehört, wenn der Tag erst um dayStartMin beginnt. */
+export function planDayKey(ms, dayStartMin = 0) {
+  const ds = dayStartOk(dayStartMin), key = dayKey(ms);
+  return ds && wallMinutes(ms) < ds ? addDays(key, -1) : key;
+}
+/** Beginn und Ende des Tages key bei Tagesbeginn dayStartMin: {startMs, endMs} (Ende = Beginn des Folgetags). */
+export const planDayBounds = (key, dayStartMin = 0) => {
+  const ds = dayStartOk(dayStartMin);
+  return { startMs: wallToMs(key, ds), endMs: wallToMs(addDays(key, 1), ds) };
+};
+
 export const snap = (min, step = 15) => Math.round(min / step) * step;
 export const snapDown = (min, step = 15) => Math.floor(min / step) * step;
 

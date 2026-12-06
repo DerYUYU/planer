@@ -74,7 +74,9 @@ export function initSettings(P) {
       field("Höchstens automatisch je Tag", select({ id: "st-automax", onchange: (ev) => save({ autoMax: +ev.target.value }) }, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n * 60, n === 1 ? "1 Stunde" : `${n} Stunden`]), st.autoMax || k.AUTO_MAX)),
       h("p", { class: "info", text: `Zählt nur, was der Vorschlag selbst einplant, keine vorhandenen Termine. Was nicht mehr passt, kommt auf den nächsten Tag. Standard ${k.AUTO_MAX / 60} Stunden.` }),
       field("Pause nach jedem Block", select({ id: "st-pause", onchange: (ev) => save({ pause: +ev.target.value }) }, [[0, "keine"], [5, "5 Min"], [10, "10 Min"], [15, "15 Min"]], st.pause || 0)),
-      chk("st-split", "Große Aufgaben teilen (Teile ab 30 Minuten, auch über mehrere Tage)", !!st.split, (v) => save({ split: v })));
+      chk("st-split", "Große Aufgaben teilen (Teile ab 30 Minuten, auch über mehrere Tage)", !!st.split, (v) => save({ split: v })),
+      field("Tag beginnt um", select({ id: "st-daystart", onchange: (ev) => save({ dayStart: +ev.target.value }) }, [0, 1, 2, 3, 4, 5, 6].map((n) => [n * 60, n ? `${z.minToHhmm(n * 60)} Uhr${n === 4 ? " (Vorschlag)" : ""}` : "Mitternacht"]), st.dayStart || 0)),
+      h("p", { class: "info", id: "st-daystart-info", text: "Für Nachtarbeit: Was vor dieser Uhrzeit liegt, zählt in Mein Tag noch zum Vortag, auch bei „Von gestern offen“ und „Heute erledigt“. Der Kalender bleibt bei Mitternacht." }));
 
     // Frames
     const fl = h("ul", { class: "plist" }, P.frames().map((f) => h("li", {}, h("i", { class: "fdot", style: { "--f": P.fColor(f.color) } }),

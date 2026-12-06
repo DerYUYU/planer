@@ -548,3 +548,17 @@ test("Verworfene Karten zählen nicht im Wochenziel und nicht in Heute erledigt"
   assert.equal(k.weekProgress([ok, no], "stunden", T).done, 30);
   assert.deepEqual(k.doneOnDay([ok, no], "2026-12-03").map((c) => c.id), ["a"]);
 });
+
+test("Heute erledigt mit Tagesgrenze: nach Mitternacht Erledigtes zählt zum Vortag", () => {
+  const at = (key, min) => z.wallToMs(key, min);
+  const cs = [
+    { id: "abend", done: true, doneAt: at("2026-12-05", 22 * 60) },
+    { id: "nacht", done: true, doneAt: at("2026-12-06", 90) },
+    { id: "frueh", done: true, doneAt: at("2026-12-06", 5 * 60) },
+  ];
+  assert.deepEqual(k.doneOnDay(cs, "2026-12-05").map((c) => c.id), ["abend"]);
+  assert.deepEqual(k.doneOnDay(cs, "2026-12-05", 240).map((c) => c.id), ["abend", "nacht"]);
+  assert.deepEqual(k.doneToday(cs, "2026-12-06", 240).map((c) => c.id), ["frueh"]);
+  assert.equal(k.planSettings({}).dayStart, 0);
+  assert.equal(k.planSettings({ dayStart: 240 }).dayStart, 240);
+});
