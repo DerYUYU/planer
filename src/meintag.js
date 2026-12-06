@@ -4,6 +4,7 @@
 // nicht mit dem, was der Kalender gerade zeigt (Befund 5).
 import * as ts from "./tagstrahl.js";
 import * as zb from "./zeitboard.js";
+import * as lg from "./logbuch.js";
 
 export function initMine(P) {
   const { T, z, p, k, h, ico, select, popover, durText, ctx } = P;
@@ -191,7 +192,8 @@ export function initMine(P) {
     const queue = k.focusQueue(all, plansById, S.today, (c) => P.blockOf(c));
     const box = h("div", { class: "day", data: { sk: "day-outer" } });
     const main = h("div", { class: "day-main", data: { sk: "day" } });
-    const tl = timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st });
+    const logs = lg.dayEntries(all, { fromMs: dayStartMs, toMs: dayEndMs, nowMs: now }).filter((x) => P.card(x.id));
+    const tl = timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st, logs });
     box.append(main, tl);
 
     // Vorschlag oder Hinweis ganz oben rechts
@@ -287,11 +289,12 @@ export function initMine(P) {
   };
 
   /** Der Tag als Spalte: ganztägige Termine als Pillen, Stundenraster, Blöcke nach Dauer, freie Lücken, Jetzt-Linie. */
-  function timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st }) {
+  function timeline({ dk, isToday, now, dayStartMs, dayEndMs, items, allDay, st, logs = [] }) {
     const workStartMs = z.wallToMs(dk, st.workStart), workEndMs = z.wallToMs(dk, st.workEnd);
-    const { fromMs, toMs } = ts.dayWindow(items, { dayStartMs, dayEndMs, workStartMs, workEndMs });
+    const { fromMs, toMs } = ts.dayWindow([...items, ...logs.map((x) => ({ startMs: x.start, endMs: x.end }))], { dayStartMs, dayEndMs, workStartMs, workEndMs });
     const px = (ms) => Math.round((ms - fromMs) / 6e4 * PXMIN);
-    const grid = h("div", { class: "tg-grid", style: { height: `${px(toMs)}px` } });
+    const grid = h("div", { class: "tg-grid lg-on", style: { height: `${px(toMs)}px` } });
+    grid.append(logLane({ logs, fromMs, toMs, px, now, past: isToday ? now : dk < S.today ? toMs : fromMs }));
     for (const m of ts.hourMarks(fromMs, toMs, dayStartMs)) grid.append(h("span", { class: "tg-h", style: { top: `${px(m)}px` }, text: z.hhmm(m) }), h("i", { class: "tg-hl", style: { top: `${px(m)}px` } }));
     const gapFrom = Math.max(fromMs, workStartMs, isToday ? now : -Infinity), gapTo = Math.min(toMs, workEndMs);
     if (gapTo > gapFrom) for (const g of ts.freeGaps(items, { fromMs: gapFrom, toMs: gapTo })) {
@@ -301,7 +304,7 @@ export function initMine(P) {
       const tall = x.height >= 34;
       const when = `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`;
       grid.append(h("div", { class: ["tg-blk", x.card ? "card" : "", x.blk ? "blk" : "", x.prev ? "prev" : "", x.done ? "done" : "", x.endMs <= now ? "past" : "", tall ? "" : "short"].join(" "),
-        style: { "--c": x.color, top: `${x.top}px`, height: `${x.height - 2}px`, left: `calc(${x.lane} * 100% / ${x.lanes})`, width: `calc(100% / ${x.lanes} - 2px)` },
+        style: { "--c": x.color, top: `${x.top}px`, height: `${x.height - 2}px`, left: `calc(${x.lane} * (100% - var(--lg, 0px)) / ${x.lanes})`, width: `calc((100% - var(--lg, 0px)) / ${x.lanes} - 2px)` },
         title: `${x.title} · ${when}${x.prev ? " · Vorschlag" : ""}`, ...(x.card ? openOn(x.card.id) : {}) },
       h("span", { class: "nm" }, x.title, x.prev ? h("small", { text: "Vorschlag" }) : null), tall ? h("span", { class: "tm", text: when }) : null));
     }
@@ -313,6 +316,120 @@ export function initMine(P) {
       grid);
   }
 
+  // ---------- Logbuch: erfasste Zeit als schmale Spur rechts im Zeitstrahl ----------
+  // Regeln: Pausen unter 10 Min. verschmelzen, Einträge nur in der Vergangenheit, vergessene Arbeit per Ziehen
+  // nachtragen (mit Kartensuche), Rechtsklick „Anderer Karte zuweisen“, vergessenen Timer kürzen. Alles mit Rückgängig.
+  const logToast = (msg, before) => toast(msg, () => { for (const [id, pt] of before) P.patchCard(id, pt); });
+  const snapshot = (...ids) => ids.map((id) => [id, { timeLog: P.card(id)?.timeLog || [], runningSince: P.card(id)?.runningSince || null }]);
+  const logApply = (patches, msg) => { const before = snapshot(...patches.map((x) => x.id)); for (const x of patches) P.patchCard(x.id, x.patch); logToast(msg, before); };
+  const spanText = (a, b) => `${z.hhmm(a)} – ${z.hhmm(b)} · ${durText(Math.max(1, Math.round((b - a) / 6e4)))}`;
+
+  /** Kartensuche im Aufklappfeld: Tippen filtert, Enter oder Klick wählt. */
+  function pickCard(anchor, title, onPick, { exclude = null, onClose = null } = {}) {
+    let picked = false;
+    popover(anchor, (box, close) => {
+      box.classList.add("lg-pick");
+      const list = h("div", { class: "lg-hits", id: "lg-treffer", role: "listbox" });
+      const hits = (q) => {
+        const s = q.trim().toLowerCase();
+        return P.cards().filter((c) => c.id !== exclude && (!s || (c.title || "").toLowerCase().includes(s)))
+          .sort((a, b) => a.done - b.done || (b.myDay === S.today) - (a.myDay === S.today) || k.byOrder(a, b)).slice(0, 8);
+      };
+      const choose = (c) => { picked = true; close(); onPick(c); };
+      const draw = () => {
+        list.textContent = "";
+        const xs = hits(input.value);
+        for (const c of xs) list.append(h("button", { type: "button", class: "pop-item", role: "option", data: { id: c.id }, onclick: () => choose(c) },
+          h("i", { class: "pdot", style: { "--c": P.plan(c.plan)?.color || "var(--acc)" } }), h("span", { text: c.title || "(Ohne Titel)" }), c.done ? h("small", { text: "erledigt" }) : null));
+        if (!xs.length) list.append(h("p", { class: "info", text: "Keine Karte gefunden." }));
+      };
+      const input = h("input", { type: "search", id: "lg-such", placeholder: "Karte suchen …", "aria-label": "Karte suchen", autocomplete: "off", autofocus: true,
+        oninput: draw, onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); const c = hits(input.value)[0]; if (c) choose(c); } } });
+      box.append(h("b", { class: "lg-pick-t", text: title }), input, list);
+      draw();
+    }, { onClose: () => { if (!picked) onClose?.(); } });
+  }
+
+  function logLane({ logs, fromMs, toMs, px, now, past }) {
+    const lane = h("div", { class: "tg-log", id: "tag-logbuch", "aria-label": "Logbuch: erfasste Zeit",
+      title: "Logbuch: erfasste Zeit. In der Vergangenheit ziehen trägt vergessene Arbeit nach." }, h("span", { class: "lg-head", text: "Logbuch" }));
+    if (past < toMs) lane.append(h("i", { class: "lg-future", style: { top: `${px(Math.max(past, fromMs))}px` }, title: "Nur die Vergangenheit lässt sich nachtragen" }));
+    for (const x of logs) {
+      const c = P.card(x.id);
+      const top = px(Math.max(x.start, fromMs)), hgt = Math.max(6, px(Math.min(x.end, toMs)) - top);
+      lane.append(h("div", { class: "lg-blk" + (x.running ? " run" : ""), tabindex: "0", data: { id: x.id, i: String(x.i) }, style: { "--c": P.plan(c.plan)?.color || "var(--acc)", top: `${top}px`, height: `${hgt}px` },
+        title: `${c.title || "(Ohne Titel)"} · ${spanText(x.start, x.end)}${x.running ? " · läuft" : ""}\nZiehen verschiebt, unterer Rand ändert das Ende, Rechtsklick: Anderer Karte zuweisen`,
+        onkeydown: (ev) => { if (ev.key === "Enter") P.openCard(x.id); } },
+      hgt >= 18 ? h("span", { class: "nm", text: c.title || "(Ohne Titel)" }) : null, h("i", { class: "lg-end", "aria-hidden": "true" })));
+    }
+    const msAt = (y) => fromMs + (y - lane.getBoundingClientRect().top) / PXMIN * 6e4;
+    lane.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const blk = ev.target.closest(".lg-blk");
+      const mode = ev.target.closest(".lg-end") ? "end" : blk ? "move" : "new";
+      const t0 = msAt(ev.clientY), y0 = ev.clientY;
+      if (mode === "new" && t0 >= Math.min(past, Date.now())) return;
+      ev.preventDefault();
+      const x = blk && logs.find((l) => l.id === blk.dataset.id && String(l.i) === blk.dataset.i);
+      const top0 = blk ? parseFloat(blk.style.top) : 0, h0 = blk ? parseFloat(blk.style.height) : 0;
+      const ghost = mode === "new" ? h("div", { class: "lg-blk ghost", style: { top: `${px(t0)}px`, height: "6px" } }) : null;
+      if (ghost) lane.append(ghost);
+      lane.setPointerCapture(ev.pointerId);
+      const limit = Math.min(Date.now(), toMs), limitPx = px(limit);
+      const onMove = (e2) => {
+        const dy = e2.clientY - y0;
+        if (mode === "move" && !x.running) blk.style.top = `${Math.min(top0 + dy, limitPx - h0)}px`;
+        else if (mode === "end") blk.style.height = `${Math.max(6, Math.min(h0 + dy, limitPx - top0))}px`;
+        else if (ghost) { const a = Math.min(e2.clientY, y0), b = Math.max(e2.clientY, y0); const ta = msAt(a), tb = Math.min(msAt(b), limit);
+          ghost.style.top = `${px(ta)}px`; ghost.style.height = `${Math.max(6, px(tb) - px(ta))}px`; ghost.textContent = tb > ta ? spanText(lg.snapMs(ta), lg.snapMs(tb)) : ""; }
+      };
+      const onUp = (e2) => {
+        lane.removeEventListener("pointermove", onMove); lane.removeEventListener("pointerup", onUp); lane.removeEventListener("pointercancel", onUp);
+        const dy = e2.clientY - y0, nowMs = Date.now();
+        if (e2.type === "pointercancel") { ghost?.remove(); P.renderBody(); return; }
+        if (mode !== "new" && Math.abs(dy) < 4) { P.renderBody(); P.openCard(x.id); return; }
+        if (mode === "new") {
+          let a = lg.snapMs(Math.min(t0, msAt(e2.clientY))), b = lg.snapMs(Math.max(t0, msAt(e2.clientY)));
+          if (b - a < 15 * 6e4) b = a + 30 * 6e4; // ein Klick trägt eine halbe Stunde nach
+          const r = lg.clampPast(a, Math.min(b, limit), nowMs);
+          ghost.style.top = `${px(r.start)}px`; ghost.style.height = `${px(r.end) - px(r.start)}px`; ghost.textContent = spanText(r.start, r.end);
+          pickCard(ghost, `Nachtragen ${spanText(r.start, r.end)}`, (c) => {
+            logApply([{ id: c.id, patch: { timeLog: lg.addEntry(P.card(c.id).timeLog, r.start, r.end, Date.now()) } }], `Nachgetragen: ${durText(Math.round((r.end - r.start) / 6e4))} · ${c.title || "(Ohne Titel)"}`);
+          }, { onClose: () => ghost.remove() });
+          return;
+        }
+        const c = P.card(x.id), dMs = lg.snapMs(dy / PXMIN * 6e4);
+        if (!c || !dMs) { P.renderBody(); return; }
+        if (mode === "end" && x.running) logApply([{ id: c.id, patch: lg.shortenRunning(c, lg.snapMs(x.end + dMs), nowMs) }], "Timer gekürzt und gestoppt");
+        else if (mode === "end") logApply([{ id: c.id, patch: { timeLog: lg.setEntryEnd(c.timeLog, x.i, x.end + dMs, nowMs) } }], "Ende geändert");
+        else if (!x.running) logApply([{ id: c.id, patch: { timeLog: lg.moveEntry(c.timeLog, x.i, dMs, nowMs) } }], "Eintrag verschoben");
+        else P.renderBody();
+      };
+      lane.addEventListener("pointermove", onMove); lane.addEventListener("pointerup", onUp); lane.addEventListener("pointercancel", onUp);
+    });
+    return lane;
+  }
+
+  /** Rechtsklick auf einen Logbuch-Eintrag (über menuAt in board.js). */
+  P.logMenu = (el) => {
+    const c = P.card(el.dataset.id), i = Number(el.dataset.i), running = i < 0;
+    if (!c) return null;
+    const anchor = () => (el.isConnected ? el : document.getElementById("tag-logbuch") || document.body);
+    const moveTo = (to) => {
+      if (running) {
+        if (to.done) { toast("Eine erledigte Karte bekommt keinen laufenden Timer."); return; }
+        logApply([{ id: c.id, patch: { runningSince: null } }, { id: to.id, patch: { runningSince: c.runningSince } }], `Timer läuft jetzt für „${to.title || "(Ohne Titel)"}“`);
+      } else logApply(lg.reassign(P.card(c.id), i, P.card(to.id)), `Zugewiesen: ${to.title || "(Ohne Titel)"}`);
+    };
+    return [
+      { titel: "Anderer Karte zuweisen …", symbol: "karte", ausfuehren: () => pickCard(anchor(), "Eintrag zuweisen an", moveTo, { exclude: c.id }) },
+      { titel: "Karte öffnen", symbol: "bearbeiten", ausfuehren: () => P.openCard(c.id) },
+      "-",
+      running ? { titel: "Timer stoppen", symbol: "uhr", ausfuehren: () => P.toggleTimer(c.id) }
+        : { titel: "Eintrag löschen", symbol: "loeschen", gefahr: true, ausfuehren: () => logApply([{ id: c.id, patch: { timeLog: lg.takeEntry(c.timeLog, i).log } }], "Eintrag gelöscht") },
+    ];
+  };
+
   /** „Jetzt dran“: eine Karte groß mit Uhr, Start/Stopp, Fertig und Später. */
   function hero(item, n, cardBlocks, now) {
     const c = item && P.card(item.id);
@@ -323,7 +440,12 @@ export function initMine(P) {
     const kopf = item.kind === "jetzt" ? `Jetzt dran · bis ${z.hhmm(item.untilMs)}` : item.kind === "laeuft" ? "Jetzt dran" : item.kind === "first" ? "Als Erstes" + ab : "Als Nächstes" + ab;
     const run = k.runningCard([c]) ? c.runningSince : null;
     const prio = k.PRIOS[c.prio] || "";
+    const fg = run ? lg.forgotten(c, now) : null; // Timer läuft verdächtig lange
     return h("section", { class: "day-hero", id: "tag-hero", style: { "--c": pl?.color || "var(--acc)" }, data: { id: c.id } },
+      fg ? h("div", { class: "hero-warn", id: "tag-hero-vergessen", role: "status" },
+        h("span", { text: `Der Timer läuft seit ${durText(fg.min)}. Vergessen?` }),
+        h("button", { type: "button", class: "btn", id: "tag-hero-kuerzen", title: "Den Lauf beim geplanten Ende stoppen. Genauer: im Logbuch den unteren Rand ziehen.",
+          onclick: () => logApply([{ id: c.id, patch: lg.shortenRunning(P.card(c.id), fg.suggestEnd, Date.now()) }], `Timer auf ${z.hhmm(fg.suggestEnd)} gekürzt`) }, `Bei ${z.hhmm(fg.suggestEnd)} beenden`)) : null,
       h("div", { class: "hero-k", text: kopf }),
       h("h3", {}, h("button", { type: "button", class: "hero-t", onclick: () => P.openCard(c.id), title: "Karte öffnen" }, c.title || "(Ohne Titel)")),
       h("div", { class: "hero-row" },

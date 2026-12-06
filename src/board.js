@@ -5,6 +5,7 @@ import * as z from "./zeit.js";
 import * as p from "./planer.js";
 import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
+import * as lg from "./logbuch.js";
 import { openStore } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
@@ -123,7 +124,8 @@ export function initPlaner(ctx) {
     return n;
   };
   /** Timer der Karte starten oder stoppen; ein anderer laufender Timer wird dabei beendet. */
-  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch); };
+  // Logbuch-Regel: beim Stoppen verschmelzen Pausen unter 10 Min. mit dem vorigen Eintrag
+  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch.timeLog ? { ...x.patch, timeLog: lg.mergeLog(x.patch.timeLog) } : x.patch); };
   P.timerBtn = (card, size = 14) => {
     const run = k.runningCard([card]) ? card.runningSince : null;
     if (card.done && !run) return null;
@@ -994,6 +996,8 @@ export function initPlaner(ctx) {
   }
   /** Rechtsklick im Planer oder auf eine Fälligkeitsmarke: Einträge oder null. */
   function menuAt(target) {
+    const logN = target.closest(".lg-blk[data-id]");
+    if (logN && P.logMenu) return P.logMenu(logN);
     const cardN = target.closest(".kcard[data-id], .mrow[data-id], .zchip[data-id], .zitem[data-id], tr[data-id], [data-card]");
     if (cardN) return cardMenu(cardN.dataset.id || cardN.dataset.card);
     const col = target.closest(".bcol[data-g]");
