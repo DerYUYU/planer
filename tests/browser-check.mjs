@@ -1155,35 +1155,83 @@ try {
 
   // ---------- Planer-Postfach und Sicherung (Bauplan v2, Paket 2) ----------
   {
+    const pfBox = () => evalJs("(() => { const q = (id) => document.getElementById(id); return JSON.stringify({ stand: q('st-postfach-stand')?.textContent || '', knopf: q('st-postfach-jetzt')?.textContent || '', problem: q('st-postfach-problem')?.textContent || '', hinweis: q('st-postfach-hinweis')?.textContent || '', fehler: [...document.querySelectorAll('#st-postfach-fehler li')].map((li) => li.textContent), an: q('st-postfach-an')?.checked ?? null, bilder: document.querySelectorAll('#st-postfach-box img, #st-postfach-box script').length, leer: /null|undefined/.test(q('st-postfach-box')?.textContent || '') }); })()").then(JSON.parse);
+    const pfZeigen = async (name) => { await evalJs("document.getElementById('st-postfach').scrollIntoView()"); await wait(150); await shot(name); };
+    // ohne das Label in Gmail: geprüft, mit Hinweis
+    await evalJs("document.getElementById('b-settings').click()"); await wait(400);
+    let pfUi = await pfBox();
+    ok("Postfach: ohne Label in Gmail steht ein Hinweis, kein Fehler", /^Postfach: zuletzt geprüft \d\d:\d\d, 0 übernommen, 0 Fehler$/.test(pfUi.stand) && pfUi.hinweis === "Das Label „Planer/Eingang“ gibt es in Gmail noch nicht." && !pfUi.problem && pfUi.knopf === "Jetzt prüfen" && pfUi.an === true && !pfUi.leer, JSON.stringify(pfUi));
+    await pfZeigen("32-einstellungen-postfach-leer");
+    await evalJs("document.getElementById('st-close').click()"); await wait(200);
+
     const ziel = JSON.parse(await evalJs("JSON.stringify((window.__db.docs['data/users/pruefer/planer'].plans || [])[0] || null)"));
     const auftrag = (kennung, x = {}) => ({ betreff: `[planer-postfach] ${kennung}`, text: JSON.stringify({ version: 1, kennung, aktion: "karte_anlegen", plan: ziel?.id, spalte: ziel?.buckets?.[0]?.name, titel: "Postfach-Karte " + kennung, notiz: "aus dem Postfach", faellig: null, prio: 3, links: [{ title: "Anzeige", url: "https://jobs.example/1" }], checkliste: ["Anzeige lesen"], ...x }) });
-    const mails = [auftrag("pruef:1"), auftrag("pruef:1"), auftrag("pruef:2", { links: [{ title: "unsicher", url: "http://jobs.example/2" }] })];
+    const boese = "pruef:<img src=x onerror=window.__xss=1>";
+    const mails = [auftrag("pruef:1"), auftrag("pruef:1"), auftrag("pruef:2", { links: [{ title: "unsicher", url: "http://jobs.example/2" }] }),
+      { ...auftrag("pruef:3"), von: "fremd@anders.example" }, auftrag(boese, { titel: "<b onmouseover=window.__xss=2>fett</b>", version: 2 })];
     await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mockPostfach = ${JSON.stringify(mails)};` });
     await send("Page.navigate", { url: `${base}/pruef.html${hell}` }); await wait(3500);
-    const pfInfo = JSON.parse(await evalJs(`JSON.stringify({ karten: Object.entries(window.__db.docs).filter(([k, d]) => k.includes('/tasks/') && String(d.postfachKennung || '').startsWith('pruef:')).map(([k, d]) => ({ id: k.split('/').pop(), ...d })), log: window.__postfach })`));
+    const pfStand = () => evalJs(`JSON.stringify({ karten: Object.entries(window.__db.docs).filter(([k, d]) => k.includes('/tasks/') && String(d.postfachKennung || '').startsWith('pruef:')).map(([k, d]) => ({ id: k.split('/').pop(), ...d })), log: window.__postfach, xss: window.__xss ?? null })`).then(JSON.parse);
+    let pfInfo = await pfStand();
     const k1 = pfInfo.karten.filter((c) => c.postfachKennung === "pruef:1");
     ok("Postfach: gültiger Auftrag wird genau eine Karte (zwei gleiche Mails)", pfInfo.karten.length === 1 && k1.length === 1 && k1[0].plan === ziel?.id && k1[0].bucket === ziel?.buckets?.[0]?.id && k1[0].prio === 3 && k1[0].links[0]?.url === "https://jobs.example/1" && k1[0].checklist[0]?.text === "Anzeige lesen", JSON.stringify(pfInfo.karten).slice(0, 300));
-    const trash = pfInfo.log.filter((w) => w.tool === "trash_thread").map((w) => w.input.threadId).sort();
-    const fehler = pfInfo.log.filter((w) => w.tool === "label_thread");
-    ok("Postfach: beide gültigen Mails im Papierkorb, die ungültige nicht", trash.join() === "pf1,pf2", trash.join());
-    ok("Postfach: ungültige Mail bekommt das neu angelegte Label Planer/Fehler", pfInfo.log.some((w) => w.tool === "create_label" && w.input.displayName === "Planer/Fehler") && fehler.length === 1 && fehler[0].input.threadId === "pf3", JSON.stringify(fehler));
+    const trash = () => pfInfo.log.filter((w) => w.tool === "trash_thread").map((w) => w.input.threadId).sort().join();
+    const fehler = pfInfo.log.filter((w) => w.tool === "label_thread").map((w) => w.input.threadId).sort().join();
+    ok("Postfach: beide gültigen Mails im Papierkorb, die ungültigen nicht", trash() === "pf1,pf2", trash());
+    ok("Postfach: ungültige Mails (http-Link, fremder Absender, falsche Version) bekommen das neu angelegte Label Planer/Fehler", pfInfo.log.filter((w) => w.tool === "create_label" && w.input.displayName === "Planer/Fehler").length === 1 && fehler === "pf3,pf4,pf5", fehler);
     ok("Postfach: keine Schreibaufrufe außerhalb des Postfachs", (await writes()) === "[]", (await writes()).slice(0, 200));
+    ok("Postfach: Hinweis auf die neue Karte", (await evalJs("document.getElementById('t-text')?.textContent || ''")).startsWith("Postfach: neue Karte „Postfach-Karte pruef:1“"));
     await evalJs("document.getElementById('b-settings').click()"); await wait(400);
-    const stText = await evalJs("document.getElementById('st-postfach-stand')?.textContent || ''");
-    ok("Postfach: Einstellungen zeigen Stand", /^Postfach: zuletzt geprüft \d\d:\d\d, 1 übernommen, 1 Fehler$/.test(stText), stText);
-    await evalJs("document.getElementById('st-postfach-stand')?.scrollIntoView()");
-    await shot("32-einstellungen-postfach");
+    pfUi = await pfBox();
+    ok("Postfach: Einstellungen zeigen Stand", /^Postfach: zuletzt geprüft \d\d:\d\d, 1 übernommen, 3 Fehler$/.test(pfUi.stand) && !pfUi.problem && !pfUi.hinweis && !pfUi.leer, JSON.stringify(pfUi));
+    const busy = await evalJs("new Promise((r) => { const b = document.getElementById('st-postfach-jetzt'); b.click(); setTimeout(() => { const n = document.getElementById('st-postfach-jetzt'); r(n.textContent + '|' + n.getAttribute('aria-busy')); }, 60); })"); await wait(900);
+    ok("Postfach: während der Prüfung zeigt der Knopf „Prüft …“", busy === "Prüft …|true" && (await pfBox()).knopf === "Jetzt prüfen", busy);
+    ok("Postfach: abgelehnte Aufträge stehen mit Grund in den Einstellungen", pfUi.fehler.length === 3 && pfUi.fehler.some((t) => t.startsWith("pruef:2: Links nur mit https://.")) && pfUi.fehler.some((t) => t.startsWith("[planer-postfach] pruef:3: Absender und Empfänger müssen dieselbe eigene Adresse sein.")), JSON.stringify(pfUi.fehler));
+    ok("Postfach: Text aus der Mail erscheint nur als Text (kein HTML, kein Skript)", pfUi.bilder === 0 && pfUi.fehler.some((t) => t.includes(boese)) && (await pfStand()).xss === null, JSON.stringify(pfUi.fehler));
+    await pfZeigen("32-einstellungen-postfach");
     await evalJs("document.getElementById('st-export').click()"); await wait(400);
     let dl = JSON.parse(await evalJs("JSON.stringify(window.__downloads)"));
     ok("Sicherung: Knopf speichert alle Karten als JSON", dl.length === 1 && /^planer-sicherung-\d{4}-\d\d-\d\d\.json$/.test(dl[0].filename) && JSON.parse(dl[0].text).cards.some((c) => c.postfachKennung === "pruef:1"), dl[0]?.filename);
+
+    // Rückzug: Gmail verweigert den Papierkorb. Die Karte entsteht, gefragt wird nur einmal, „Jetzt prüfen“ versucht es neu.
+    await evalJs(`window.__mockPostfachSperre = { trash_thread: "approval_required" }; window.__postfachLege(${JSON.stringify(auftrag("pruef:6"))}); window.__postfachLege(${JSON.stringify(auftrag("pruef:7"))})`);
+    await evalJs("document.getElementById('st-postfach-jetzt').focus(); document.getElementById('st-postfach-jetzt').click()"); await wait(1500);
+    pfUi = await pfBox(); pfInfo = await pfStand();
+    ok("Postfach: verweigert Gmail das Wegräumen, entstehen die Karten trotzdem und es wird nur einmal gefragt", pfInfo.karten.length === 3 && pfInfo.log.filter((w) => w.tool === "trash_thread").length === 3 && /^Postfach: zuletzt geprüft \d\d:\d\d, 3 übernommen, 3 Fehler$/.test(pfUi.stand), JSON.stringify(pfUi) + " " + trash());
+    ok("Postfach: der Rückzug wird einmal gemeldet", (await evalJs("document.getElementById('t-text')?.textContent || ''")).startsWith("Das Postfach braucht dich"), await evalJs("document.getElementById('t-text')?.textContent || ''"));
+    ok("Postfach: Hinweis auf den Rückzug mit dem Weg zurück", pfUi.problem === "Die Mail ließ sich nicht in den Papierkorb legen: die Zustimmung dafür fehlt. Die Karten sind angelegt, die Mails bleiben im Label „Planer/Eingang“ liegen. Der Planer versucht es erst beim nächsten Öffnen oder mit „Jetzt prüfen“ wieder.", pfUi.problem);
+    ok("Postfach: der Knopf behält den Fokus", (await evalJs("document.activeElement?.id")) === "st-postfach-jetzt");
+    await pfZeigen("32-einstellungen-postfach-rueckzug");
+    await evalJs("window.__mockPostfachSperre = {}; document.getElementById('st-postfach-jetzt').click()"); await wait(1500);
+    pfUi = await pfBox(); pfInfo = await pfStand();
+    ok("Postfach: „Jetzt prüfen“ räumt nach der Freigabe weg, ohne neue Karten", pfInfo.karten.length === 3 && trash() === "pf1,pf2,pf6,pf7,pf7" && !pfUi.problem && /3 übernommen, 3 Fehler$/.test(pfUi.stand), JSON.stringify(pfUi) + " " + trash());
+
+    // auf diesem Gerät abschalten und wieder einschalten
+    await evalJs("document.getElementById('st-postfach-an').click()"); await wait(300);
+    pfUi = await pfBox();
+    ok("Postfach: abgeschaltet zeigt „aus“, ohne Knopf, gemerkt im Browser", pfUi.stand === "Postfach: aus, auf diesem Gerät abgeschaltet." && pfUi.knopf === "" && pfUi.an === false && pfUi.fehler.length === 0 && JSON.parse(await evalJs("localStorage.getItem('planer.v1')")).postfachAus === true, JSON.stringify(pfUi));
+    await pfZeigen("32-einstellungen-postfach-aus");
+    await evalJs("document.getElementById('st-postfach-an').click()"); await wait(1800);
+    pfUi = await pfBox();
+    ok("Postfach: wieder eingeschaltet prüft es gleich", /^Postfach: zuletzt geprüft/.test(pfUi.stand) && pfUi.knopf === "Jetzt prüfen" && pfUi.an === true, JSON.stringify(pfUi));
     await evalJs("document.getElementById('st-close').click()"); await wait(200);
+
     await strgK(); await send("Input.insertText", { text: "json sichern" }); await wait(300);
     ok("Sicherung: Befehl „Alles als JSON sichern“ in der Befehlszeile", (await evalJs("document.querySelector('.pb-zeile[aria-selected=true]')?.textContent || ''")).includes("Alles als JSON sichern"));
     await enter(); await wait(500);
     dl = JSON.parse(await evalJs("JSON.stringify(window.__downloads)"));
     ok("Sicherung: Befehl speichert die Datei", dl.length === 2 && JSON.parse(dl[1].text).app === "planer-sicherung", String(dl.length));
+    await strgK(); await send("Input.insertText", { text: "postfach prüfen" }); await wait(300);
+    ok("Postfach: Befehl „Postfach jetzt prüfen“ in der Befehlszeile", (await evalJs("document.querySelector('.pb-zeile[aria-selected=true]')?.textContent || ''")).includes("Postfach jetzt prüfen"));
+    await enter(); await wait(1200);
+    ok("Postfach: der Befehl meldet das Ergebnis", (await evalJs("document.getElementById('t-text')?.textContent || ''")) === "Postfach geprüft: nichts Neues.", await evalJs("document.getElementById('t-text')?.textContent || ''"));
     await strgK(); await send("Input.insertText", { text: "Postfach-Karte" }); await wait(500);
     ok("Postfach: Karte ist im Planer (Suche in der Befehlszeile)", (await evalJs("[...document.querySelectorAll('.pb-gruppe')].some((g) => g.textContent.includes('Karten') && g.textContent.includes('Postfach-Karte pruef:1'))")) === true);
+    await evalJs("[...document.querySelectorAll('.pb-zeile')].find((z) => z.textContent.includes('Postfach-Karte pruef:1'))?.click()"); await wait(600);
+    const karte = JSON.parse(await evalJs("JSON.stringify({ herkunft: document.getElementById('k-postfach')?.textContent || '', links: [...document.querySelectorAll('dialog[open] a[href]')].map((a) => a.getAttribute('href')), titel: document.querySelector('dialog[open] #k-title')?.value ?? null })"));
+    ok("Postfach: die Karte nennt ihre Herkunft und verlinkt nur https", karte.herkunft === "Über das Postfach angelegt (pruef:1)." && karte.links.includes("https://jobs.example/1") && karte.links.every((u) => u.startsWith("https://")), JSON.stringify(karte));
+    await shot("32-postfach-karte");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(400);
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(250);
   }
 

@@ -63,6 +63,7 @@
   const md = { fromCache: false, hasPendingWrites: false };
   const docRef = (path) => ({
     onSnapshot: (cb) => listen(() => cb({ exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md })),
+    async get() { return { exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md }; },
     async set(v) { await new Promise((r) => setTimeout(r, 10)); store.docs[path] = clone(v); persist(); fire(); },
     async delete() { delete store.docs[path]; persist(); fire(); },
     collection: (name) => colRef(path + "/" + name),
@@ -79,9 +80,11 @@
     { id: "g2", from: "Newsletter Bohne <news@bohne.example>", subject: "Neue Sorten im Dezember", text: "Jetzt probieren.", t: Date.now() - 30 * 3600e3, labels: ["INBOX"] },
   ];
   const gmsg = (m, full) => ({ id: m.id + "m", threadId: m.id, sender: m.from.match(/<(.+)>/)[1], toRecipients: [ICH], ccRecipients: [], addressDisplayNames: [{ displayName: m.from.split(" <")[0], emailAddress: m.from.match(/<(.+)>/)[1] }], labelIds: m.labels, viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id, date: new Date(m.t).toISOString(), internalDate: String(m.t), subject: m.subject, snippet: m.text.slice(0, 80), ...(full ? { plaintextBody: m.text, ...(m.id === "g1" ? { attachments: [{ id: "a1", filename: "Angebot.pdf", mimeType: "application/pdf", partId: "1" }] } : {}) } : {}) });
-  // Planer-Postfach (window.__mockPostfach: [{betreff, text}]): eigene Verläufe im Label „Planer/Eingang“,
-  // Aufrufe dafür landen in window.__postfach statt in window.__writes
+  // Planer-Postfach (window.__mockPostfach: [{betreff, text, von?, an?}]): eigene Verläufe im Label „Planer/Eingang“,
+  // Aufrufe dafür landen in window.__postfach statt in window.__writes.
+  // window.__mockPostfachSperre = {trash_thread: "approval_required"}: dieses Werkzeug lehnt mit dem Code ab.
   const PF = (window.__mockPostfach || []).map((m, i) => ({ id: "pf" + (i + 1), labels: ["Label_PE"], trash: false, ...m }));
+  window.__postfachLege = (m) => { PF.push({ id: "pf" + (PF.length + 1), labels: ["Label_PE"], trash: false, ...m }); return PF[PF.length - 1].id; }; // später eine weitere Mail einlegen
   const pfLabels = [{ labelId: "Label_PE", labelType: "USER", name: "Planer/Eingang" }];
   const pfLog = (window.__postfach = []);
   const pfCall = (tool, input) => (tool === "search_threads" && /label:planer-eingang/.test(input?.query || "")) || (input?.threadId && PF.some((t) => t.id === input.threadId)) || tool === "create_label";
@@ -90,7 +93,7 @@
     search_threads: (i) => /label:planer-eingang/.test(i?.query || "")
       ? { threads: PF.filter((t) => !t.trash && !t.labels.some((l) => pfName(l) === "Planer/Fehler")).map((t) => ({ id: t.id })) }
       : ({ threads: MAILS.map((m) => ({ id: m.id, messageCount: 1, messages: [gmsg(m, false)] })), resultCountEstimate: String(MAILS.length) }),
-    get_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) return { id: p.id, messageCount: 1, messages: [{ id: p.id + "m", threadId: p.id, subject: p.betreff, plaintextBody: p.text, internalDate: String(Date.now()), labelIds: p.labels }] };
+    get_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) return { id: p.id, messageCount: 1, messages: [{ id: p.id + "m", threadId: p.id, sender: p.von ?? ICH, toRecipients: p.an ?? [ICH], subject: p.betreff, plaintextBody: p.text, internalDate: String(Date.now()), labelIds: p.labels }] };
       const m = MAILS.find((x) => x.id === i.threadId); return { id: m.id, messageCount: 1, messages: [gmsg(m, true)], viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id }; },
     get_message: (i) => {
       const m = MAILS.find((x) => x.id + "m" === i.messageId);
@@ -109,7 +112,7 @@
   const mcp = {
     async callTool(server, tool, input) {
       (server === "Gmail" && pfCall(tool, input) ? pfLog : log).push({ server, tool, input }); await new Promise((r) => setTimeout(r, 50));
-      if (server === "Gmail") { const f = gmail[tool]; if (!f) throw { code: "not_in_manifest", message: tool }; return answer(f(input || {})); }
+      if (server === "Gmail") { const f = gmail[tool], nein = pfCall(tool, input) && window.__mockPostfachSperre?.[tool]; if (nein) throw { code: nein, message: tool }; if (!f) throw { code: "not_in_manifest", message: tool }; return answer(f(input || {})); }
       if (!tools[tool]) throw { code: "not_in_manifest", message: tool };
       return answer(tools[tool](input || {}));
     },
