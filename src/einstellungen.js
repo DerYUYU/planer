@@ -1,6 +1,7 @@
 // Einstellungen (Etappe 4): Darstellung, Kalender, Planen, Frames, App und Tastenkürzel.
 // Planen und Frames liegen im Artefakt-Speicher, die Darstellung zusätzlich im Browser.
 import { UI_SIZES } from "./planfilter.js";
+import { zeitText } from "./postfach.js";
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 export const KEYS = [
   ["Alt+1 Alt+2 Alt+3", "Kalender, Planer, Mail"], ["G", "Mail und zuletzt genutzter Bereich"], ["B", "Planer und Kalender wechseln"], ["T", "Heute"], ["D W M A", "Tag, Woche, Monat, Agenda"],
@@ -107,9 +108,10 @@ export function initSettings(P) {
       h("p", { class: "info", text: T.store?.kind === "db" ? "Karten, Pläne und diese Einstellungen sind privat in deinem Artefakt-Speicher gesichert." : T.note || "" }));
 
     // Postfach
-    sec("postfach", "Postfach",
-      h("p", { class: "info", id: "st-postfach-stand", text: P.postfachText() }),
-      h("p", { class: "info", text: "Automatische Läufe legen Karten als Mail in das Gmail-Label „Planer/Eingang“. Der Planer holt sie beim Öffnen und alle 5 Minuten ab und legt die Mail danach in den Papierkorb. Ungültige Aufträge bekommen das Label „Planer/Fehler“ und bleiben liegen." }));
+    const pf = h("div", { class: "k-sec-body", id: "st-postfach-box" });
+    fillPostfach(pf);
+    sec("postfach", "Postfach", pf,
+      h("p", { class: "info", text: "Automatische Läufe legen Karten als Mail in das Gmail-Label „Planer/Eingang“. Der Planer holt sie beim Öffnen und alle 5 Minuten ab, solange sein Fenster zu sehen ist, und legt die Mail danach in den Papierkorb. Ungültige Aufträge bekommen das Label „Planer/Fehler“ und bleiben liegen." }));
 
     // Datensicherung
     const fileIn = h("input", { type: "file", id: "st-import-file", accept: ".json,application/json", hidden: true, onchange: () => importFile(fileIn) });
@@ -124,6 +126,26 @@ export function initSettings(P) {
     sec("keys", "Tastenkürzel", h("dl", { class: "hint" }, KEYS.flatMap(([kk, d]) => [h("dt", {}, kk.split(" ").map((x) => h("kbd", { text: x }))), h("dd", { text: d })])));
     body.parentNode.scrollTop = keep;
   }
+
+  /** Stand des Postfachs. Wird bei jeder Änderung neu gefüllt, ohne die übrigen Einstellungen neu zu zeichnen. */
+  function fillPostfach(box) {
+    const s = P.postfachStand(), an = !!s && !s.aus;
+    const fokus = box.contains(document.activeElement) ? document.activeElement.id : "";
+    // replaceChildren würde aus null den Text „null“ machen, daher erst filtern
+    box.replaceChildren(...[
+      h("div", { class: "st-pf" },
+        h("p", { class: `st-pf-stand${an ? "" : " aus"}`, id: "st-postfach-stand", text: P.postfachText() }),
+        an ? h("button", { type: "button", class: "btn sm", id: "st-postfach-jetzt", "aria-busy": s.laeuft ? "true" : null, onclick: () => P.postfachPruefen() }, s.laeuft ? "Prüft …" : "Jetzt prüfen") : null),
+      an && s.problem ? h("p", { class: "info st-pf-bad", id: "st-postfach-problem", text: s.problem }) : null,
+      an && s.hinweis ? h("p", { class: "info", id: "st-postfach-hinweis", text: s.hinweis }) : null,
+      an && s.liste.length ? h("div", { class: "fld" }, h("span", { text: "Zuletzt abgelehnt (liegt in Gmail unter „Planer/Fehler“)" }),
+        h("ul", { class: "plist", id: "st-postfach-fehler" }, s.liste.slice(0, 5).map((x) => h("li", {}, h("span", { text: `${x.wer}: ${x.grund}` }), x.zeit ? h("small", { text: zeitText(x.zeit) }) : null)))) : null,
+      // nur Text aus der Mail: kommt allein über textContent in die Seite
+      s && P.postfachAn && T.store?.kind !== "memory" ? h("label", { class: "chk" }, h("input", { type: "checkbox", id: "st-postfach-an", checked: !ctx.pref.postfachAus, onchange: (ev) => P.postfachAn(ev.target.checked) }), "Aufträge auf diesem Gerät abholen") : null,
+    ].filter(Boolean));
+    if (fokus) document.getElementById(fokus)?.focus();
+  }
+  P.zeigePostfach = () => { const box = dlg?.querySelector("#st-postfach-box"); if (box) fillPostfach(box); };
 
   P.exportBackup = () => exportBackup();
   async function exportBackup() {

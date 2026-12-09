@@ -321,6 +321,11 @@ button{cursor:pointer}
 .dlg .rep-more select,.dlg .rep-more input[type=date]{width:auto;min-height:36px;padding:4px 8px}
 .kdlg.settings{width:min(720px,calc(100vw - 32px))}
 .st-cols{grid-template-columns:minmax(0,1fr)!important}
+.st-pf{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.st-pf-stand{flex:1;min-width:220px;margin:0;font-size:15px;font-weight:500;overflow-wrap:anywhere}
+.st-pf-stand.aus{color:var(--mute);font-weight:400}
+.st-pf-bad{color:var(--bad)}
+.st-pf .btn[aria-busy]{color:var(--mute)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .lab-list{display:grid;gap:2px;max-height:380px;overflow:auto}
 input.late{color:var(--bad);font-weight:600}

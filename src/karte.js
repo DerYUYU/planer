@@ -230,6 +230,7 @@ export function initCard(P) {
     );
     const src = card.source;
     if (src?.kind === "mail") side.append(h("hr", {}), h("p", { class: "info" }, "Aus einer Mail angelegt. ", typeof src.link === "string" && src.link.startsWith("https://") ? h("a", { href: src.link, target: "_blank", rel: "noopener noreferrer", text: "In Gmail öffnen" }) : null));
+    if (src?.kind === "postfach") side.append(h("hr", {}), h("p", { class: "info", id: "k-postfach", style: { "overflow-wrap": "anywhere" }, text: `Über das Postfach angelegt (${String(src.kennung ?? "").slice(0, 80)}).` }));
     side.append(h("p", { class: "info", text: `Angelegt ${card.createdAt ? new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: z.TZ }).format(new Date(card.createdAt)) : "früher"}${card.done && card.doneAt ? ", erledigt " + new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: z.TZ }).format(new Date(card.doneAt)) : ""}.` }));
 
     const cols = d.querySelector(".k-cols");
