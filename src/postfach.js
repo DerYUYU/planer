@@ -209,10 +209,18 @@ const mitFrist = (p, ms) => new Promise((ok, nein) => {
   Promise.resolve(p).then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); nein(e); });
 });
 
-/** Nur ein Fenster des Browsers prüft zur Zeit (Web Locks); ohne die Schnittstelle läuft es direkt. */
-const webSperre = (fn) => (globalThis.navigator?.locks?.request
-  ? globalThis.navigator.locks.request("planer-postfach", { ifAvailable: true }, (lock) => (lock ? fn() : null))
-  : fn());
+/**
+ * Nur ein Fenster des Browsers prüft zur Zeit (Web Locks). Ergebnis null: ein anderes Fenster prüft gerade.
+ * Ohne die Schnittstelle, oder wenn der Browser sie der eingebetteten Seite verweigert, läuft es direkt.
+ */
+export async function webSperre(fn, locks = globalThis.navigator?.locks) {
+  if (typeof locks?.request !== "function") return fn();
+  let dran = false;
+  try { return await locks.request("planer-postfach", { ifAvailable: true }, (lock) => { dran = true; return lock ? fn() : null; }); } catch (e) {
+    if (dran) throw e; // der Fehler kommt aus der Prüfung selbst
+    return fn();
+  }
+}
 
 /**
  * Postfach anlegen. deps:

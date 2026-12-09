@@ -638,6 +638,21 @@ test("Abholen: start prüft sofort, wenn bereit, und dann im Takt; stop hält an
 });
 
 // ---------- Speicher: Karte nur anlegen, wenn es sie noch nicht gibt ----------
+test("Sperre: verweigert der Browser die Web Locks, läuft die Prüfung trotzdem, aber nie doppelt", async () => {
+  let n = 0;
+  const fn = async () => { n++; return "lief"; };
+  assert.equal(await pf.webSperre(fn, null), "lief"); // keine Schnittstelle
+  assert.equal(await pf.webSperre(fn, { request: async () => { throw new DOMException("nein", "SecurityError"); } }), "lief"); // verweigert
+  assert.equal(await pf.webSperre(fn, { request: async (name, opt, cb) => { assert.deepEqual([name, opt], ["planer-postfach", { ifAvailable: true }]); return cb({}); } }), "lief"); // Sperre frei
+  assert.equal(n, 3);
+  assert.equal(await pf.webSperre(fn, { request: async (name, opt, cb) => cb(null) }), null); // ein anderes Fenster hält sie
+  assert.equal(n, 3);
+  // ein Fehler aus der Prüfung selbst wird nicht als „verweigert“ gelesen und die Prüfung nicht wiederholt
+  let m = 0;
+  await assert.rejects(pf.webSperre(async () => { m++; throw new Error("kaputt"); }, { request: async (name, opt, cb) => cb({}) }), /kaputt/);
+  assert.equal(m, 1);
+});
+
 test("Speicher: createTask überschreibt nie eine vorhandene Karte, auch wenn das Fenster sie noch nicht kennt", async () => {
   const docs = new Map();
   const doc = (id) => ({
