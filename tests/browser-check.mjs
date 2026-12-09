@@ -1153,6 +1153,40 @@ try {
     await evalJs("document.getElementById('fo-close').click()"); await wait(200);
   } else ok("Fokus: nächster Termin übersprungen, es ist kurz vor Mitternacht", true);
 
+  // ---------- Planer-Postfach und Sicherung (Bauplan v2, Paket 2) ----------
+  {
+    const ziel = JSON.parse(await evalJs("JSON.stringify((window.__db.docs['data/users/pruefer/planer'].plans || [])[0] || null)"));
+    const auftrag = (kennung, x = {}) => ({ betreff: `[planer-postfach] ${kennung}`, text: JSON.stringify({ version: 1, kennung, aktion: "karte_anlegen", plan: ziel?.id, spalte: ziel?.buckets?.[0]?.name, titel: "Postfach-Karte " + kennung, notiz: "aus dem Postfach", faellig: null, prio: 3, links: [{ title: "Anzeige", url: "https://jobs.example/1" }], checkliste: ["Anzeige lesen"], ...x }) });
+    const mails = [auftrag("pruef:1"), auftrag("pruef:1"), auftrag("pruef:2", { links: [{ title: "unsicher", url: "http://jobs.example/2" }] })];
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mockPostfach = ${JSON.stringify(mails)};` });
+    await send("Page.navigate", { url: `${base}/pruef.html${hell}` }); await wait(3500);
+    const pfInfo = JSON.parse(await evalJs(`JSON.stringify({ karten: Object.entries(window.__db.docs).filter(([k, d]) => k.includes('/tasks/') && String(d.postfachKennung || '').startsWith('pruef:')).map(([k, d]) => ({ id: k.split('/').pop(), ...d })), log: window.__postfach })`));
+    const k1 = pfInfo.karten.filter((c) => c.postfachKennung === "pruef:1");
+    ok("Postfach: gültiger Auftrag wird genau eine Karte (zwei gleiche Mails)", pfInfo.karten.length === 1 && k1.length === 1 && k1[0].plan === ziel?.id && k1[0].bucket === ziel?.buckets?.[0]?.id && k1[0].prio === 3 && k1[0].links[0]?.url === "https://jobs.example/1" && k1[0].checklist[0]?.text === "Anzeige lesen", JSON.stringify(pfInfo.karten).slice(0, 300));
+    const trash = pfInfo.log.filter((w) => w.tool === "trash_thread").map((w) => w.input.threadId).sort();
+    const fehler = pfInfo.log.filter((w) => w.tool === "label_thread");
+    ok("Postfach: beide gültigen Mails im Papierkorb, die ungültige nicht", trash.join() === "pf1,pf2", trash.join());
+    ok("Postfach: ungültige Mail bekommt das neu angelegte Label Planer/Fehler", pfInfo.log.some((w) => w.tool === "create_label" && w.input.displayName === "Planer/Fehler") && fehler.length === 1 && fehler[0].input.threadId === "pf3", JSON.stringify(fehler));
+    ok("Postfach: keine Schreibaufrufe außerhalb des Postfachs", (await writes()) === "[]", (await writes()).slice(0, 200));
+    await evalJs("document.getElementById('b-settings').click()"); await wait(400);
+    const stText = await evalJs("document.getElementById('st-postfach-stand')?.textContent || ''");
+    ok("Postfach: Einstellungen zeigen Stand", /^Postfach: zuletzt geprüft \d\d:\d\d, 1 übernommen, 1 Fehler$/.test(stText), stText);
+    await evalJs("document.getElementById('st-postfach-stand')?.scrollIntoView()");
+    await shot("32-einstellungen-postfach");
+    await evalJs("document.getElementById('st-export').click()"); await wait(400);
+    let dl = JSON.parse(await evalJs("JSON.stringify(window.__downloads)"));
+    ok("Sicherung: Knopf speichert alle Karten als JSON", dl.length === 1 && /^planer-sicherung-\d{4}-\d\d-\d\d\.json$/.test(dl[0].filename) && JSON.parse(dl[0].text).cards.some((c) => c.postfachKennung === "pruef:1"), dl[0]?.filename);
+    await evalJs("document.getElementById('st-close').click()"); await wait(200);
+    await strgK(); await send("Input.insertText", { text: "json sichern" }); await wait(300);
+    ok("Sicherung: Befehl „Alles als JSON sichern“ in der Befehlszeile", (await evalJs("document.querySelector('.pb-zeile[aria-selected=true]')?.textContent || ''")).includes("Alles als JSON sichern"));
+    await enter(); await wait(500);
+    dl = JSON.parse(await evalJs("JSON.stringify(window.__downloads)"));
+    ok("Sicherung: Befehl speichert die Datei", dl.length === 2 && JSON.parse(dl[1].text).app === "planer-sicherung", String(dl.length));
+    await strgK(); await send("Input.insertText", { text: "Postfach-Karte" }); await wait(500);
+    ok("Postfach: Karte ist im Planer (Suche in der Befehlszeile)", (await evalJs("[...document.querySelectorAll('.pb-gruppe')].some((g) => g.textContent.includes('Karten') && g.textContent.includes('Postfach-Karte pruef:1'))")) === true);
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await wait(250);
+  }
+
   const errs = errors.filter((x) => !String(x).includes("favicon.ico"));
   ok("Keine Fehler in der Konsole", errs.length === 0, errs.join(" || ").slice(0, 600));
 } catch (e) {

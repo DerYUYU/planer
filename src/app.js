@@ -2029,6 +2029,7 @@ async function boot() {
     return;
   }
   S.mcp = mcp;
+  planer?.startePostfach?.((tool, input) => mcp.callTool("Gmail", tool, input));
   if (start === "mail") setArea("mail");
   await loadCals(false);
 }

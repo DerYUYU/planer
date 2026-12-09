@@ -45,6 +45,7 @@ A Gmail-style inbox with category tabs, colored labels, search and a reader. You
 - **Claude artifact.** Planer runs as an artifact on claude.ai and can also be installed as a desktop app. It has no server of its own and no build step: `index.html` plus plain ES modules in `src/`.
 - **Google Calendar and Gmail** are reached through the claude.ai connectors (`mcp`). Planer reads and writes events and mail only through these connectors.
 - **Your data.** Plans, cards and settings are stored privately in the artifact's storage (`db`, under `data/users/<id>/planer`). Without storage, they live only in memory until the page is closed.
+- **Planner inbox.** Automated jobs cannot write to the artifact's storage, so they drop card requests as mails (one JSON object each) into the Gmail label `Planer/Eingang`. Planer picks them up on start and every 5 minutes, checks them strictly, creates the card and then moves the mail to the trash; invalid requests get the label `Planer/Fehler` and stay. Existing cards are never changed (`src/postfach.js`).
 - **Pure logic, separate from the DOM.** Time zones, the calendar grid, scheduling, cards, weekly goals, the My Day timeline, the time board, mail and command parsing are plain functions in `src/*.js` with Node tests.
 
 ## Project layout
@@ -56,6 +57,7 @@ A Gmail-style inbox with category tabs, colored labels, search and a reader. You
 | `src/board.js`, `src/karte.js`, `src/ansichten.js`, `src/karten.js` | Plans, board, card details, views, card logic |
 | `src/meintag.js`, `src/tagstrahl.js`, `src/zeitboard.js` | My Day, My Tasks, overview |
 | `src/planer.js`, `src/speicher.js` | Scheduling and storage |
+| `src/postfach.js` | Planner inbox: card requests from Gmail |
 | `src/befehle/` | Command bar and context menus |
 | `src/mail/` | Mail module (loaded on first use) |
 | `tests/` | Node tests, browser check, screenshot script |

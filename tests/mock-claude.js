@@ -79,9 +79,19 @@
     { id: "g2", from: "Newsletter Bohne <news@bohne.example>", subject: "Neue Sorten im Dezember", text: "Jetzt probieren.", t: Date.now() - 30 * 3600e3, labels: ["INBOX"] },
   ];
   const gmsg = (m, full) => ({ id: m.id + "m", threadId: m.id, sender: m.from.match(/<(.+)>/)[1], toRecipients: [ICH], ccRecipients: [], addressDisplayNames: [{ displayName: m.from.split(" <")[0], emailAddress: m.from.match(/<(.+)>/)[1] }], labelIds: m.labels, viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id, date: new Date(m.t).toISOString(), internalDate: String(m.t), subject: m.subject, snippet: m.text.slice(0, 80), ...(full ? { plaintextBody: m.text, ...(m.id === "g1" ? { attachments: [{ id: "a1", filename: "Angebot.pdf", mimeType: "application/pdf", partId: "1" }] } : {}) } : {}) });
+  // Planer-Postfach (window.__mockPostfach: [{betreff, text}]): eigene Verläufe im Label „Planer/Eingang“,
+  // Aufrufe dafür landen in window.__postfach statt in window.__writes
+  const PF = (window.__mockPostfach || []).map((m, i) => ({ id: "pf" + (i + 1), labels: ["Label_PE"], trash: false, ...m }));
+  const pfLabels = [{ labelId: "Label_PE", labelType: "USER", name: "Planer/Eingang" }];
+  const pfLog = (window.__postfach = []);
+  const pfCall = (tool, input) => (tool === "search_threads" && /label:planer-eingang/.test(input?.query || "")) || (input?.threadId && PF.some((t) => t.id === input.threadId)) || tool === "create_label";
+  const pfName = (id) => pfLabels.find((l) => l.labelId === id)?.name;
   const gmail = {
-    search_threads: () => ({ threads: MAILS.map((m) => ({ id: m.id, messageCount: 1, messages: [gmsg(m, false)] })), resultCountEstimate: String(MAILS.length) }),
-    get_thread: (i) => { const m = MAILS.find((x) => x.id === i.threadId); return { id: m.id, messageCount: 1, messages: [gmsg(m, true)], viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id }; },
+    search_threads: (i) => /label:planer-eingang/.test(i?.query || "")
+      ? { threads: PF.filter((t) => !t.trash && !t.labels.some((l) => pfName(l) === "Planer/Fehler")).map((t) => ({ id: t.id })) }
+      : ({ threads: MAILS.map((m) => ({ id: m.id, messageCount: 1, messages: [gmsg(m, false)] })), resultCountEstimate: String(MAILS.length) }),
+    get_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) return { id: p.id, messageCount: 1, messages: [{ id: p.id + "m", threadId: p.id, subject: p.betreff, plaintextBody: p.text, internalDate: String(Date.now()), labelIds: p.labels }] };
+      const m = MAILS.find((x) => x.id === i.threadId); return { id: m.id, messageCount: 1, messages: [gmsg(m, true)], viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id }; },
     get_message: (i) => {
       const m = MAILS.find((x) => x.id + "m" === i.messageId);
       if (i.messageFormat !== "RAW") return gmsg(m, true);
@@ -90,13 +100,15 @@
         'Content-Type: application/pdf; name="Angebot.pdf"', 'Content-Disposition: attachment; filename="Angebot.pdf"', "Content-Transfer-Encoding: base64", "", btoa("%PDF-ausgedacht"), "--b--", ""].join(N);
       return { id: m.id + "m", raw: btoa(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") };
     },
-    list_labels: () => ({ labels: [{ labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" }, ...["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES"].map((id) => ({ labelId: id, labelType: "SYSTEM", name: id, threadsTotal: 3, threadsUnread: 1 })), { labelId: "Label_1", labelType: "USER", name: "Bewerbung", color: { backgroundColor: "#a479e2", textColor: "#ffffff" } }] }),
+    list_labels: () => ({ labels: [{ labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" }, ...["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES"].map((id) => ({ labelId: id, labelType: "SYSTEM", name: id, threadsTotal: 3, threadsUnread: 1 })), { labelId: "Label_1", labelType: "USER", name: "Bewerbung", color: { backgroundColor: "#a479e2", textColor: "#ffffff" } }, ...(PF.length ? pfLabels : [])] }),
     list_drafts: () => ({}),
-    label_thread: () => ({}), unlabel_thread: () => ({}),
+    label_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) p.labels.push(...i.labelIds); return {}; }, unlabel_thread: () => ({}),
+    trash_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) p.trash = true; return {}; },
+    create_label: (i) => { const l = { labelId: "Label_PF" + pfLabels.length, labelType: "USER", name: i.displayName }; pfLabels.push(l); return l; },
   };
   const mcp = {
     async callTool(server, tool, input) {
-      log.push({ server, tool, input }); await new Promise((r) => setTimeout(r, 50));
+      (server === "Gmail" && pfCall(tool, input) ? pfLog : log).push({ server, tool, input }); await new Promise((r) => setTimeout(r, 50));
       if (server === "Gmail") { const f = gmail[tool]; if (!f) throw { code: "not_in_manifest", message: tool }; return answer(f(input || {})); }
       if (!tools[tool]) throw { code: "not_in_manifest", message: tool };
       return answer(tools[tool](input || {}));
@@ -110,6 +122,9 @@
     async invalidate() { for (const w of watchers) w.handler({ type: "data", result: answer(w.src[w.tool](w.input)) }); },
   };
   const desk = { install: { state: async () => "available", request: async () => "installed" } };
-  const caps = { mcp, desktop: desk, db: { doc: docRef }, user: { id: async () => "pruefer" } };
+  // Datei speichern (downloads): merkt sich Name und Inhalt in window.__downloads
+  const dls = (window.__downloads = []);
+  const downloads = { async save({ filename, data }) { dls.push({ filename, text: await data.text() }); } };
+  const caps = { mcp, desktop: desk, db: { doc: docRef }, user: { id: async () => "pruefer" }, downloads };
   window.claude = { use: async (name) => caps[name] ?? null };
 })();

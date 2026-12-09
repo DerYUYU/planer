@@ -106,6 +106,11 @@ export function initSettings(P) {
       app,
       h("p", { class: "info", text: T.store?.kind === "db" ? "Karten, Pläne und diese Einstellungen sind privat in deinem Artefakt-Speicher gesichert." : T.note || "" }));
 
+    // Postfach
+    sec("postfach", "Postfach",
+      h("p", { class: "info", id: "st-postfach-stand", text: P.postfachText() }),
+      h("p", { class: "info", text: "Automatische Läufe legen Karten als Mail in das Gmail-Label „Planer/Eingang“. Der Planer holt sie beim Öffnen und alle 5 Minuten ab und legt die Mail danach in den Papierkorb. Ungültige Aufträge bekommen das Label „Planer/Fehler“ und bleiben liegen." }));
+
     // Datensicherung
     const fileIn = h("input", { type: "file", id: "st-import-file", accept: ".json,application/json", hidden: true, onchange: () => importFile(fileIn) });
     sec("backup", "Datensicherung",
@@ -120,6 +125,7 @@ export function initSettings(P) {
     body.parentNode.scrollTop = keep;
   }
 
+  P.exportBackup = () => exportBackup();
   async function exportBackup() {
     const json = JSON.stringify(p.buildBackup({ cards: P.cards(), meta: T.meta, ui: ctx.uiSnapshot() }), null, 2);
     const name = p.backupFileName(new Date());

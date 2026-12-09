@@ -18,6 +18,7 @@ import { initMine } from "./meintag.js";
 import { initReview } from "./rueckblick.js";
 import { initFocus } from "./fokus.js";
 import { initSettings } from "./einstellungen.js";
+import { erstellePostfach, standText } from "./postfach.js";
 
 const VIEWS = [["board", "Board", "board"], ["raster", "Raster", "table"], ["zeitplan", "Zeitplan", "cal"], ["diagramme", "Diagramme", "chart"]];
 const PRIO_ICON = { 4: "bell", 3: "bang", 1: "arrowDown" };
@@ -38,7 +39,7 @@ export function initPlaner(ctx) {
   const okRoute = (r) => (r && ["hub", "tag", "rueck", "meine", "plan"].includes(r.kind)
     ? { kind: r.kind, id: typeof r.id === "string" ? r.id : null, view: VIEWS.some(([v]) => v === r.view) ? r.view : "board" } : { kind: "hub" });
   const T = {
-    store: null, cards: new Map(), meta: {}, loaded: false, note: "",
+    store: null, cards: new Map(), meta: {}, loaded: false, sure: false, note: "",
     route: okRoute(ctx.pref.planRoute), group: k.GROUPS.some(([g]) => g === ctx.pref.planGroup) ? ctx.pref.planGroup : "bucket",
     filter: k.emptyFilter(), sort: { field: "order", dir: 1 }, sched: { mode: "monat", anchor: S.today },
     my: { list: "*", sort: "faellig", done: false, plan: ctx.pref.lastPlan || "" },
@@ -88,7 +89,7 @@ export function initPlaner(ctx) {
       T.cards = new Map(rawTasks.filter((t) => t && typeof t.id === "string").map((t) => [t.id, k.normCard(t)]));
       T.meta = rawMeta;
       if (rawMeta.ui && typeof rawMeta.ui === "object") ctx.applyUi(rawMeta.ui);
-      if (tSure && mSure) { T.loaded = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
+      if (tSure && mSure) { T.loaded = true; T.sure = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
       else T.loaded = true;
       render(); ctx.schedule();
     };
@@ -104,6 +105,30 @@ export function initPlaner(ctx) {
   const putCard = (c) => { T.cards.set(c.id, c); render(); ctx.schedule(); return T.store.putTask(c).catch(storeErr); };
   /** Karte aus einer Sicherung schreiben (normiert, ohne Zeitblock-Nachzug). */
   P.putCardRaw = (c) => putCard(k.normCard(c));
+  // ---------- Postfach (Karten-Aufträge aus Gmail, src/postfach.js) ----------
+  let postfach = null, postfachStand = null;
+  P.postfachText = () => standText(postfachStand);
+  function startePostfach(gmail) {
+    if (postfach || !gmail) return;
+    let gespeichert = null;
+    try { gespeichert = JSON.parse(localStorage.getItem("planer.postfach") || "null"); } catch { gespeichert = null; }
+    postfach = erstellePostfach({
+      gmail,
+      bereit: () => T.sure && T.store?.kind === "db",
+      plans: () => P.plans(),
+      cards: () => P.cards(),
+      // anders als putCard: wirft, wenn der Speicher nicht schreibt (dann bleibt die Mail liegen)
+      schreibe: async (c) => { const n = k.normCard(c); await T.store.putTask(n); T.cards.set(n.id, n); render(); ctx.schedule(); },
+      speicher: { lesen: () => gespeichert, schreiben: (st) => { try { localStorage.setItem("planer.postfach", JSON.stringify(st)); } catch { /* egal */ } } },
+      onStand: (st) => { postfachStand = st; const el = document.getElementById("st-postfach-stand"); if (el) el.textContent = P.postfachText(); },
+    });
+    postfachStand = postfach.stand();
+    postfach.start();
+    // ohne dauerhaften Speicher nie abholen: die Karte wäre beim Schließen weg, die Mail schon im Papierkorb
+    const nurSpeicher = () => { if (T.store?.kind === "memory") postfach.aus("weil die Karten in dieser Ansicht nicht gespeichert werden."); else if (!T.store) setTimeout(nurSpeicher, 500); };
+    nurSpeicher();
+  }
+
   P.saveMeta = (m) => { T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).catch(() => toast("Einstellungen nicht gespeichert.")); };
   P.savePlan = (plan) => P.saveMeta({ ...T.meta, plans: P.plans().map((x) => (x.id === plan.id ? plan : x)) });
 
@@ -1312,6 +1337,7 @@ export function initPlaner(ctx) {
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
       { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
       { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },
+      { id: "p-sichern", titel: "Alles als JSON sichern", untertitel: "Pläne, Karten und Einstellungen als Datei", gruppe: "Einstellungen", symbol: "archiv", stichworte: ["sicherung", "export", "backup", "json", "herunterladen"], ausfuehren: () => P.exportBackup() },
       { id: "p-planen-morgen", titel: "Morgen planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "morgen" }, true); } },
     ];
     if (inPlan && ctx.isArea("planer")) {
@@ -1367,6 +1393,8 @@ export function initPlaner(ctx) {
       if (!c) return null;
       return lb.blockState(e, lb.calendarEntries([c], { dayStartMs: e.startMs, dayEndMs: e.endMs, now }), now);
     },
+    /** Postfach starten, sobald Gmail verbunden ist: gmail(tool, input) ruft ein Gmail-Werkzeug. */
+    startePostfach,
     onEvents, onEventDeleted, onEventMoved, createFromMail, key, focusQuick, menuAt, commands, searchCards, quickCard,
     /** Pläne für „#plan“ in der Befehlszeile: [{id, name}]. */
     projekte: () => P.plans().map((x) => ({ id: x.id, name: x.name })),
