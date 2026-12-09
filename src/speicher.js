@@ -15,6 +15,7 @@ function memoryStore(note) {
     onTasks(cb) { tcb.add(cb); emitT(); return () => tcb.delete(cb); },
     onMeta(cb) { mcb.add(cb); emitM(); return () => mcb.delete(cb); },
     async putTask(t) { tasks.set(t.id, clean(t)); emitT(); },
+    async createTask(t) { if (tasks.has(t.id)) return false; tasks.set(t.id, clean(t)); emitT(); return true; },
     async deleteTask(id) { tasks.delete(id); emitT(); },
     async setMeta(m) { meta = clean(m); emitM(); },
   };
@@ -47,6 +48,21 @@ export async function openStore(claude) {
       return base.onSnapshot((s) => cb(s.exists ? { ...s.data() } : {}, s.metadata), err);
     },
     putTask(t) { const body = clean(t); delete body.id; return queued("t:" + t.id, () => col.doc(t.id).set(body)); },
+    /**
+     * Karte nur anlegen, wenn es sie im Speicher noch nicht gibt: true = angelegt, false = gibt es schon.
+     * Fragt vor dem Schreiben den Speicher selbst, weil set() ein ganzes Dokument ersetzt und der Stand
+     * im Fenster älter sein kann als der eines anderen Geräts. Antwortet die Abfrage nicht, wird angelegt.
+     */
+    createTask(t) {
+      const body = clean(t); delete body.id;
+      return queued("t:" + t.id, async () => {
+        let da = false;
+        try { da = (await col.doc(t.id).get())?.exists === true; } catch { /* dann zählt der bestätigte Stand im Planer */ }
+        if (da) return false;
+        await col.doc(t.id).set(body);
+        return true;
+      });
+    },
     deleteTask(id) { return queued("t:" + id, () => col.doc(id).delete()); },
     setMeta(m) { return queued("meta", () => base.set(clean(m))); },
   };
