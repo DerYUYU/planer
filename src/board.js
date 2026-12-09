@@ -107,26 +107,39 @@ export function initPlaner(ctx) {
   P.putCardRaw = (c) => putCard(k.normCard(c));
   // ---------- Postfach (Karten-Aufträge aus Gmail, src/postfach.js) ----------
   let postfach = null, postfachStand = null;
-  P.postfachText = () => standText(postfachStand);
+  /** Stand für die Einstellungen; null ohne Verbindung zu Gmail. */
+  P.postfachStand = () => (postfach ? postfachStand : null);
+  P.postfachText = () => (postfach ? standText(postfachStand) : "Postfach: aus, weil diese Ansicht keine Verbindung zu Gmail hat.");
+  /** „Jetzt prüfen“: hebt einen Rückzug auf und prüft sofort. */
+  P.postfachPruefen = () => postfach?.lauf({ vonHand: true });
   function startePostfach(gmail) {
     if (postfach || !gmail) return;
-    let gespeichert = null;
-    try { gespeichert = JSON.parse(localStorage.getItem("planer.postfach") || "null"); } catch { gespeichert = null; }
+    const lesen = () => { try { return JSON.parse(localStorage.getItem("planer.postfach") || "null"); } catch { return null; } };
     postfach = erstellePostfach({
       gmail,
       bereit: () => T.sure && T.store?.kind === "db",
+      sichtbar: () => document.visibilityState === "visible",
       plans: () => P.plans(),
       cards: () => P.cards(),
-      // anders als putCard: wirft, wenn der Speicher nicht schreibt (dann bleibt die Mail liegen)
-      schreibe: async (c) => { const n = k.normCard(c); await T.store.putTask(n); T.cards.set(n.id, n); render(); ctx.schedule(); },
-      speicher: { lesen: () => gespeichert, schreiben: (st) => { try { localStorage.setItem("planer.postfach", JSON.stringify(st)); } catch { /* egal */ } } },
-      onStand: (st) => { postfachStand = st; const el = document.getElementById("st-postfach-stand"); if (el) el.textContent = P.postfachText(); },
+      // anders als putCard: wirft, wenn der Speicher nicht schreibt (dann bleibt die Mail liegen), und überschreibt nie
+      schreibe: async (c) => { const n = k.normCard(c); if (!(await T.store.createTask(n))) return false; T.cards.set(n.id, n); render(); ctx.schedule(); return true; },
+      speicher: { lesen, schreiben: (st) => { try { localStorage.setItem("planer.postfach", JSON.stringify(st)); } catch { /* egal */ } } },
+      onStand: (st) => {
+        // Rückzug beim Wegräumen einmal melden: sonst merkt man ihn erst in den Einstellungen
+        if (st.pause === "aufraeumen" && postfachStand?.pause !== "aufraeumen") toast("Das Postfach braucht dich: Gmail hat einen Schritt nicht erlaubt. Mehr in den Einstellungen unter Postfach.");
+        postfachStand = st; P.zeigePostfach?.();
+      },
+      onNeu: (karten) => toast(karten.length === 1 ? `Postfach: neue Karte „${karten[0].title.slice(0, 80)}“` : `Postfach: ${karten.length} neue Karten`),
     });
     postfachStand = postfach.stand();
-    postfach.start();
+    // zurück im Fenster: eine fällige Prüfung nachholen
+    document.addEventListener("visibilitychange", () => postfach.takt());
     // ohne dauerhaften Speicher nie abholen: die Karte wäre beim Schließen weg, die Mail schon im Papierkorb
     const nurSpeicher = () => { if (T.store?.kind === "memory") postfach.aus("weil die Karten in dieser Ansicht nicht gespeichert werden."); else if (!T.store) setTimeout(nurSpeicher, 500); };
-    nurSpeicher();
+    const schalte = () => { if (ctx.pref.postfachAus) postfach.aus("auf diesem Gerät abgeschaltet."); else { postfach.start(); nurSpeicher(); } };
+    /** Abholen auf diesem Gerät ein- oder ausschalten (bleibt im Browser gemerkt). */
+    P.postfachAn = (an) => { ctx.pref.postfachAus = !an; ctx.savePref(true); schalte(); };
+    schalte();
   }
 
   P.saveMeta = (m) => { T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).catch(() => toast("Einstellungen nicht gespeichert.")); };
@@ -1337,6 +1350,12 @@ export function initPlaner(ctx) {
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
       { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
       { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },
+      { id: "p-postfach", titel: "Postfach jetzt prüfen", untertitel: "Karten-Aufträge aus Gmail abholen", gruppe: "Planer", symbol: "planer", stichworte: ["gmail", "aufträge", "abholen", "eingang", "mail"], ausfuehren: async () => {
+        const st = await P.postfachPruefen();
+        if (!st) toast("Das Postfach braucht die Verbindung zu Gmail.");
+        else if (st.aus) toast(standText(st));
+        else if (!st.neu) toast(st.problem || st.hinweis || "Postfach geprüft: nichts Neues.");
+      } },
       { id: "p-sichern", titel: "Alles als JSON sichern", untertitel: "Pläne, Karten und Einstellungen als Datei", gruppe: "Einstellungen", symbol: "archiv", stichworte: ["sicherung", "export", "backup", "json", "herunterladen"], ausfuehren: () => P.exportBackup() },
       { id: "p-planen-morgen", titel: "Morgen planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "morgen" }, true); } },
     ];
