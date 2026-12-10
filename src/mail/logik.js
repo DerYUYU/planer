@@ -198,9 +198,100 @@ export function mergeThread(base, extra) {
  * Ordnet eine Listenseite wie Gmail: neueste Nachricht des Verlaufs zuerst. search_threads liefert die
  * Verläufe nicht nach Datum. Verläufe ohne bekanntes Datum bleiben in ihrer Reihenfolge am Ende.
  */
+const newest = (t) => Math.max(-Infinity, ...[t.date, t.last?.date, ...(t.messages || []).map((m) => m.date)].filter((d) => d != null));
 export function byNewest(threads) {
-  const newest = (t) => Math.max(-Infinity, ...[t.date, t.last?.date, ...(t.messages || []).map((m) => m.date)].filter((d) => d != null));
   return threads.map((t) => [newest(t), t]).sort((a, b) => (b[0] === a[0] ? 0 : b[0] > a[0] ? 1 : -1)).map(([, t]) => t);
+}
+
+// ---------- Lücken der Gmail-Verbindung ----------
+// search_threads mit Inhalt (MINIMAL) lässt Verläufe still weg, deren Inhalt die Verbindung filtert
+// (etwa Quittungen); IDS_ONLY nennt sie. get_thread liefert dafür nur id, messageCount und viewUrl.
+
+/**
+ * Eingangszeit der ersten Nachricht aus einer Gmail-Verlaufs-Id (obere Bits, Millisekunden).
+ * Nicht dokumentiert, darum nur in einem plausiblen Bereich, sonst null.
+ */
+export function idTime(id, now = Date.now()) {
+  const s = String(id ?? "");
+  if (!/^[0-9a-f]{12,16}$/i.test(s)) return null;
+  const ms = Number(BigInt("0x" + s) >> 20n);
+  return ms >= Date.UTC(2004, 0, 1) && ms <= now + 864e5 ? ms : null;
+}
+
+export const gmailUrl = (id) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(String(id ?? ""))}`;
+
+/** Ids aus der IDS_ONLY-Liste, die weder gezeigt noch auf früheren Seiten schon da waren. Reihenfolge bleibt. */
+export function hiddenIds(ids, shownIds, seen = new Set()) {
+  const skip = new Set([...(shownIds || []), ...seen].map(String));
+  const out = [];
+  for (const x of ids || []) {
+    const id = String((x && typeof x === "object" ? x.id : x) ?? "");
+    if (id && !skip.has(id)) { skip.add(id); out.push(id); }
+  }
+  return out;
+}
+
+/**
+ * Platzhalter „Nur in Gmail lesbar“ aus get_thread (METADATA_ONLY), payload darf fehlen.
+ * Datum: aus der Antwort; fehlt es und hat der Verlauf genau eine Nachricht, aus der Id.
+ */
+export function hiddenEntry(id, payload, now = Date.now()) {
+  id = String(id);
+  const t = payload && typeof payload === "object" ? normThread(payload) : null;
+  const count = Number(payload?.messageCount) || null;
+  const date = t?.date ?? (count === 1 ? idTime(id, now) : null);
+  return { id, hidden: true, date, count, url: safeUrl(payload?.viewUrl) || gmailUrl(id) };
+}
+
+/** Fügt Platzhalter nach Datum in eine Seite (neueste zuerst) ein; ohne Datum ans Ende. */
+export function placeHidden(threads, hidden) {
+  const dated = (hidden || []).filter((x) => x.date != null).sort((a, b) => b.date - a.date);
+  const out = [];
+  let j = 0;
+  for (const t of threads || []) {
+    const d = newest(t);
+    while (j < dated.length && dated[j].date > d) out.push(dated[j++]);
+    out.push(t);
+  }
+  return [...out, ...dated.slice(j), ...(hidden || []).filter((x) => x.date == null)];
+}
+
+const group = (b) => { b = String(b || "").trim(); return /\bOR\b|[{}]/.test(b) ? `(${b})` : b; };
+const addDays = (day, n) => { const [y, m, d] = day.split("/").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10).replace(/-/g, "/"); };
+
+/**
+ * Tag für before:, mit dem die Nachricht ms noch dazugehört: ihr Tag (Berlin) plus einer. Gmail
+ * versteht im before: keine Unix-Sekunden (am 10.12.2026 geprüft: leere Antwort), nur Tage.
+ */
+export function beforeDay(ms) {
+  const k = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+  return addDays(k.replace(/-/g, "/"), 1);
+}
+
+/** Suche einer Seite: ohne Token mit before: (Ersatz-Blättern). */
+export function pagedQuery(base, cursor) {
+  if (!cursor?.before) return String(base || "").trim();
+  return [group(base), `before:${cursor.before}`].filter(Boolean).join(" ");
+}
+
+/**
+ * Wie es nach dieser Seite weitergeht. Ein echter Token geht vor. Ohne Token, aber mit voller Seite
+ * (IDS_ONLY nennt pageSize Verläufe) weiter mit before: ab der ältesten Nachricht der Seite; die
+ * Überlappung am Grenztag entfernt die Seite danach über die schon gesehenen Ids. Bringt der Tag
+ * keinen Fortschritt (gleicher Tag wie die Seite davor), einen Tag weiter zurück, sonst endlos.
+ */
+export function nextCursor({ token, idCount, pageSize, oldest, prev }) {
+  if (token) return { token: String(token) };
+  if (!(idCount >= pageSize) || oldest == null || !Number.isFinite(oldest)) return null;
+  const before = beforeDay(oldest);
+  if (prev?.before && before >= prev.before) return { before: addDays(prev.before, -1) };
+  return { before };
+}
+
+/** Älteste „neueste Nachricht“ einer Seite (danach ordnet Gmail), null ohne Datum. */
+export function oldestOf(threads) {
+  const ds = (threads || []).map(newest).filter(Number.isFinite);
+  return ds.length ? Math.min(...ds) : null;
 }
 
 /** Eigene Adressen aus gesendeten Nachrichten. */
@@ -305,8 +396,7 @@ export function attachmentQuery(base, newestMs, oldestMs) {
   if (newestMs == null || oldestMs == null) return null;
   const day = 86400000;
   const d = (ms) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "/");
-  const b = String(base || "").trim();
-  return [/\bOR\b|[{}]/.test(b) ? `(${b})` : b, "has:attachment", `after:${d(Math.min(newestMs, oldestMs) - day)}`, `before:${d(Math.max(newestMs, oldestMs) + 2 * day)}`].filter(Boolean).join(" ");
+  return [group(base), "has:attachment", `after:${d(Math.min(newestMs, oldestMs) - day)}`, `before:${d(Math.max(newestMs, oldestMs) + 2 * day)}`].filter(Boolean).join(" ");
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;

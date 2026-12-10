@@ -420,3 +420,73 @@ test("Rohfassung: Anhang finden und Fehlerfälle", () => {
   // base64 mit Zeilenumbrüchen und Auffüllung
   assert.deepEqual([...L.b64ToBytes("AAEC\r\nAw==")], [0, 1, 2, 3]);
 });
+
+// ---------- Lücken der Gmail-Verbindung ----------
+test("Verlaufs-Id ergibt die Eingangszeit der ersten Nachricht", () => {
+  // Echte Form: 1a254f06a6f51540 kam am 08.12.2026 um 09:16:04 UTC an (internalDate 1796721364000).
+  const ms = L.idTime("1a254f06a6f51540", Date.UTC(2026, 11, 10));
+  assert.ok(Math.abs(ms - 1796721364000) < 60000);
+  assert.equal(L.idTime("kein-hex"), null);
+  assert.equal(L.idTime("12"), null);
+  assert.equal(L.idTime("ffffffffffffffff", Date.UTC(2026, 11, 10)), null);
+  assert.equal(L.idTime(null), null);
+});
+
+test("Ausgeblendete Verläufe: Differenz zwischen IDS_ONLY und gezeigter Liste", () => {
+  const ids = [{ id: "a" }, { id: "x" }, { id: "b" }, { id: "y" }, { id: "x" }, { id: "s" }, {}];
+  assert.deepEqual(L.hiddenIds(ids, ["a", "b"], new Set(["s"])), ["x", "y"]);
+  assert.deepEqual(L.hiddenIds(["a", "z"], ["a"]), ["z"]);
+  assert.deepEqual(L.hiddenIds(null, ["a"]), []);
+});
+
+test("Platzhalter: Datum aus Antwort, sonst aus der Id bei einer Nachricht, Link zu Gmail", () => {
+  const now = Date.UTC(2026, 11, 10);
+  const leer = L.hiddenEntry("1a1dbbed551dd4c0", { id: "1a1dbbed551dd4c0", messageCount: 1, viewUrl: "https://mail.google.com/mail/?authuser=x#all/thread-f:1", messages: [] }, now);
+  assert.equal(leer.hidden, true);
+  assert.equal(leer.url, "https://mail.google.com/mail/?authuser=x#all/thread-f:1");
+  assert.equal(new Date(leer.date).toISOString().slice(0, 10), "2026-11-14");
+  const mehr = L.hiddenEntry("1a1dbbed551dd4c0", { messageCount: 3, messages: [] }, now);
+  assert.equal(mehr.date, null, "bei mehreren Nachrichten ist die Id-Zeit nicht die letzte");
+  const mitDatum = L.hiddenEntry("t9", { messageCount: 2, messages: [{ id: "m", date: "2026-12-01T10:00:00Z" }] });
+  assert.equal(mitDatum.date, Date.parse("2026-12-01T10:00:00Z"));
+  const ohne = L.hiddenEntry("t/1", null);
+  assert.equal(ohne.date, null);
+  assert.equal(ohne.url, "https://mail.google.com/mail/u/0/#all/t%2F1");
+  assert.equal(L.hiddenEntry("t", { viewUrl: "javascript:alert(1)" }).url, "https://mail.google.com/mail/u/0/#all/t");
+});
+
+test("Platzhalter stehen nach Datum, ohne Datum am Ende", () => {
+  const t = (id, d) => ({ id, date: d, messages: [] });
+  const h = (id, d) => ({ id, hidden: true, date: d });
+  const out = L.placeHidden([t("a", 50), t("b", 30), t("c", 10), t("n", null)], [h("x", null), h("y", 40), h("z", 60), h("w", 5)]);
+  assert.deepEqual(out.map((x) => x.id), ["z", "a", "y", "b", "c", "w", "n", "x"]);
+  assert.deepEqual(L.placeHidden([], [h("x", null), h("y", 1)]).map((x) => x.id), ["y", "x"]);
+  assert.deepEqual(L.placeHidden([t("a", 1)], []).map((x) => x.id), ["a"]);
+});
+
+test("Ersatz-Blättern: Token zuerst, sonst before: mit Tagesdatum bei voller Seite", () => {
+  const oldest = Date.parse("2026-11-30T23:30:00Z"); // in Berlin schon der 01.12.
+  assert.deepEqual(L.nextCursor({ token: "T2", idCount: 50, pageSize: 50, oldest }), { token: "T2" });
+  assert.deepEqual(L.nextCursor({ token: "T2", idCount: 3, pageSize: 50, oldest: null }), { token: "T2" });
+  assert.deepEqual(L.nextCursor({ idCount: 50, pageSize: 50, oldest }), { before: "2026/12/02" });
+  assert.equal(L.nextCursor({ idCount: 49, pageSize: 50, oldest }), null, "Seite nicht voll: Ende");
+  assert.equal(L.nextCursor({ idCount: 50, pageSize: 50, oldest: null }), null);
+  // Kein Fortschritt gegenüber der Seite davor: einen Tag weiter zurück
+  assert.deepEqual(L.nextCursor({ idCount: 50, pageSize: 50, oldest, prev: { before: "2026/12/02" } }), { before: "2026/12/01" });
+  assert.deepEqual(L.nextCursor({ idCount: 50, pageSize: 50, oldest, prev: { before: "2026/12/05" } }), { before: "2026/12/02" });
+  assert.equal(L.beforeDay(Date.parse("2026-12-31T12:00:00Z")), "2027/01/01");
+});
+
+test("Ersatz-Blättern: Suche mit before:, Klammern bei ODER", () => {
+  assert.equal(L.pagedQuery("in:inbox", null), "in:inbox");
+  assert.equal(L.pagedQuery("in:inbox", { token: "x" }), "in:inbox");
+  assert.equal(L.pagedQuery("in:inbox", { before: "2026/12/02" }), "in:inbox before:2026/12/02");
+  assert.equal(L.pagedQuery("from:a OR from:b", { before: "2026/12/02" }), "(from:a OR from:b) before:2026/12/02");
+  assert.equal(L.pagedQuery("", { before: "2026/12/02" }), "before:2026/12/02");
+});
+
+test("Älteste Nachricht einer Seite", () => {
+  assert.equal(L.oldestOf([{ date: 30, messages: [] }, { date: 10, messages: [{ date: 20 }] }, { date: null, messages: [] }]), 20);
+  assert.equal(L.oldestOf([{ date: null, messages: [] }]), null);
+  assert.equal(L.oldestOf([]), null);
+});
