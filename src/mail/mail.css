@@ -151,6 +151,14 @@
 .pm-row-item:hover .r1>.date,.pm-row-item:focus-within .r1>.date{display:none}
 :where(.pm) .r2{display:flex;flex-wrap:wrap;gap:8px;padding:0 12px 8px 302px;margin-top:-4px}
 .pm-row-item.draft .r1>span.pm-cb,.pm-row-item.draft .r1>span.pm-st,.pm-row-item.draft .r1>span.pm-imp{width:32px}
+/* Verläufe, die die Gmail-Verbindung ohne Inhalt liefert: Platzhalter mit Link zu Gmail */
+.pm-row-item.pm-hidden{color:var(--m-mute)}
+.pm-hidden .pm-hid-ic{display:flex;flex:0 0 100px;align-items:center;padding-left:6px}
+.pm-hidden .pm-hid-ic .pm-i{width:18px;height:18px}
+.pm-hidden .r1>.pm-hid-open{flex:none;margin-left:12px;font-size:12px}
+.pm-hidden .r1>.pm-hid-open .pm-i{width:15px;height:15px}
+.pm-row-item.pm-hidden:hover .r1>.date,.pm-row-item.pm-hidden:focus-within .r1>.date{display:block}
+.pm-hidn{padding:0 8px;color:var(--m-mute);font-size:12px;white-space:nowrap}
 .pm-fresh{margin:0;padding:14px 16px;color:var(--m-mute);font-size:12px;text-align:center}
 .pm-empty{padding:28px 24px;color:var(--m-mute);text-align:center}
 .pm-empty p{margin:6px 0}

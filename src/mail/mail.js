@@ -65,7 +65,7 @@ export function mountMail(container, opts = {}) {
   const ui = store.get(UI_KEY, {}) || {};
   const S = {
     view: { kind: "folder", id: "inbox" }, tab: "primary", tabs: [], tabNew: new Map(),
-    page: 0, tokens: [null], threads: [], next: null, estimate: null, loading: false, listErr: null, storedAt: null,
+    page: 0, cursors: [null], seen: [], starts: [0], endAt: -1, skips: 0, hidden: [], threads: [], next: null, estimate: null, loading: false, listErr: null, storedAt: null,
     drafts: [], cursor: null, checked: new Set(),
     openId: null, open: null, openErr: null,
     me: new Set(), myName: "", labels: [], counts: new Map(),
@@ -80,7 +80,8 @@ export function mountMail(container, opts = {}) {
   const downloadsP = "downloads" in opts ? Promise.resolve(opts.downloads || null) : Promise.resolve().then(() => window.claude?.use?.("downloads")).then((d) => d || null, () => null);
   const taskLabel = typeof opts.taskLabel === "string" && opts.taskLabel.trim() ? opts.taskLabel.trim() : "Aufgabe";
   const enriched = new Map();
-  let stopWatch = null, hiddenStop = false, readTimer = null, listGen = 0, enrichGen = 0, attGen = 0, tabGen = 0, toastTimer = null, renderQueued = false, starKey = 0;
+  const hiddenInfo = new Map(); // Platzhalter je Id (Datum, Link), bleibt über Seiten und Neuladen
+  let stopWatch = null, hiddenStop = false, hiddenGen = 0, lastWake = 0, readTimer = null, listGen = 0, enrichGen = 0, attGen = 0, tabGen = 0, toastTimer = null, renderQueued = false, starKey = 0;
 
   // ---------- Gerüst ----------
   const root = h("div", { class: `pm${S.navMin ? " navmin" : ""}`, tabindex: "-1" });
@@ -139,6 +140,21 @@ export function mountMail(container, opts = {}) {
     else if (hiddenStop) { hiddenStop = false; if (S.page === 0 && !isFolder("drafts") && !isFolder("spam")) watchList(listGen); }
   }) : null;
   sizeWatch?.observe(root);
+  // Zurück im Fenster (Tab oder App wieder vorn): Liste sofort frisch holen statt bis zu einer Minute
+  // zu warten. visibilitychange und focus kommen oft zusammen, darum höchstens alle 15 s.
+  function wake() {
+    if (document.visibilityState === "hidden" || !visible() || S.loading || isFolder("drafts") || isFolder("spam")) return;
+    const now = Date.now();
+    if (now - lastWake < 15000) return;
+    lastWake = now;
+    const gen = listGen;
+    Promise.resolve(gmail.invalidate?.("search_threads")).finally(() => {
+      if (gen !== listGen) return;
+      if (S.page === 0) watchList(gen); else fetchPage(gen);
+    });
+  }
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("focus", wake);
 
   // ---------- Hilfen ----------
   function api() {
@@ -148,7 +164,7 @@ export function mountMail(container, opts = {}) {
       refresh: () => gmail && refresh(),
       focusSearch: () => searchIn.focus(),
       setTheme,
-      destroy: () => { stopWatch?.(); sizeWatch?.disconnect(); clearTimeout(readTimer); order.destroy(); listGen++; attGen++; enrichGen++; tabGen++; composer.destroy(); reader.destroy(); document.removeEventListener("keydown", onKey); root.remove(); },
+      destroy: () => { stopWatch?.(); sizeWatch?.disconnect(); document.removeEventListener("visibilitychange", wake); window.removeEventListener("focus", wake); clearTimeout(readTimer); order.destroy(); listGen++; attGen++; enrichGen++; tabGen++; composer.destroy(); reader.destroy(); document.removeEventListener("keydown", onKey); root.remove(); },
     };
   }
   function setTheme(t) {
@@ -292,7 +308,7 @@ export function mountMail(container, opts = {}) {
   // ---------- Ansicht wechseln, Suche ----------
   async function go(view) {
     if (!(await composer.leaveInline())) return;
-    S.view = view; S.page = 0; S.tokens = [null]; S.cursor = null; S.triageFilter = "alle";
+    S.view = view; resetPages(); S.cursor = null; S.triageFilter = "alle";
     if (view.kind !== "search") { searchIn.value = ""; searchClear.hidden = true; }
     S.openId = null; S.open = null; S.openErr = null;
     root.classList.remove("reading");
@@ -323,16 +339,22 @@ export function mountMail(container, opts = {}) {
 
   // ---------- Liste laden ----------
   function query() { return L.viewQuery(S.view, S.tab, S.tabs); }
-  function listInput() {
-    const input = { query: query(), pageSize: PAGE, view: "THREAD_VIEW_MINIMAL" };
+  function listInput(view = "THREAD_VIEW_MINIMAL") {
+    const c = S.cursors[S.page];
+    const input = { query: L.pagedQuery(query(), c), pageSize: PAGE, view };
     if (L.wantsTrash(S.view)) input.includeTrash = true;
-    if (S.tokens[S.page]) input.pageToken = S.tokens[S.page];
+    if (c?.token) input.pageToken = c.token;
     return input;
   }
+  // Seiten: cursors[n] ist { token } oder { before } (Ersatz, wenn Gmail keinen Token liefert), seen[n]
+  // die Ids der Seite n (gegen Doppelte auf späteren Seiten), starts[n] ihre erste Nummer.
+  function resetPages() { S.page = 0; S.cursors = [null]; S.seen = []; S.starts = [0]; S.endAt = -1; S.skips = 0; }
+  function seenBefore() { const s = new Set(); for (let i = 0; i < S.page; i++) for (const id of S.seen[i] || []) s.add(id); return s; }
+  function pageStart() { return S.starts[S.page] ?? S.page * PAGE; }
   function startList() {
     stopWatch?.(); stopWatch = null;
     const gen = ++listGen;
-    S.threads = []; S.next = null; S.estimate = null; S.listErr = null; S.drafts = []; S.loading = true; S.checked.clear();
+    S.threads = []; S.hidden = []; S.next = null; S.estimate = null; S.listErr = null; S.drafts = []; S.loading = true; S.checked.clear();
     renderBar(); renderTabs(); renderList();
     listEl.scrollTop = 0;
     if (isFolder("spam")) { S.loading = false; renderList(); return; }
@@ -359,10 +381,12 @@ export function mountMail(container, opts = {}) {
       return;
     }
     const p = ev.result?.payload || {};
-    S.threads = L.byNewest((Array.isArray(p.threads) ? p.threads : []).map((t) => withExtra(L.normThread(t))));
-    if (!S.threads.length && S.page > 0) { S.page--; startList(); return; }
-    S.next = p.nextPageToken || null;
-    if (S.next) S.tokens[S.page + 1] = S.next;
+    const raw = (Array.isArray(p.threads) ? p.threads : []).map((t) => withExtra(L.normThread(t)));
+    const before = seenBefore();
+    S.threads = L.byNewest(raw.filter((t) => !before.has(t.id)));
+    const token = p.nextPageToken || null;
+    if (token) setNext({ token });
+    else if (!S.next?.before) S.next = null;
     S.estimate = /^\d+$/.test(String(p.resultCountEstimate ?? "")) ? Number(p.resultCountEstimate) : null;
     S.storedAt = ev.result?.cache?.storedAt ?? Date.now();
     S.listErr = null;
@@ -370,8 +394,55 @@ export function mountMail(container, opts = {}) {
     for (const id of [...S.checked]) if (!ids.has(id)) S.checked.delete(id);
     if (S.cursor && !ids.has(S.cursor)) S.cursor = null;
     for (const t of S.threads) learnMe(t);
+    S.seen[S.page] = new Set([...S.threads.map((t) => t.id), ...S.hidden.map((x) => x.id)]);
     renderBar(); renderList();
     enrich();
+    loadHidden(raw, token);
+  }
+  function setNext(c) {
+    const old = S.cursors[S.page + 1];
+    S.next = S.endAt === S.page ? null : c;
+    if (!S.next) return;
+    if (!old || old.token !== S.next.token || old.before !== S.next.before) S.cursors.length = S.page + 1;
+    S.cursors[S.page + 1] = S.next;
+  }
+  // Dieselbe Suche nur mit Ids: was MINIMAL still weglässt, wird ein Platzhalter „Nur in Gmail lesbar“.
+  // Fehlt der Token, zeigt die Zahl der Ids, ob die Seite voll ist (dann weiter mit before:).
+  async function loadHidden(raw, token) {
+    const gen = ++hiddenGen, lg = listGen;
+    let ids = null;
+    try {
+      const r = await gmail.callTool("search_threads", listInput("THREAD_VIEW_IDS_ONLY"), { cache: { staleTime: 30000, gcTime: 600000 } });
+      ids = Array.isArray(r.payload?.threads) ? r.payload.threads : [];
+    } catch { /* ohne Platzhalter und ohne Ersatz-Blättern */ }
+    if (gen !== hiddenGen || lg !== listGen) return;
+    const before = seenBefore();
+    const hid = ids ? L.hiddenIds(ids, raw.map((t) => t.id), before) : S.hidden.map((x) => x.id);
+    if (!token && ids) setNext(L.nextCursor({ idCount: ids.length, pageSize: PAGE, oldest: L.oldestOf(raw), prev: S.cursors[S.page] }));
+    // Seite ohne Neues (alles schon auf früheren Seiten): weiterblättern, sonst zurück und hier enden.
+    if (S.page > 0 && !S.threads.length && !hid.length) {
+      if (S.next && S.skips < 3) { S.skips++; S.cursors[S.page] = S.next; S.cursors.length = S.page + 1; startList(); return; }
+      S.skips = 0; S.cursors.length = S.page; S.page--; S.endAt = S.page; startList(); return;
+    }
+    S.skips = 0;
+    S.hidden = hid.map((id) => hiddenInfo.get(id) || L.hiddenEntry(id, null));
+    S.seen[S.page] = new Set([...S.threads.map((t) => t.id), ...hid]);
+    S.starts[S.page + 1] = pageStart() + S.threads.length + S.hidden.length;
+    renderBar(); schedule();
+    const todo = hid.filter((id) => !hiddenInfo.has(id)).slice(0, 20);
+    let i = 0;
+    const work = async () => {
+      while (i < todo.length && gen === hiddenGen) {
+        const id = todo[i++];
+        try {
+          const r = await gmail.callTool("get_thread", { threadId: id, messageFormat: "METADATA_ONLY" }, { cache: { staleTime: 300000, gcTime: 1800000 } });
+          const e = L.hiddenEntry(id, r.payload);
+          hiddenInfo.set(id, e);
+          if (gen === hiddenGen) { S.hidden = S.hidden.map((x) => (x.id === id ? e : x)); schedule(); }
+        } catch { /* Platzhalter bleibt ohne Datum am Ende */ }
+      }
+    };
+    await Promise.all([work(), work(), work()]);
   }
   function withExtra(t) { const e = enriched.get(t.id); return !t.complete && e ? L.mergeThread(t, e) : t; }
   function shown() {
@@ -387,6 +458,8 @@ export function mountMail(container, opts = {}) {
   }
   function turnPage(d) {
     if (d > 0 ? !S.next : S.page === 0) return;
+    if (d > 0) S.cursors[S.page + 1] = S.next;
+    S.skips = 0;
     S.page += d;
     startList();
   }
@@ -513,9 +586,10 @@ export function mountMail(container, opts = {}) {
         iconBtn("more", "Mehr (.)", (e) => moreMenu(e.currentTarget, []), { "aria-haspopup": "menu", "data-act": "more" }));
     }
     parts.push(h("span", { class: "grow" }));
+    if (S.hidden.length && !isFolder("drafts")) parts.push(h("span", { class: "pm-hidn", title: "Die Gmail-Verbindung zeigt diese Verläufe ohne Inhalt (zum Beispiel Quittungen). Lesen kannst du sie in Gmail.", text: `${S.hidden.length} weitere nur in Gmail` }));
     const t = total();
-    const count = isFolder("drafts") ? S.drafts.length : S.threads.length;
-    parts.push(h("span", { class: "pm-pager", text: L.pageText(S.page * PAGE, count, t.n, t.exact, !!S.next) }),
+    const count = isFolder("drafts") ? S.drafts.length : S.threads.length + S.hidden.length;
+    parts.push(h("span", { class: "pm-pager", text: L.pageText(pageStart(), count, t.n, t.exact, !!S.next) }),
       iconBtn("prev", "Neuere", () => turnPage(-1), { disabled: S.page === 0 }),
       iconBtn("next", "Ältere", () => turnPage(1), { disabled: !S.next }));
     bar.replaceChildren(...parts.flat(Infinity).filter(Boolean));
@@ -544,7 +618,7 @@ export function mountMail(container, opts = {}) {
       S.sample ? textBtn("spark", "Zusammenfassen", () => reader.summarize(), { class: "pm-btn ghost sm", title: "KI fasst den Verlauf zusammen (Umschalt+Z)" }) : null,
       opts.onCreateTask ? textBtn("task", taskLabel, () => toTask(), { class: "pm-btn ghost sm", title: `${taskLabel} aus dieser Mail (Umschalt+T)` }) : null,
       opts.onCreateEvent ? textBtn("event", "Termin", () => toEvent(), { class: "pm-btn ghost sm", title: "Termin aus dieser Mail (Umschalt+M)" }) : null,
-      idx >= 0 ? h("span", { class: "pm-pager", text: `${new Intl.NumberFormat("de-DE").format(S.page * PAGE + idx + 1)} von ${!S.next ? new Intl.NumberFormat("de-DE").format(S.page * PAGE + list.length) : tt.exact && tt.n != null ? new Intl.NumberFormat("de-DE").format(Math.max(tt.n, S.page * PAGE + list.length)) : "vielen"}` }) : null,
+      idx >= 0 ? h("span", { class: "pm-pager", text: `${new Intl.NumberFormat("de-DE").format(pageStart() + idx + 1)} von ${!S.next ? new Intl.NumberFormat("de-DE").format(pageStart() + list.length) : tt.exact && tt.n != null ? new Intl.NumberFormat("de-DE").format(Math.max(tt.n, pageStart() + list.length)) : "vielen"}` }) : null,
       idx >= 0 ? [iconBtn("prev", "Neuer (K)", () => step(-1), { disabled: idx <= 0 }), iconBtn("next", "Älter (J)", () => step(1), { disabled: idx >= list.length - 1 })] : null,
     ];
     bar.replaceChildren(...parts.flat(Infinity).filter(Boolean));
@@ -556,7 +630,7 @@ export function mountMail(container, opts = {}) {
     tabsEl.replaceChildren(...S.tabs.map((t) => {
       const sel = S.tab === t.id;
       const n = S.tabNew.get(t.id);
-      return h("button", { type: "button", role: "tab", class: "pm-tab", "aria-selected": String(sel), tabindex: sel ? "0" : "-1", onclick: () => { if (S.tab === t.id) return; S.tab = t.id; S.page = 0; S.tokens = [null]; S.cursor = null; S.triageFilter = "alle"; startList(); } },
+      return h("button", { type: "button", role: "tab", class: "pm-tab", "aria-selected": String(sel), tabindex: sel ? "0" : "-1", onclick: () => { if (S.tab === t.id) return; S.tab = t.id; resetPages(); S.cursor = null; S.triageFilter = "alle"; startList(); } },
         icon(t.icon), h("span", { class: "nm", text: t.name }), n && !sel ? h("span", { class: "new", text: `${n} neu` }) : null);
     }));
   }
@@ -653,12 +727,24 @@ export function mountMail(container, opts = {}) {
       if (!S.loading && !S.listErr && !S.drafts.length) frag.push(emptyHint("Du hast keine gespeicherten Entwürfe."));
     } else {
       const list = shown();
-      for (const t of list) ul.append(row(t));
-      if (!S.loading && !S.listErr && !list.length) frag.push(emptyHint(S.view.kind === "search" ? "Keine Nachrichten entsprechen deiner Suche." : isFolder("inbox") ? (S.tabs.length && S.tab !== "primary" ? "In diesem Reiter liegt nichts." : "Der Posteingang ist leer.") : isFolder("snoozed") ? "Keine zurückgestellten Mails. Zurückstellen geht nur in Gmail selbst." : S.view.kind === "label" ? "Mit diesem Label gibt es keine Mails." : "Hier ist nichts."));
+      // Platzhalter nur in „Alle“: die Gruppen ordnet die KI, und ohne Inhalt gibt es nichts zu ordnen.
+      const rows = S.triageFilter === "alle" ? L.placeHidden(list, S.hidden) : list;
+      for (const t of rows) ul.append(t.hidden ? hiddenRow(t) : row(t));
+      if (!S.loading && !S.listErr && !rows.length) frag.push(emptyHint(S.view.kind === "search" ? "Keine Nachrichten entsprechen deiner Suche." : isFolder("inbox") ? (S.tabs.length && S.tab !== "primary" ? "In diesem Reiter liegt nichts." : "Der Posteingang ist leer.") : isFolder("snoozed") ? "Keine zurückgestellten Mails. Zurückstellen geht nur in Gmail selbst." : S.view.kind === "label" ? "Mit diesem Label gibt es keine Mails." : "Hier ist nichts."));
     }
     frag.push(ul);
-    if (S.storedAt && !S.listErr && !drafts && S.threads.length) frag.push(h("p", { class: "pm-fresh", text: `Stand ${new Intl.DateTimeFormat("de-DE", { timeZone: L.TZ, hour: "2-digit", minute: "2-digit" }).format(S.storedAt)} Uhr${S.page === 0 ? ", aktualisiert sich jede Minute" : ""}` }));
+    if (S.storedAt && !S.listErr && !drafts && (S.threads.length || S.hidden.length)) frag.push(h("p", { class: "pm-fresh", text: `Stand ${new Intl.DateTimeFormat("de-DE", { timeZone: L.TZ, hour: "2-digit", minute: "2-digit" }).format(S.storedAt)} Uhr${S.page === 0 ? ", aktualisiert sich jede Minute und beim Zurückkommen" : ""}` }));
     listEl.replaceChildren(...frag);
+  }
+  // Verlauf, den die Gmail-Verbindung ohne Inhalt liefert: nur Öffnen in Gmail, keine Aktionen.
+  function hiddenRow(x) {
+    return h("li", { class: "pm-row-item pm-hidden", "data-hidden": x.id, title: "Die Gmail-Verbindung zeigt diesen Verlauf nicht an (zum Beispiel Quittungen oder Sicherheitsmails). Lesen kannst du ihn in Gmail.", onclick: (e) => { if (!e.target.closest("a")) e.currentTarget.querySelector("a")?.click(); } },
+      h("div", { class: "r1" },
+        h("span", { class: "pm-hid-ic", "aria-hidden": "true" }, icon("info")),
+        h("span", { class: "from", text: "Nur in Gmail lesbar" }),
+        h("span", { class: "mid" }, h("span", { class: "snip", text: x.count > 1 ? `${x.count} Nachrichten, Inhalt nur in Gmail` : "Inhalt nur in Gmail" })),
+        extLink(x.url, "In Gmail öffnen", "pm-link pm-hid-open", "open"),
+        h("span", { class: "date", title: x.date != null ? L.longDate(x.date) : "", text: x.date != null ? L.listDate(x.date) : "" })));
   }
   function emptyHint(text) { return h("div", { class: "pm-empty" }, h("p", { class: "pm-mute", text })); }
   function rowLabels(t) {
