@@ -94,7 +94,7 @@ export function initSettings(P) {
     const app = h("div", { class: "k-sec-body" });
     ctx.installButton(app);
     sec("app", "App",
-      chk("st-winfull", "Beim Öffnen der installierten App die ganze Bildschirmfläche nutzen", pref.winFull !== false, (v) => { pref.winFull = v; ctx.savePref(); if (v) ctx.fitWindow(); }),
+      chk("st-winfull", "Installierte App maximiert öffnen (ganze Bildschirmfläche ohne Taskleiste)", pref.winFull !== false, (v) => { pref.winFull = v; ctx.savePref(); if (v) ctx.fitWindow(); }),
       chk("st-eingang-system", "Strg+Umschalt+E in ganz Windows: Einfall in den Eingang, auch wenn der Planer im Hintergrund ist", !!pref.eingangSystem && P.eingangSystemAn(), async (v) => {
         if (!v) { pref.eingangSystem = false; ctx.savePref(); await P.eingangSystemAus(); ctx.toast("Aus. Im Planer selbst geht Strg+Umschalt+E weiter."); return; }
         const r = await P.eingangSystem(true);

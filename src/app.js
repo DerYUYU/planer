@@ -1743,14 +1743,17 @@ async function drawIcon() {
   return c.toDataURL("image/png");
 }
 /**
- * Fenster der installierten App auf die ganze Arbeitsfläche legen (Taskleiste bleibt frei).
- * Die desktop-API kennt kein „maximieren“, aber setBounds mit der Arbeitsfläche aus window.screen.
+ * Fenster der installierten App auf die ganze Arbeitsfläche legen (Taskleiste bleibt frei), so dass es
+ * aussieht wie maximiert. Die desktop-API kennt kein „maximieren“, nur setBounds. Unter Windows zählt zum
+ * Fenster links, rechts und unten ein unsichtbarer Rand von 7 px; ohne ihn einzurechnen bliebe dort ein Spalt.
  */
 async function fitWindow() {
   if (!desktop?.window?.setBounds || pref.winFull === false) return;
   const sc = window.screen || {};
-  const b = { x: Number.isFinite(sc.availLeft) ? sc.availLeft : 0, y: Number.isFinite(sc.availTop) ? sc.availTop : 0, width: sc.availWidth, height: sc.availHeight };
-  if (!(b.width > 0 && b.height > 0)) return;
+  const rand = /Windows/.test(navigator.userAgent) ? 7 : 0;
+  const x = Number.isFinite(sc.availLeft) ? sc.availLeft : 0, y = Number.isFinite(sc.availTop) ? sc.availTop : 0;
+  const b = { x: x - rand, y, width: sc.availWidth + 2 * rand, height: sc.availHeight + rand };
+  if (!(sc.availWidth > 0 && sc.availHeight > 0)) return;
   try {
     const cur = await desktop.window.getBounds();
     if (Math.abs(cur.width - b.width) < 8 && Math.abs(cur.height - b.height) < 8 && Math.abs(cur.x - b.x) < 8 && Math.abs(cur.y - b.y) < 8) return;
