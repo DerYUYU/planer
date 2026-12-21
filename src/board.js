@@ -89,9 +89,11 @@ export function initPlaner(ctx) {
       T.cards = new Map(rawTasks.filter((t) => t && typeof t.id === "string").map((t) => [t.id, k.normCard(t)]));
       T.meta = rawMeta;
       if (rawMeta.ui && typeof rawMeta.ui === "object") ctx.applyUi(rawMeta.ui);
+      const erst = !T.sure;
       if (tSure && mSure) { T.loaded = true; T.sure = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
       else T.loaded = true;
       render(); ctx.schedule();
+      if (erst && T.sure) eingangNachholen();
     };
     T.store.onTasks((list, md) => { if (moving) return; rawTasks = list; if (!md?.fromCache) tSure = true; apply(); },
       (e) => { clearTimeout(timer); timer = 0; T.note = "Karten: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; render(); });
@@ -142,7 +144,13 @@ export function initPlaner(ctx) {
     schalte();
   }
 
-  P.saveMeta = (m) => { T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).catch(() => toast("Einstellungen nicht gespeichert.")); };
+  // Das Meta-Dokument wird ganz ersetzt: erst schreiben, wenn der Stand vom Speicher bestätigt ist,
+  // sonst landen leere oder alte Pläne, Einstellungen und Frames darin.
+  const LAEDT = "Der Planer lädt noch. Bitte gleich noch einmal.";
+  P.saveMeta = (m) => {
+    if (!T.sure) { toast(LAEDT); return Promise.resolve(false); }
+    T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).then(() => true, () => { toast("Einstellungen nicht gespeichert."); return false; });
+  };
   P.savePlan = (plan) => P.saveMeta({ ...T.meta, plans: P.plans().map((x) => (x.id === plan.id ? plan : x)) });
 
   /** Karte ändern. Hält Fortschritt und „erledigt“ im Takt und zieht den Zeitblock im Kalender nach. */
@@ -267,14 +275,15 @@ export function initPlaner(ctx) {
     const save = () => {
       const titles = k.braindump(ta.value);
       if (!titles.length) { closeEingang(); return; }
-      // gibt es weder „Allgemeine To-dos“ noch „Eingang“, entsteht der Plan „Eingang“, damit kein Einfall verloren geht
-      if (!k.eingangZiel(P.plans())) createPlan(k.EINGANG_SPALTE);
-      const z = k.eingangZiel(P.plans(), p.newId().replace(/^t/, "b"));
-      if (!z) { toast("Der Eingang ließ sich nicht anlegen."); return; }
-      if (z.buckets) P.savePlan({ ...z.plan, buckets: z.buckets });
-      const keep = ctx.pref.lastPlan; // die Schnell-Eingabe soll den zuletzt genutzten Plan nicht verstellen
-      const made = titles.map((title) => P.createCard({ title, plan: z.plan.id, bucket: z.bucket })).filter(Boolean);
-      ctx.pref.lastPlan = keep; ctx.savePref();
+      if (!T.sure) {
+        // Stand noch nicht bestätigt: merken und nach dem Laden anlegen (auch über einen Neustart hinweg)
+        egWarte([...egWarte(), ...titles]);
+        closeEingang();
+        toast("Der Planer lädt noch. Der Einfall wird gleich nach dem Laden notiert.");
+        return;
+      }
+      const made = notiere(titles);
+      if (!made) return;
       closeEingang();
       toast(made.length === 1 ? `Im Eingang notiert: „${made[0].title}“` : `${made.length} Einfälle im Eingang notiert`);
     };
@@ -289,6 +298,37 @@ export function initPlaner(ctx) {
     document.body.append(inBox);
     ta.focus();
   };
+  /** Einfälle als Karten in den Eingang legen; null, wenn das nicht ging (nur mit bestätigtem Stand). */
+  function notiere(titles) {
+    // gibt es weder „Allgemeine To-dos“ noch „Eingang“, entsteht der Plan „Eingang“, damit kein Einfall verloren geht
+    if (!k.eingangZiel(P.plans()) && !createPlan(k.EINGANG_SPALTE)) return null;
+    const z = k.eingangZiel(P.plans(), p.newId().replace(/^t/, "b"));
+    if (!z) { toast("Der Eingang ließ sich nicht anlegen."); return null; }
+    if (z.buckets) P.savePlan({ ...z.plan, buckets: z.buckets });
+    const keep = ctx.pref.lastPlan; // die Schnell-Eingabe soll den zuletzt genutzten Plan nicht verstellen
+    const made = titles.map((title) => P.createCard({ title, plan: z.plan.id, bucket: z.bucket })).filter(Boolean);
+    ctx.pref.lastPlan = keep; ctx.savePref();
+    return made;
+  }
+  /** Warteschlange der Einfälle vor dem Laden (im Browser gemerkt, sonst nur im Fenster): ohne Wert lesen, mit Wert ersetzen. */
+  let egRam = [];
+  function egWarte(neu) {
+    if (neu === undefined) {
+      try { const v = JSON.parse(localStorage.getItem("planer.eingangWarte") || "null"); if (Array.isArray(v)) return v.filter((x) => typeof x === "string"); } catch { /* dann gilt egRam */ }
+      return egRam;
+    }
+    egRam = neu;
+    try { if (neu.length) localStorage.setItem("planer.eingangWarte", JSON.stringify(neu)); else localStorage.removeItem("planer.eingangWarte"); } catch { /* egRam reicht */ }
+    return neu;
+  }
+  function eingangNachholen() {
+    const titles = egWarte();
+    if (!titles.length) return;
+    egWarte([]);
+    const made = notiere(titles);
+    if (!made) { egWarte(titles); return; }
+    toast(made.length === 1 ? `Nach dem Laden im Eingang notiert: „${made[0].title}“` : `Nach dem Laden ${made.length} Einfälle im Eingang notiert`);
+  }
   // gilt in allen Bereichen, auch in Eingabefeldern; offene Fenster (Dialoge) haben Vorrang
   window.addEventListener("keydown", (ev) => {
     if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || (ev.code !== "KeyE" && ev.key?.toLowerCase() !== "e")) return;
@@ -498,6 +538,7 @@ export function initPlaner(ctx) {
 
   // ---------- Pläne ----------
   function editPlan(plan) {
+    if (!T.sure) { toast(LAEDT); return Promise.resolve(null); }
     return ask({ title: plan ? "Plan bearbeiten" : "Neuer Plan", ok: plan ? "Speichern" : "Anlegen", build: (box) => {
       const name = h("input", { type: "text", id: "plan-name", maxlength: "60", placeholder: "zum Beispiel Bachelorarbeit", value: plan?.name || "" });
       const sw = swatches(k.PLAN_COLORS, plan?.color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length]);
@@ -533,18 +574,21 @@ export function initPlaner(ctx) {
       if (!v) return null;
       if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
       const made = createPlan(v.name, v.color, v.autoPlan, v.zielarbeit);
+      if (!made) return null;
       if (v.weekGoal || v.group) P.savePlan({ ...made, ...(v.weekGoal ? { weekGoal: v.weekGoal, weekGoalOverrides: v.weekGoalOverrides } : {}), ...(v.group ? { group: v.group } : {}) });
       go({ kind: "plan", id: made.id, view: "board" });
       return made;
     });
   }
   function createPlan(name, color, autoPlan, zielarbeit) {
+    if (!T.sure) { toast(LAEDT); return null; }
     const plan = { id: p.newId().replace(/^t/, "p"), name, color: color || k.PLAN_COLORS[P.plans().length % k.PLAN_COLORS.length], buckets: [{ id: p.newId().replace(/^t/, "b"), name: "To do" }], labels: {}, createdAt: Date.now(), ...(typeof autoPlan === "boolean" ? { autoPlan } : {}), ...(typeof zielarbeit === "boolean" ? { zielarbeit } : {}) };
     P.saveMeta({ ...T.meta, plans: [...P.plans(), plan], schema: 2 });
     return plan;
   }
   async function deletePlan(plan) {
     const cards = P.cardsOf(plan.id);
+    if (!T.sure) { toast(LAEDT); return; }
     const n = cards.length;
     const ok = await ask({ title: "Plan löschen?", text: `„${plan.name}“ wird gelöscht${n ? (n === 1 ? ", mit seiner einen Karte" : `, mit seinen ${n} Karten`) : ""}. Das lässt sich nicht rückgängig machen.${cards.some((c) => c.block) ? " Zeitblöcke im Kalender bleiben stehen." : ""}`, ok: "Löschen", kind: "warn" });
     if (!ok) return;
@@ -1385,6 +1429,7 @@ export function initPlaner(ctx) {
   function wishCard(title) {
     const made = !k.planByName(P.plans(), k.WUNSCH_PLAN);
     const plan = made ? createPlan(k.WUNSCH_PLAN, null, false) : k.planByName(P.plans(), k.WUNSCH_PLAN);
+    if (!plan) return null;
     const last = ctx.pref.lastPlan;
     const c = P.createCard({ title, plan: plan.id });
     ctx.pref.lastPlan = last; ctx.savePref(); // Wünsche sollen „Neue Karte“ nicht in diesen Plan lenken

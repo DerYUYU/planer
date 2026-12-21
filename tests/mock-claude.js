@@ -61,8 +61,20 @@
   const fire = () => { for (const f of subs) setTimeout(f, 0); };
   const listen = (f) => { subs.add(f); setTimeout(f, 20); return () => subs.delete(f); };
   const md = { fromCache: false, hasPendingWrites: false };
+  // Langsamer Speicher (window.__mockDbHalte: [Pfad eines Dokuments]): der bestätigte Stand kommt erst nach
+  // window.__mockDbFrei(). window.__mockDbCache: {Pfad: Daten} liefert vorher einen alten Stand mit fromCache true.
+  const halte = new Set(window.__mockDbHalte || []), gehalten = [];
+  window.__mockDbFrei = () => { halte.clear(); for (const f of gehalten.splice(0)) f(); };
   const docRef = (path) => ({
-    onSnapshot: (cb) => listen(() => cb({ exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md })),
+    onSnapshot: (cb) => {
+      const send = () => cb({ exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md });
+      if (!halte.has(path)) return listen(send);
+      const alt = window.__mockDbCache?.[path];
+      if (alt !== undefined) setTimeout(() => cb({ exists: alt !== null, data: () => clone(alt), metadata: { fromCache: true, hasPendingWrites: false } }), 20);
+      let aus = null;
+      gehalten.push(() => { aus = listen(send); });
+      return () => aus?.();
+    },
     async get() { return { exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md }; },
     async set(v) { await new Promise((r) => setTimeout(r, 10)); store.docs[path] = clone(v); persist(); fire(); },
     async delete() { delete store.docs[path]; persist(); fire(); },

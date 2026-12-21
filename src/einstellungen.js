@@ -181,9 +181,11 @@ export function initSettings(P) {
     const yes = await ask({ title: "Sicherung einspielen?", ok: "Einspielen",
       text: `${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}, Stand ${stand}. Gleiche Einträge werden überschrieben, nichts wird gelöscht.` });
     if (!yes) return;
+    // erst mit bestätigtem Stand: die Sicherung wird in den geladenen Stand gemischt
+    if (!T.sure) { ctx.toast("Der Planer lädt noch. Bitte gleich noch einmal einspielen."); return; }
     const m = p.mergeBackup(r.data, T.meta);
     // Einstellungen der Oberfläche liegen in meta.ui; die Sicherung enthält sie getrennt
-    await P.saveMeta(m.meta);
+    if (!(await P.saveMeta(m.meta))) return;
     for (const c of m.cards) await P.putCardRaw(c);
     ctx.importUi(m.ui);
     ctx.toast(`Eingespielt: ${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}.`);
