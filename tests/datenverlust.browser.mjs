@@ -1,7 +1,8 @@
 // Browser-Tests gegen Datenverlust im Meta-Dokument (Pläne, Einstellungen, Frames), mit ausgedachten Daten:
 // K1: Speicher antwortet beim Start langsam, ein Einfall aus dem Eingang darf nichts überschreiben.
+// K2: Gerät zeigt einen alten Stand aus dem Zwischenspeicher, ein Ansichtswechsel darf ihn nicht zurückschreiben.
 // Startet den Prüfserver und den Playwright-Testbrowser ohne Fenster selbst (nie Edge oder den Browser des Nutzers).
-// Aufruf: node tests/datenverlust.browser.mjs [k1]   (ohne Angabe alle; Ende mit Code 1 bei einem Fehler)
+// Aufruf: node tests/datenverlust.browser.mjs [k1|k2]   (ohne Angabe beide; Ende mit Code 1 bei einem Fehler)
 import { spawn, execSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -95,9 +96,47 @@ async function k1() {
   } finally { s.ende(); }
 }
 
+async function k2() {
+  // altes Gerät: Zwischenspeicher kennt die neue Spalte, die Arbeitszeit und den Frame noch nicht
+  const alt = { schema: 2, plans: [{ ...planA, buckets: [planA.buckets[0]] }, planB], settings: {}, frames: [], ui: { theme: "dunkel", at: 1000 } };
+  const s = await seite(vorbereiten({ db: docs({ ...metaNeu, ui: { theme: "dunkel", at: 1000 } }), halte: [PLB], cache: { [PLB]: alt } }));
+  try {
+    // nur die Ansicht wechseln (Monat), dann das Design (Hell)
+    await s.js("document.querySelector('#calview .seg button[data-v=monat]').click()");
+    await wait(2200);
+    const m1 = await metaIm(s);
+    ok("K2 Ansichtswechsel schreibt keinen alten Stand", heil(m1), JSON.stringify(m1)?.slice(0, 200));
+    await s.js("document.getElementById('b-settings').click()");
+    await wait(300);
+    await s.js("(() => { const x = document.getElementById('st-theme'); x.value = 'hell'; x.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await wait(2200);
+    const m2 = await metaIm(s);
+    ok("K2 Design ändern schreibt keinen alten Stand", heil(m2), JSON.stringify(m2)?.slice(0, 200));
+    await s.js("window.__mockDbFrei()");
+    await wait(1500);
+    const m3 = await metaIm(s);
+    const ui = JSON.parse(await s.js(`JSON.stringify(Object.entries(window.__db.docs).filter(([k]) => k.startsWith(${JSON.stringify(PLB + "/ui/")})).map(([, v]) => v))`));
+    ok("K2 Nach dem Laden: Pläne, Einstellungen, Frames vom PC da", heil(m3), JSON.stringify(m3)?.slice(0, 200));
+    ok("K2 Design steht im eigenen Dokument, ohne Geräte-Werte", ui.length === 1 && ui[0].theme === "hell" && ui[0].view === undefined && ui[0].uiSize === undefined, JSON.stringify(ui));
+    ok("K2 keine Skriptfehler", !s.fehler.length, s.fehler.join(" / ").slice(0, 200));
+  } finally { s.ende(); }
+  // Umzug: Oberflächen-Einstellungen im alten Feld meta.ui landen ohne Verlust im eigenen Dokument
+  const u = await seite(vorbereiten({ db: docs({ ...metaNeu, ui: { theme: "hell", accent: "blau", weekends: false, view: "monat", at: 5000 } }) }));
+  try {
+    await wait(800);
+    const ui = JSON.parse(await u.js(`JSON.stringify(Object.entries(window.__db.docs).filter(([k]) => k.startsWith(${JSON.stringify(PLB + "/ui/")})).map(([, v]) => v))`));
+    const look = await u.js("({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent })");
+    ok("K2 Umzug: altes ui gilt auf dem Gerät", look.theme === "light" && look.accent === "blau", JSON.stringify(look));
+    ok("K2 Umzug: altes ui im eigenen Dokument", ui.length === 1 && ui[0].theme === "hell" && ui[0].accent === "blau" && ui[0].weekends === false && ui[0].at >= 5000, JSON.stringify(ui));
+    ok("K2 Umzug: Meta unverändert", heil(await metaIm(u)));
+    ok("K2 Umzug: keine Skriptfehler", !u.fehler.length, u.fehler.join(" / ").slice(0, 200));
+  } finally { u.ende(); }
+}
+
 try {
   await wait(400);
   if (!nur || nur === "k1") await k1();
+  if (!nur || nur === "k2") await k2();
 } catch (e) {
   ergebnis.push("FEHL Ablauf | " + (e?.stack || e));
 } finally {

@@ -38,6 +38,12 @@ const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Nu
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
 const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup", "chips", "uiSize"];
+// gehören zum Gerät (Ansicht, Größe, Fenster) und bleiben im Browser; die übrigen gleichen die Geräte ab
+const DEVICE_KEYS = new Set(["view", "ndays", "navSmall", "winFull", "uiSize"]);
+const SYNC_KEYS = UI_KEYS.filter((k) => !DEVICE_KEYS.has(k));
+/** Geteilte Oberflächen-Einstellungen mit Zeitstempel, so wie sie im eigenen Dokument stehen. */
+const uiShared = () => ({ ...Object.fromEntries(SYNC_KEYS.filter((k) => pref[k] !== undefined).map((k) => [k, pref[k]])), at: pref.uiAt || 0 });
+const sharedSig = () => JSON.stringify(SYNC_KEYS.map((k) => pref[k]));
 function cleanPref() {
   pref.view = VIEWS.test(pref.view || "") ? pref.view : "woche";
   pref.ndays = /^t[2-9]$/.test(pref.ndays || "") ? pref.ndays : "t3";
@@ -64,21 +70,25 @@ function applyTheme() {
 }
 const M = { api: null, loading: null }; // Mail-Bereich
 applyTheme();
-let uiTimer = 0;
+let uiTimer = 0, uiSig = sharedSig();
 function savePref(local) {
   try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ }
   if (local) return;
+  const sig = sharedSig();
+  if (sig === uiSig) return; // nur Werte des Geräts geändert: nichts abzugleichen
+  uiSig = sig;
   pref.uiAt = Date.now();
   try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* egal */ }
   clearTimeout(uiTimer);
-  uiTimer = setTimeout(() => planer?.saveUi(Object.fromEntries([...UI_KEYS.filter((k) => pref[k] !== undefined).map((k) => [k, pref[k]]), ["at", pref.uiAt]])), 1500);
+  uiTimer = setTimeout(() => planer?.saveUi(uiShared()), 1500);
 }
 /** Einstellungen von einem anderen Gerät übernehmen, wenn sie neuer sind. */
 function applyUi(ui) {
-  if (!(ui.at > (pref.uiAt || 0))) return;
-  for (const k of UI_KEYS) if (ui[k] !== undefined) pref[k] = ui[k];
+  if (!(ui?.at > (pref.uiAt || 0))) return;
+  for (const k of SYNC_KEYS) if (ui[k] !== undefined) pref[k] = ui[k];
   pref.uiAt = ui.at;
   cleanPref();
+  uiSig = sharedSig();
   savePref(true);
   applyTheme(); applyNav();
   S.view = pref.view;
@@ -1801,7 +1811,7 @@ function importUi(ui) {
   syncWatches(); renderSide(); schedule();
 }
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, uiSnapshot, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   merke: () => merke(), allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),
