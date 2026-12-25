@@ -79,7 +79,8 @@ async function oeffne(base, vorher, o, prof, weg) {
   const pending = new Map(), fehler = [], netz = [];
   ws.addEventListener("message", (m) => {
     const d = JSON.parse(m.data);
-    if (d.id && pending.has(d.id)) { pending.get(d.id)(d.result || {}); pending.delete(d.id); }
+    // meldet der Testbrowser einen Fehler (etwa „Execution context was destroyed“), wirft js() statt still nichts zu liefern
+    if (d.id && pending.has(d.id)) { pending.get(d.id)(d.error ? { exceptionDetails: { text: "Testbrowser: " + d.error.message } } : d.result || {}); pending.delete(d.id); }
     if (d.method === "Runtime.exceptionThrown") fehler.push(d.params.exceptionDetails?.exception?.description || d.params.exceptionDetails?.text);
     if (d.method === "Network.requestWillBeSent") netz.push(d.params.request.url);
   });

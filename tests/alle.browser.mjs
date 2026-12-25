@@ -25,12 +25,14 @@ const codes = await Promise.all(L.map(([name, datei, args, env]) => new Promise(
   let text = "";
   p.stdout.on("data", (d) => { text += d; });
   p.stderr.on("data", (d) => { text += d; });
-  p.on("close", (code) => {
+  p.on("close", (code, signal) => {
+    const fehl = code !== 0; // auch ein abgebrochener Lauf (code null, mit Signal) ist nicht in Ordnung
     writeFileSync(join(out, name + ".txt"), text);
     const z = text.split("\n");
-    console.log(`${code ? "FEHL" : "OK  "} ${name}: ${z.filter((x) => x.startsWith("OK")).length} Prüfungen in Ordnung, ${Math.round((Date.now() - start) / 1000)} s`);
-    if (code) console.log(z.filter((x) => /^(FEHL|ABBRUCH)|Error/.test(x)).map((x) => "     " + x.slice(0, 400)).join("\n") || text.slice(-1500));
-    fertig(code);
+    console.log(`${fehl ? "FEHL" : "OK  "} ${name}: ${z.filter((x) => x.startsWith("OK")).length} Prüfungen in Ordnung, ${Math.round((Date.now() - start) / 1000)} s`);
+    if (signal) console.log("     abgebrochen mit " + signal);
+    if (fehl) console.log(z.filter((x) => /^(FEHL|ABBRUCH)|Error/.test(x)).map((x) => "     " + x.slice(0, 400)).join("\n") || text.slice(-1500));
+    fertig(fehl ? code || 1 : 0);
   });
 })));
 console.log(`Ausgaben und Fotos: ${out}`);

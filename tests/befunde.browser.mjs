@@ -219,10 +219,14 @@ await laufen({
   // ---------- S6, S7 ----------
   s6: async (base, ok) => {
     const b = new Date(); b.setHours(11, 0, 0, 0);
-    const extra = `window.__mockExtra = [["Kopierprobe", "${b.toISOString()}", "${new Date(+b + 36e5).toISOString()}"]];`;
+    const roh = { location: "Raum 2", colorId: "5", visibility: "private", transparency: "transparent", reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] } };
+    const extra = `window.__mockExtra = [["Kopierprobe", "${b.toISOString()}", "${new Date(+b + 36e5).toISOString()}", null, null, ${JSON.stringify(roh)}]];`;
     const s = await start(base, {}, { pref: { area: "kalender", view: "tag" }, warte: 1500, skript: extra });
-    // Attrappe kennt diese Angaben nur am Rohtermin: über update_event nicht setzbar, darum über den geladenen Termin
-    await s.js(`claude.use("mcp").then((m) => m.callTool("Google Calendar", "list_events", { calendarId: "haupt@example.org", startTime: "2000", endTime: "3000" })).then((r) => { const e = r.payload.events.find((x) => x.summary === "Kopierprobe"); Object.assign(window.__ev = e, {}); })`).catch(() => {});
+    // S6: Duplizieren übernimmt Ort, Farbe, Sichtbarkeit, „frei“ und die Erinnerung des Termins
+    await s.js("(() => { const n = [...document.querySelectorAll('.ev')].find((x) => x.textContent.includes('Kopierprobe')), r = n.getBoundingClientRect(); n.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 10, button: 2 })); })()"); await wait(300);
+    await s.klick(".pb-mz", "Duplizieren"); await wait(500);
+    const kopie = (await s.schreibt()).find((w) => w.tool === "create_event")?.input;
+    ok("Duplizieren übernimmt Ort, Farbe, Sichtbarkeit, frei und Erinnerung", !!kopie && kopie.location === "Raum 2" && kopie.colorId === "5" && kopie.visibility === "private" && kopie.availability === "AVAILABILITY_FREE" && kopie.overrideReminders?.[0]?.minutes === 30, JSON.stringify(kopie));
     const hin = "(() => { const e = [...document.querySelectorAll('.ev')].find((n) => n.textContent.includes('Kopierprobe')); const r = e.getBoundingClientRect(); for (const t of ['pointerdown', 'pointerup']) e.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: r.left + 10, clientY: r.top + 10, button: 0, buttons: t === 'pointerdown' ? 1 : 0, pointerId: 1 })); e.click(); })()";
     await s.js(hin); await wait(400);
     ok("Terminfenster hat den Fokus", await s.js("document.getElementById('dlg').contains(document.activeElement)"));
