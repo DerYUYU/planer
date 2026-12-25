@@ -123,10 +123,10 @@ await laufen({
   },
   // ---------- W6: Serie ab hier ändern ----------
   w6: async (base, ok) => {
-    const lauf = async (code, trotzdem) => {
-      const s = await start(base, {}, { pref: { area: "kalender", view: "woche" }, warte: 1500, skript: `window.__mockGoogle = (t, i) => (t === "create_event" ? { code: "${code}", trotzdem: ${trotzdem} } : null);` });
+    const lauf = async (code, trotzdem, { extra = "", vorher = "" } = {}) => {
+      const s = await start(base, {}, { pref: { area: "kalender", view: "woche" }, warte: 1500, skript: `${extra}window.__mockGoogle = (t, i) => (t === "create_event" ? { code: "${code}", trotzdem: ${trotzdem} } : null);` });
       await s.js("(() => { const e = [...document.querySelectorAll('.ev')].find((n) => n.textContent.includes('Trading-Retro')); const r = e.getBoundingClientRect(); for (const t of ['pointerdown', 'pointerup']) e.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: r.left + 10, clientY: r.top + 10, button: 0, buttons: t === 'pointerdown' ? 1 : 0, pointerId: 1 })); e.click(); })()"); await wait(400);
-      await s.js("document.getElementById('f-scope-future').click(); document.getElementById('f-title').value = 'Retro neu'"); await s.klick("#a-save"); await wait(1500);
+      await s.js("document.getElementById('f-scope-future').click(); document.getElementById('f-title').value = 'Retro neu';" + vorher); await s.klick("#a-save"); await wait(1500);
       const w = (await s.schreibt()).filter((x) => x.tool === "update_event" && x.input.recurrenceData), t = await s.toast();
       s.ende();
       return { w, t };
@@ -136,6 +136,15 @@ await laufen({
     ok("und gemeldet", /alte Serie ist unverändert wiederhergestellt/.test(a.t), a.t);
     const b = await lauf("upstream_error", true);
     ok("Antwort fehlt, neue Serie ist da: nichts zurückgeschrieben", b.w.length === 1 && /Ab diesem Termin geändert/.test(b.t), JSON.stringify(b.w) + b.t);
+    // Nachtrag 25.12.2026: die neue Serie beginnt einen Tag früher, gesucht wird an ihrem ersten Tag
+    const tagFrueher = "(() => { const d = document.getElementById('f-sdate'), t = new Date(d.value + 'T12:00:00'); t.setDate(t.getDate() - 1); d.value = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); d.dispatchEvent(new Event('change', { bubbles: true })); })()";
+    const c = await lauf("upstream_error", true, { vorher: tagFrueher });
+    ok("Antwort fehlt, neue Serie liegt an einem anderen Tag: nichts zurückgeschrieben", c.w.length === 1 && /Ab diesem Termin geändert/.test(c.t), JSON.stringify(c.w) + c.t);
+    // eine andere Serie mit gleichem Titel (anderer Kalender, andere Uhrzeit) gilt nicht als die neue
+    const so = new Date(); so.setDate(so.getDate() - ((so.getDay() + 6) % 7) + 6); so.setHours(9, 0, 0, 0);
+    const fremd = `window.__mockExtra = [["Retro neu", "${so.toISOString()}", "${new Date(+so + 36e5).toISOString()}", null, null, { cal: 1, recurringEventId: "anders" }]];`;
+    const d = await lauf("upstream_error", false, { extra: fremd });
+    ok("Antwort fehlt, nur eine fremde Serie heißt gleich: alte Regel wird zurückgeschrieben", d.w.length === 2 && d.w[1].input.recurrenceData[0] === "RRULE:FREQ=WEEKLY;BYDAY=SU" && /alte Serie ist unverändert wiederhergestellt/.test(d.t), JSON.stringify(d.w) + d.t);
   },
   // ---------- W7: Tagesgrenze ----------
   w7: async (base, ok) => {

@@ -102,7 +102,8 @@ function applyUi(ui) {
   if (!(ui?.at > uiBasis.at)) return;
   const hierNeuer = (pref.uiAt || 0) > ui.at, behalten = new Map();
   for (const k of SYNC_KEYS) {
-    if (ui[k] === undefined) continue;
+    // fehlt der Schlüssel drüben, bleibt eine eigene, noch nicht geschriebene Änderung als offen vermerkt
+    if (ui[k] === undefined) { if (uiWert(k) !== uiBasis.werte[k]) behalten.set(k, uiBasis.werte[k]); continue; }
     const drueben = JSON.stringify(ui[k]), hier = uiWert(k) !== uiBasis.werte[k];
     // die KI-Wahl eines anderen Geräts gilt nur, solange hier noch keine getroffen ist
     if ((k === "mailKi" && typeof pref.mailKi === "boolean") || (hier && (hierNeuer || drueben === uiBasis.werte[k]))) { if (hier) behalten.set(k, drueben); } else pref[k] = ui[k];
@@ -1471,8 +1472,11 @@ async function saveFuture(e, f, timeIn, title, loc, desc, remind, extra = {}) {
   if (await write("create_event", input, "Ab diesem Termin geändert", () => { nein = true; })) return;
   // Die alte Serie ist gekürzt, die neue fehlt vielleicht: nachsehen und sonst die alte Regel zurückschreiben
   if (!nein) {
-    const r = await rangeEvents(key, 1);
-    const da = r.events.some((x) => x.raw?.recurringEventId && x.raw.recurringEventId !== serie.eventId && (x.title || "(Ohne Titel)") === input.summary);
+    // am ersten Tag der neuen Serie suchen (er kann verschoben sein), und nur im selben Kalender zur selben Zeit:
+    // eine andere Serie mit gleichem Titel darf nicht als die neue gelten, sonst fehlten alle künftigen Termine
+    const r = await rangeEvents(f.allDay ? f.startKey : z.dayKey(f.startMs), 1);
+    const da = r.events.some((x) => x.calId === e.calId && x.raw?.recurringEventId && x.raw.recurringEventId !== serie.eventId && (x.title || "(Ohne Titel)") === input.summary
+      && !!x.allDay === !!f.allDay && (f.allDay ? x.startKey === f.startKey : Math.abs(x.startMs - f.startMs) < 6e4));
     if (da) { toast("Ab diesem Termin geändert"); return; }
     if (r.failed) { toast(`Unklar, ob die neue Serie ab ${tag} angelegt ist. Bitte in Google Kalender nachsehen; „Rückgängig“ stellt die alte Serie wieder her.`, zurueck); return; }
   }

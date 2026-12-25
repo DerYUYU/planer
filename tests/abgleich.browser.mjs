@@ -46,6 +46,15 @@ await laufen({
     ok("neuerer Stand des anderen Geräts bleibt", ui.theme === "hell" && ui.accent === "blau" && ui.colors?.["ich@beispiel.example"] === "#d50000", JSON.stringify(ui));
     s.ende();
   },
+  // Nachtrag: kurz nach einer eigenen Änderung kommt ein Stand, dem dieser Schlüssel fehlt; die Änderung muss trotzdem hinaus
+  fehlt: async (base, ok) => {
+    const s = await seite(base, vorbereiten({ db: alles(meta(), { theme: "dunkel", accent: "violett", at: 1000 }), pref: { ...pref, uiAt: 1000 } }), { warte: 1500 });
+    await stelle(s, "st-theme", "hell");
+    await fremd(s, { accent: "blau", at: Date.now() + 1000 }); await wait(3000);
+    const ui = await uiIm(s);
+    ok("eigene Änderung ist geschrieben, die fremde bleibt", ui.theme === "hell" && ui.accent === "blau", JSON.stringify(ui));
+    s.ende();
+  },
   // Neues Gerät: eine frühe Änderung darf die vorhandenen Einstellungen nicht durch Vorgaben ersetzen
   neuesGeraet: async (base, ok) => {
     const s = await seite(base, vorbereiten({ db: alles(meta(), { theme: "dunkel", accent: "blau", colors: farben, weekends: false, at: 5000 }), pref, halte: [UI] }));
