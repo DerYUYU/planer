@@ -116,19 +116,19 @@ test("W10: nur geänderte Felder, Zeitblock und Zeiten als Ganzes", () => {
 });
 
 /** Kleiner Speicher mit den Regeln von claude.ai: update braucht das Dokument und mischt Objekte. */
-function attrappe({ mitUpdate = true, getFehler = null } = {}) {
-  const docs = {}, log = [];
+function attrappe({ mitUpdate = true, getFehler = null, fehltCode = "invalid_argument" } = {}) {
+  const docs = {}, log = [], a = { stoer: null }; // a.stoer: (art) => Fehlercode oder null
   const misch = (a, b) => { const o = { ...a }; for (const [x, v] of Object.entries(b)) o[x] = v && typeof v === "object" && !Array.isArray(v) && o[x] && typeof o[x] === "object" && !Array.isArray(o[x]) ? misch(o[x], v) : v; return o; };
   const doc = (pfad) => ({
-    async get() { if (getFehler) throw getFehler; return { exists: pfad in docs, data: () => structuredClone(docs[pfad]), metadata: { fromCache: false } }; },
-    async set(v) { log.push(["set", pfad, v]); docs[pfad] = structuredClone(v); },
-    ...(mitUpdate ? { async update(v) { log.push(["update", pfad, v]); if (!(pfad in docs)) throw { code: "invalid_argument" }; docs[pfad] = misch(docs[pfad], structuredClone(v)); } } : {}),
+    async get() { const code = a.stoer?.("get"); if (getFehler || code) throw getFehler || { code }; return { exists: pfad in docs, data: () => structuredClone(docs[pfad]), metadata: { fromCache: false } }; },
+    async set(v) { const code = a.stoer?.("set"); if (code) throw { code }; log.push(["set", pfad, v]); docs[pfad] = structuredClone(v); },
+    ...(mitUpdate ? { async update(v) { const code = a.stoer?.("update"); if (code) throw { code }; log.push(["update", pfad, v]); if (!(pfad in docs)) throw { code: fehltCode }; docs[pfad] = misch(docs[pfad], structuredClone(v)); } } : {}),
     async delete() { delete docs[pfad]; },
     onSnapshot: () => () => {},
     collection: (n) => ({ doc: (id) => doc(`${pfad}/${n}/${id}`), onSnapshot: () => () => {} }),
   });
   const use = async (n) => ({ db: { doc }, user: { id: async () => "mara" } })[n] ?? null;
-  return { docs, log, claude: { use } };
+  return Object.assign(a, { docs, log, claude: { use } });
 }
 const KP = "data/users/mara/planer/tasks/t1", MP = "data/users/mara/planer";
 for (const mitUpdate of [true, false]) {
@@ -175,6 +175,80 @@ test("W10: Pläne, Einstellungen und Frames überschreiben sich nicht gegenseiti
   assert.ok(!("goal" in m.plans[0]));
   assert.deepEqual(m.settings, { buffer: 0.1, pause: 15 });
   assert.equal(m.frames.length, 1);
+});
+// ---------- Nachtrag 25.12.2026: nach einem gescheiterten Schreiben zählt der letzte bestätigte Stand ----------
+const KAPUTT = () => "permission_denied"; // kein Aussetzer: wird nicht von selbst wiederholt
+test("Gescheitert: neue Karte, geändert und zurückgeändert, entsteht trotzdem ganz", async () => {
+  const a = attrappe(), s = await openStore(a.claude), c = card("t1");
+  a.stoer = KAPUTT;
+  await assert.rejects(s.putTask(c));
+  await assert.rejects(s.putTask({ ...c, due: T }, c));
+  a.stoer = null;
+  await s.putTask(c, { ...c, due: T }); // wieder wie am Anfang: gegen den Stand im Fenster gäbe es nichts zu schreiben
+  assert.equal(a.docs[KP]?.title, "t1");
+  assert.equal(a.docs[KP].plan, "p1");
+});
+test("Gescheitert: zwei schnelle Änderungen, die erste scheitert, beide kommen an", async () => {
+  const a = attrappe(), s = await openStore(a.claude), v0 = card("t1"), v1 = { ...v0, title: "B" }, v2 = { ...v1, progress: 2 };
+  await s.putTask(v0);
+  let n = 0;
+  a.stoer = () => (n++ ? null : "permission_denied");
+  const erst = s.putTask(v1, v0), dann = s.putTask(v2, v1);
+  await assert.rejects(erst);
+  await dann;
+  assert.equal(a.docs[KP].title, "B");
+  assert.equal(a.docs[KP].progress, 2);
+});
+test("Gescheitert: Karte gelöscht und wieder angelegt, der alte Stand zählt nicht mehr", async () => {
+  const a = attrappe(), s = await openStore(a.claude), c = card("t1");
+  await s.putTask(c);
+  a.stoer = KAPUTT;
+  await assert.rejects(s.putTask({ ...c, title: "B" }, c));
+  a.stoer = null;
+  await s.deleteTask("t1");
+  assert.ok(!(KP in a.docs));
+  await s.putTask(c); // Rückgängig legt die Karte wieder an
+  assert.equal(a.docs[KP]?.title, "t1");
+});
+test("Gescheitert: Einstellung noch einmal speichern schreibt sie, obwohl sich im Fenster nichts mehr ändert", async () => {
+  const a = attrappe(), s = await openStore(a.claude);
+  const m0 = { schema: 2, plans: [{ id: "p1", name: "A", buckets: [] }], settings: { dayStart: 0 } }, m1 = { ...m0, settings: { dayStart: 240 } };
+  await s.setMeta(m0);
+  a.stoer = KAPUTT;
+  await assert.rejects(s.setMeta(m1, m0));
+  a.stoer = null;
+  a.docs[MP].plans = [...a.docs[MP].plans, { id: "p2", name: "vom anderen Gerät", buckets: [] }];
+  await s.setMeta(m1, m1);
+  assert.equal(a.docs[MP].settings.dayStart, 240);
+  assert.deepEqual(a.docs[MP].plans.map((x) => x.id), ["p1", "p2"]);
+});
+test("Zeitblock: was ein anderes Gerät ergänzt hat, mischt sich nicht halb hinein", async () => {
+  const a = attrappe(), s = await openStore(a.claude);
+  const c = card("t1", { block: { calId: "c", startMs: 1, endMs: 2 } });
+  await s.putTask(c);
+  a.docs[KP].block = { ...a.docs[KP].block, ganztags: true }; a.docs[KP].note = "vom anderen Gerät";
+  await s.putTask({ ...c, block: { calId: "c", startMs: 5, endMs: 6 } }, c);
+  assert.deepEqual(a.docs[KP].block, { calId: "c", startMs: 5, endMs: 6 });
+  assert.equal(a.docs[KP].note, "vom anderen Gerät");
+});
+test("Ohne Antwort beim Lesen wird eine Liste nicht blind überschrieben, sondern später nachgeholt", async () => {
+  const a = attrappe(), s = await openStore(a.claude);
+  const c = card("t1", { checklist: [{ id: "a", text: "eins", done: false }] });
+  await s.putTask(c);
+  a.docs[KP].checklist = [...a.docs[KP].checklist, { id: "b", text: "vom anderen Gerät", done: false }];
+  const neu = { ...c, checklist: [{ id: "a", text: "eins", done: true }] };
+  a.stoer = (art) => (art === "get" ? "unavailable" : null);
+  await assert.rejects(s.putTask(neu, c), (e) => e.code === "unavailable");
+  assert.equal(a.docs[KP].checklist.length, 2);
+  a.stoer = null;
+  await s.putTask(neu, neu); // der Wiederholer im Brett kennt nur noch den Stand im Fenster
+  assert.deepEqual(a.docs[KP].checklist.map((x) => [x.id, x.done]), [["a", true], ["b", false]]);
+});
+test("Fehlt das Dokument, entsteht es ganz, auch wenn der Speicher dafür not_found meldet", async () => {
+  const a = attrappe({ fehltCode: "not_found" }), s = await openStore(a.claude), c = card("t1");
+  await s.putTask({ ...c, due: T }, c);
+  assert.equal(a.docs[KP]?.title, "t1");
+  assert.equal(a.docs[KP].due, T);
 });
 test("Altes Format: Karte aus Etappe 2 bleibt lesbar und behält unbekannte Felder", async () => {
   const a = attrappe(), s = await openStore(a.claude);

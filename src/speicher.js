@@ -68,9 +68,14 @@ async function nochmal(fn) {
 }
 /** Fällt in einem Objekt ein Schlüssel weg? update() mischt Objekte, der alte Schlüssel bliebe dann stehen. */
 const restBleibt = (felder, stand) => Object.entries(felder).some(([x, v]) => objekt(v) && objekt(stand[x]) && (Object.keys(stand[x]).some((y) => !(y in v)) || restBleibt(v, stand[x])));
+/** update() auf ein Dokument, das es nicht gibt: dann geht es mit dem frischen Stand weiter (und das Dokument entsteht ganz). */
+const fehlt = (e) => e?.code === "invalid_argument" || e?.code === "not_found";
 /**
  * Dokument schreiben: ohne alt ganz, sonst nur die Änderung. Einfache Felder gehen direkt hinaus; Listen mit Kennung
- * (Checkliste, Pläne) brauchen erst den frischen Stand. Fehlt das Dokument im Speicher, entsteht es ganz.
+ * (Checkliste, Pläne) und Objekte (Zeitblock) brauchen erst den frischen Stand: update() mischt Objekte, und was ein
+ * anderes Gerät dort gerade ergänzt hat, bliebe sonst halb stehen. Fehlt das Dokument im Speicher, entsteht es ganz.
+ * Antwortet der Speicher beim Lesen nicht, wird nicht blind geschrieben (das überschriebe, was ein anderes Gerät
+ * geändert hat), sondern mit „unavailable“ abgebrochen: der Aufrufer behält die Änderung und versucht es wieder.
  */
 async function schreibe(ref, alt, neu, tief) {
   if (!alt) return nochmal(() => ref.set(neu));
@@ -78,17 +83,19 @@ async function schreibe(ref, alt, neu, tief) {
   const direkt = felderFuer(alt, neu, null);
   if (!Object.keys(direkt).length && !weg.length) return undefined;
   const liste = (x) => mitIds(x) && x.length > 0;
-  if (kann && !tief && !weg.length && !restBleibt(direkt, alt) && !Object.keys(direkt).some((x) => liste(direkt[x]) || liste(alt[x]))) {
-    try { return await nochmal(() => ref.update(direkt)); } catch (e) { if (e?.code !== "invalid_argument") throw e; }
+  let ohneDok = false;
+  if (kann && !tief && !weg.length && !Object.keys(direkt).some((x) => objekt(direkt[x]) || liste(direkt[x]) || liste(alt[x]))) {
+    try { return await nochmal(() => ref.update(direkt)); } catch (e) { if (!fehlt(e)) throw e; ohneDok = true; }
   }
-  const r = await lies(ref);
-  if (r && !r.da) return nochmal(() => ref.set(neu));
-  const frisch = r?.daten || null;
+  const r = (await lies(ref)) || (await lies(ref, 6000));
+  if (r ? !r.da : ohneDok) return nochmal(() => ref.set(neu));
+  if (!r) throw Object.assign(new Error("Der Speicher antwortet nicht."), { code: "unavailable" });
+  const frisch = r.daten;
   const felder = felderFuer(alt, neu, frisch, tief);
-  if (kann && !weg.length && !restBleibt(felder, frisch || alt)) {
-    try { return await nochmal(() => ref.update(felder)); } catch (e) { if (e?.code !== "invalid_argument") throw e; }
+  if (kann && !weg.length && !restBleibt(felder, frisch)) {
+    try { return await nochmal(() => ref.update(felder)); } catch (e) { if (!fehlt(e)) throw e; }
   }
-  const ganz = { ...(frisch || neu), ...felder };
+  const ganz = { ...frisch, ...felder };
   for (const x of weg) delete ganz[x];
   return nochmal(() => ref.set(ganz));
 }
@@ -132,11 +139,13 @@ export async function openStore(claude) {
     queues.set(key, next);
     return next;
   };
-  // Schlug ein Schreiben fehl, gilt für das nächste weiter der Stand davor, sonst fehlte die Änderung für immer.
+  // Je Dokument der letzte bestätigte Stand, solange ein Schreiben offen ist (null: das Dokument gibt es noch nicht).
+  // Verglichen wird immer dagegen und nie gegen den Stand im Fenster: sonst ginge nach einem gescheiterten Schreiben
+  // nur die nächste Änderung hinaus und die gescheiterte fehlte für immer. Gilt für Karten, Pläne und Einstellungen.
   const offen = new Map();
   const aendern = (key, ref, vor, neu, tief) => queued(key, async () => {
-    const alt = offen.get(key) || vor;
-    try { await schreibe(ref, alt, neu, tief); offen.delete(key); } catch (e) { if (alt) offen.set(key, alt); throw e; }
+    const alt = offen.has(key) ? offen.get(key) : vor;
+    try { await schreibe(ref, alt, neu, tief); offen.delete(key); } catch (e) { offen.set(key, alt); throw e; }
   });
   return {
     kind: "db", note: "",
@@ -169,10 +178,11 @@ export async function openStore(claude) {
         try { da = (await col.doc(t.id).get())?.exists === true; } catch { /* dann zählt der bestätigte Stand im Planer */ }
         if (da) return false;
         await col.doc(t.id).set(body);
+        offen.delete("t:" + t.id);
         return true;
       });
     },
-    deleteTask(id) { return queued("t:" + id, () => col.doc(id).delete()); },
+    deleteTask(id) { return queued("t:" + id, async () => { await col.doc(id).delete(); offen.delete("t:" + id); }); }, // danach zählt kein alter Stand mehr
     /** Pläne, Einstellungen, Frames speichern. alt: Stand davor, dann wird nur die Änderung übertragen. */
     setMeta(m, alt = null) { const neu = clean(m), vor = alt && clean(alt); return aendern("meta", base, vor, neu, true); },
   };
