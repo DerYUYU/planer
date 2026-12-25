@@ -195,6 +195,8 @@
 @keyframes kchk-tick{0%,25%{transform:scale(0) rotate(-25deg)}65%{transform:scale(1.2) rotate(0)}100%{transform:scale(1)}}
 @keyframes bdone-pop{0%{color:var(--acc)}40%{color:var(--acc);transform:scale(1.06)}100%{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.kchk.pop,.kchk.pop svg,.bcol-done button.pop{animation:none}}
+/* mit dem Finger: Abhak-Kreis und Timer-Knopf sehen gleich aus, lassen sich aber auf einer größeren Fläche treffen */
+@media (pointer:coarse){.kchk,.ktimer{position:relative}.kchk::after,.ktimer::after{content:"";position:absolute;inset:-9px}}
 .kt{flex:1;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
 .kcl{list-style:none;margin:0;padding:0 0 0 2px;display:flex;flex-direction:column;gap:3px}
 .kcl label{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--mute);cursor:pointer;overflow-wrap:anywhere}

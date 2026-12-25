@@ -151,6 +151,18 @@ await laufen({
     ok("Klick auf eine Woche öffnet sie", /Lange her/.test(await s.text("#rb-donelist") || ""), await s.text("#rb-donelist"));
     s.ende();
   },
+  // am Handy: Abhak-Kreis und Timer-Knopf sind klein, die Trefferfläche ist größer als das Bild
+  finger: async (base, ok) => {
+    const s = await start(base, { karte1: karte({ title: "Beet" }) }, { pref: { area: "planer", planRoute: { kind: "plan", id: "pa", view: "board" } }, breite: 390, hoehe: 844 });
+    const trifft = (sel) => s.js(`(() => { const n = document.querySelector(${JSON.stringify(sel)}), r = n.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top - 6) === n; })()`);
+    ok("mit der Maus bleibt die Fläche genau so groß wie der Knopf", !(await trifft(".kcard[data-id='karte1'] .kchk")));
+    await s.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }); await wait(400);
+    ok("Finger-Bedienung wird erkannt", await s.js("matchMedia('(pointer:coarse)').matches"));
+    ok("Abhak-Kreis lässt sich knapp daneben treffen", await trifft(".kcard[data-id='karte1'] .kchk"));
+    ok("Timer-Knopf ebenso", await trifft(".kcard[data-id='karte1'] .ktimer"));
+    ok("der Kreis sieht gleich aus", (await s.js("(() => { const r = document.querySelector('.kcard .kchk').getBoundingClientRect(); return r.width + 'x' + r.height; })()")) === "18x18");
+    s.ende();
+  },
   erinnerung: async (base, ok) => {
     const k1 = { karte1: karte({ title: "Beet", block: { calId: CAL, eventId: "z1", startMs: um(9, 4), endMs: um(9, 34), at: 1 } }) };
     const s = await start(base, k1, { pref: { area: "kalender" }, warte: 2500, skript: termine(k1) });
