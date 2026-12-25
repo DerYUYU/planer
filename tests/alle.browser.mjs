@@ -15,6 +15,7 @@ const L = [
   ["sonntag", "tests/browser-check.mjs", [join(out, "sonntag")], { PRUEF_JETZT: "2026-12-20T14:00" }],
   ["datenverlust", "tests/datenverlust.browser.mjs", []],
   ["befunde", "tests/befunde.browser.mjs", []],
+  ["ausbau", "tests/ausbau.browser.mjs", []],
   ["befehle", "src/befehle/test/bedienung.mjs", [join(out, "befehle")]],
 ];
 const start = Date.now();
