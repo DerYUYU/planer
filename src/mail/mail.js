@@ -71,7 +71,7 @@ export function mountMail(container, opts = {}) {
     me: new Set(), myName: "", labels: [], counts: new Map(),
     closed: new Set(Array.isArray(ui.closed) ? ui.closed : []), more: !!ui.more, navMin: !!ui.navMin,
     msgUi: new Map(), summary: new Map(),
-    triageFilter: "alle", autoOrder: ui.autoOrder !== false,
+    triageFilter: "alle", autoOrder: opts.autoOrder === true,
     att: new Map(), attIds: new Set(), undo: null,
     sample: typeof opts.sample === "function" ? opts.sample : null,
   };
@@ -133,6 +133,7 @@ export function mountMail(container, opts = {}) {
   // Erst die Labels (Reiter, Zahlen), dann die Liste; hängt die Antwort, startet die Liste trotzdem.
   Promise.race([loadLabels(true), new Promise((r) => setTimeout(r, 2500))]).finally(() => startList());
   findMe();
+  composer.anbieten();
   document.addEventListener("keydown", onKey);
   // Unsichtbar (Kalender gezeigt): Liste nicht mehr jede Minute abfragen, beim Zurückkommen wieder.
   const sizeWatch = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
@@ -163,7 +164,7 @@ export function mountMail(container, opts = {}) {
       compose: (pre) => gmail && composer.open({ mode: "new", ...(pre || {}) }),
       refresh: () => gmail && refresh(),
       focusSearch: () => searchIn.focus(),
-      setTheme,
+      setTheme, setAutoOrder: (an) => { if (gmail) setAuto(an); },
       destroy: () => { stopWatch?.(); sizeWatch?.disconnect(); document.removeEventListener("visibilitychange", wake); window.removeEventListener("focus", wake); clearTimeout(readTimer); order.destroy(); listGen++; attGen++; enrichGen++; tabGen++; composer.destroy(); reader.destroy(); document.removeEventListener("keydown", onKey); root.remove(); },
     };
   }
@@ -173,7 +174,9 @@ export function mountMail(container, opts = {}) {
     if (t === "light" || t === "dark") { root.dataset.theme = t; root.style.colorScheme = t; }
     else if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (/^[a-z][a-z0-9-]*$/.test(k) && typeof v === "string") root.style.setProperty(`--${k}`, v);
   }
-  function saveUi() { store.set(UI_KEY, { closed: [...S.closed], more: S.more, navMin: S.navMin, autoOrder: S.autoOrder }); }
+  /** „Posteingang von selbst ordnen“ ein- oder ausschalten; gemerkt wird es im Planer (opts.onAutoOrder). */
+  function setAuto(an) { if (S.autoOrder === an) return; S.autoOrder = an; if (an) order.auto(S.threads); renderList(); }
+  function saveUi() { store.set(UI_KEY, { closed: [...S.closed], more: S.more, navMin: S.navMin }); }
   function visible() { return root.isConnected && root.getClientRects().length > 0; }
   function schedule() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; renderList(); }); }
   function setNote(text, kind = "", action) {
@@ -182,7 +185,7 @@ export function mountMail(container, opts = {}) {
     if (!text) return;
     note.append(h("span", { text }));
     if (action?.href) note.append(extLink(action.href, action.label) || "");
-    else if (action) note.append(h("button", { type: "button", class: "pm-link", onclick: action.run, text: action.label }));
+    else if (action) for (const a of [action].flat()) note.append(h("button", { type: "button", class: "pm-link", onclick: a.run, text: a.label }));
     note.append(iconBtn("close", "Hinweis schließen", () => setNote(""), { class: "pm-ib sm" }));
   }
   function toast(text, undo) {
@@ -647,7 +650,7 @@ export function mountMail(container, opts = {}) {
       popMenu(layer, anchor, [
         { label: "Alle auf dieser Seite als gelesen markieren", icon: "read", disabled: !unread.length, run: async () => { if (await confirmBox(`${unread.length} ungelesene Mails auf dieser Seite als gelesen markieren?`, "Als gelesen markieren")) setRead(unread, true); } },
         "sep",
-        S.sample ? { label: "Posteingang von selbst ordnen (KI)", checked: S.autoOrder, run: () => { S.autoOrder = !S.autoOrder; saveUi(); if (S.autoOrder) order.auto(S.threads); renderList(); } } : null,
+        S.sample ? { label: "Posteingang von selbst ordnen (KI)", checked: S.autoOrder, run: () => { setAuto(!S.autoOrder); opts.onAutoOrder?.(S.autoOrder); } } : null,
         S.sample && orderHere() ? { label: "Jetzt neu ordnen", icon: "spark", hint: "⇧O", run: () => order.auto(S.threads, true) } : null,
         S.sample ? "sep" : null,
         { label: "Tastenkürzel", icon: "keys", hint: "?", run: () => help() },
@@ -1060,7 +1063,7 @@ export function mountMail(container, opts = {}) {
       case "c": return run2(() => composer.open({ mode: "new" }));
       case "/": return run2(() => searchIn.focus());
       case "N": return run2(() => refresh());
-      case "T": case "t": if (has && opts.onCreateTask) return run2(() => toTask()); return;
+      case "T": if (has && opts.onCreateTask) return run2(() => toTask()); return;
       case "M": if (has && opts.onCreateEvent) return run2(() => toEvent()); return;
       case "Z": if (S.open && S.sample) return run2(() => reader.summarize()); return;
       case "O": if (S.sample && !has && orderHere()) return run2(() => order.auto(S.threads, true)); return;

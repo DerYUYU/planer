@@ -8,11 +8,56 @@ import { h, icon, iconBtn, textWithLinks, avatar, attChip, popMenu } from "./tei
 const TITLES = { new: "Neue Nachricht", reply: "Antworten", replyAll: "Allen antworten", forward: "Weiterleiten", draft: "Entwurf" };
 const MODE_ICON = { reply: "reply", replyAll: "replyAll", forward: "forward" };
 const MAX_WINDOWS = 3;
+const OFFEN_KEY = "planer.mail.offen.v1"; // ungesendete Texte, nur in diesem Browser, bis sie gesendet, gespeichert oder verworfen sind
 
 export function createComposer(ctx) {
   const { S, gmail, dock, layer } = ctx;
   const wins = [];
   let inline = null, seq = 0;
+
+  // ---------- Ungesendetes merken: übersteht Neuladen und Schließen ----------
+  const lauf = Math.random().toString(36).slice(2, 10); // dieses Fenster; Einträge anderer Läufe bleiben unberührt
+  let timer = 0, vorbei = false;
+  const lies = () => { try { const v = JSON.parse(localStorage.getItem(OFFEN_KEY)); return Array.isArray(v) ? v.filter((x) => x && typeof x.key === "string" && typeof x.body === "string") : []; } catch { return []; } };
+  const schreib = (v) => { try { if (v.length) localStorage.setItem(OFFEN_KEY, JSON.stringify(v)); else localStorage.removeItem(OFFEN_KEY); return true; } catch { return false; } };
+  function merke() {
+    clearTimeout(timer); timer = 0;
+    if (vorbei) return;
+    const text = (x) => String(x ?? "").slice(0, 100000);
+    const eigene = [...wins, inline].filter((c) => c && c.dirty && (c.body.trim() || c.subject.trim() || c.to.trim() || c.files.length)).map((c) => ({
+      key: `${lauf}-${c.n}`, at: Date.now(), mode: c.mode, to: c.to, cc: c.cc, bcc: c.bcc, subject: c.subject, body: text(c.body), sig: c.sig,
+      draftId: c.draftId, threadId: c.threadId, messageId: c.messageId, orig: c.orig, remoteAtt: c.remoteAtt, dateien: c.files.map((f) => f.name),
+      ref: c.ref ? { id: c.ref.id, from: c.ref.from, date: c.ref.date, text: text(c.ref.text ?? c.ref.snippet).slice(0, 20000) } : null }));
+    const andere = lies().filter((x) => !x.key.startsWith(lauf + "-"));
+    if (!schreib([...andere, ...eigene])) schreib([...andere, ...eigene.map((x) => ({ ...x, ref: null }))]); // Browser-Speicher voll: ohne Zitat
+  }
+  const merkeBald = () => { clearTimeout(timer); timer = setTimeout(merke, 400); };
+  window.addEventListener("pagehide", merke);
+  /** Beim Öffnen: Ungesendetes aus dem letzten Mal anbieten. Gelöscht wird nur auf Klick. */
+  function anbieten() {
+    const alt = lies().filter((x) => !x.key.startsWith(lauf + "-"));
+    if (!alt.length) return;
+    ctx.setNote(alt.length === 1 ? `Eine ungesendete Mail vom letzten Mal${alt[0].subject ? `: „${alt[0].subject.slice(0, 60)}“` : ""}.` : `${alt.length} ungesendete Mails vom letzten Mal.`, "", [
+      { label: alt.length === 1 ? "Weiterschreiben" : "Öffnen", run: () => {
+        ctx.setNote("");
+        for (const x of alt) {
+          const { key, at: _, dateien, ...pre } = x;
+          if (wins.length >= MAX_WINDOWS) break; // der Rest bleibt gemerkt
+          if (!open({ ...pre, dirty: true, remoteAtt: Array.isArray(x.remoteAtt) ? x.remoteAtt : [] })) break;
+          schreib(lies().filter((y) => y.key !== key));
+          if (dateien?.length) ctx.toast(`Anhänge bitte neu anhängen: ${dateien.join(", ").slice(0, 120)}`);
+        }
+        merke();
+        const rest = lies().filter((y) => !y.key.startsWith(lauf + "-")).length;
+        if (rest) anbieten();
+      } },
+      { label: "Verwerfen", run: async () => {
+        if (!(await ctx.confirmBox(alt.length === 1 ? "Den ungesendeten Text endgültig verwerfen?" : `Alle ${alt.length} ungesendeten Texte endgültig verwerfen?`, "Verwerfen", true))) return;
+        const weg = new Set(alt.map((x) => x.key));
+        schreib(lies().filter((x) => !weg.has(x.key)));
+        ctx.setNote("");
+      } }]);
+  }
 
   const isReply = (c) => c.mode === "reply" || c.mode === "replyAll";
   const alive = (c) => c === inline || wins.includes(c);
@@ -28,7 +73,7 @@ export function createComposer(ctx) {
     const c = { n: ++seq, mode: "new", to: "", cc: "", bcc: "", subject: "", body: "", sig: pre?.mode !== "draft", draftId: null, threadId: null, messageId: null, ref: null,
       dirty: false, busy: false, ai: false, aiOpen: false, aiHint: "", prevBody: null, showCc: false, files: [], remoteAtt: [], min: false, max: false, inline: false, abort: null, orig: null, ...pre };
     c.showCc = c.showCc || !!(c.cc || c.bcc);
-    if (c.draftId) c.orig = snapshot(c);
+    if (c.draftId && !c.orig) c.orig = snapshot(c);
     c.el = h("section", { role: c.inline ? "group" : "dialog", "aria-label": TITLES[c.mode] || "Nachricht",
       onkeydown: (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); send(c); }
@@ -88,6 +133,7 @@ export function createComposer(ctx) {
     const i = wins.indexOf(c);
     if (i >= 0) wins.splice(i, 1);
     c.el.remove();
+    merke();
   }
   async function close(c) {
     if (!alive(c) || !(await mayDrop(c))) return false;
@@ -117,16 +163,17 @@ export function createComposer(ctx) {
 
   // ---------- Zeichnen ----------
   function paint(c) {
+    merkeBald();
     const el = c.el;
     const fid = (k) => `pm-c${c.n}-${k}`;
     el.className = `pm-cw${c.inline ? " inline" : ""}${c.min ? " min" : ""}${c.max ? " max" : ""}`;
     const sendBtn = h("button", { type: "button", class: "pm-btn pm-sendb", title: "Senden (Strg+Enter)", onclick: () => send(c) });
     const lineEl = h("p", { class: "pm-recips" });
     const field = (key, label, extra) => {
-      const inp = h("input", { id: fid(key), type: "text", inputmode: key === "subject" ? "text" : "email", value: c[key], autocomplete: "off", spellcheck: key === "subject" ? "true" : "false", oninput: () => { c[key] = inp.value; c.dirty = true; updateSend(); if (key === "subject") { const t = el.querySelector(".pm-cw-h .t"); if (t) t.textContent = c.subject.trim() || TITLES[c.mode]; } } });
+      const inp = h("input", { id: fid(key), type: "text", inputmode: key === "subject" ? "text" : "email", value: c[key], autocomplete: "off", spellcheck: key === "subject" ? "true" : "false", oninput: () => { c[key] = inp.value; c.dirty = true; merkeBald(); updateSend(); if (key === "subject") { const t = el.querySelector(".pm-cw-h .t"); if (t) t.textContent = c.subject.trim() || TITLES[c.mode]; } } });
       return h("label", { class: "pm-field", for: fid(key) }, h("span", { text: label }), inp, extra || null);
     };
-    const ta = h("textarea", { id: fid("body"), rows: c.inline ? "6" : "10", "aria-label": "Text der Nachricht", oninput: () => { c.body = ta.value; c.dirty = true; } });
+    const ta = h("textarea", { id: fid("body"), rows: c.inline ? "6" : "10", "aria-label": "Text der Nachricht", oninput: () => { c.body = ta.value; c.dirty = true; merkeBald(); } });
     ta.value = c.body;
     const fileIn = h("input", { type: "file", multiple: true, hidden: true, tabindex: "-1", "aria-hidden": "true", onchange: () => { addFiles(c, fileIn.files); } });
 
@@ -327,8 +374,8 @@ export function createComposer(ctx) {
   }
 
   return {
-    open, reply, inlineEl, leaveInline, escape,
+    open, reply, inlineEl, leaveInline, escape, anbieten,
     refresh: () => { for (const c of [...wins, inline].filter(Boolean)) paint(c); },
-    destroy: () => { for (const c of [...wins, inline].filter(Boolean)) { c.abort?.abort(); c.el.remove(); } wins.length = 0; inline = null; },
+    destroy: () => { merke(); vorbei = true; window.removeEventListener("pagehide", merke); for (const c of [...wins, inline].filter(Boolean)) { c.abort?.abort(); c.el.remove(); } wins.length = 0; inline = null; },
   };
 }

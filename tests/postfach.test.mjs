@@ -194,7 +194,7 @@ function fakeGmail({ fehlerLabel = true, kaputt = {}, seite = 50 } = {}) {
         get_thread: () => {
           const t = threads.get(input.threadId);
           assert.equal(input.messageFormat, "PLAIN_TEXT");
-          const msg = (x, i) => ({ id: `${t.id}m${i}`, threadId: t.id, sender: x.von ?? ICH, toRecipients: x.an ?? [ICH], subject: x.betreff, plaintextBody: x.text, internalDate: t.datum ?? "1765280000000", labelIds: t.labels });
+          const msg = (x, i) => ({ id: `${t.id}m${i}`, threadId: t.id, sender: x.von ?? ICH, toRecipients: x.an ?? [ICH], subject: x.betreff, plaintextBody: x.text, internalDate: t.datum ?? "1765280000000", labelIds: x.fremd ? t.labels : ["SENT", ...t.labels] });
           return { id: t.id, messageCount: t.anzahl ?? 1 + (t.weitere || []).length, messages: [t, ...(t.weitere || [])].map(msg) };
         },
         label_thread: () => { const t = threads.get(input.threadId); for (const l of input.labelIds) if (!t.labels.includes(l)) t.labels.push(l); return {}; },
@@ -677,4 +677,12 @@ test("Speicher: createTask überschreibt nie eine vorhandene Karte, auch wenn da
   assert.equal(docs.get("tpf3").title, "C");
   const mem = await openStore(null);
   assert.deepEqual([await mem.createTask({ id: "a" }), await mem.createTask({ id: "a" })], [true, false]);
+});
+
+test("Postfach: ohne Label „Gesendet“ wird nichts angelegt (gefälschter Absender)", () => {
+  assert.equal(pruefe({}, undefined, { labels: ["INBOX", "SENT", "Label_1"] }).ok, true);
+  assert.equal(pruefe({}, undefined, { labels: undefined }).ok, true); // Gmail liefert keine Labels mit: wie bisher
+  const r = pruefe({}, undefined, { labels: ["INBOX", "Label_1"] });
+  assert.equal(r.ok, false);
+  assert.match(r.fehler, /nicht aus dem eigenen Konto/);
 });

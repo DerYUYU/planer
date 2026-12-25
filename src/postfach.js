@@ -70,15 +70,17 @@ export function findeSpalte(plan, spalte) {
 /**
  * Eine Nachricht streng prüfen. {betreff, text, von, an} wie aus get_thread (subject, plaintextBody,
  * sender, toRecipients), plans wie im Planer. Angenommen wird nur, was der eigene Lauf so einlegt:
- * Betreff „[planer-postfach] <kennung>“, Absender gleich dem einzigen Empfänger (Mail an sich selbst).
+ * Betreff „[planer-postfach] <kennung>“, Absender gleich dem einzigen Empfänger (Mail an sich selbst) und, sofern Gmail
+ * die Labels mitliefert, das Label „Gesendet“: Der Absender allein ließe sich fälschen, eine fremde Mail trägt es nie.
  * Ergebnis {ok: true, auftrag} oder {ok: false, fehler, kennung?}.
  */
-export function pruefeNachricht({ betreff, text, von, an } = {}, plans = []) {
+export function pruefeNachricht({ betreff, text, von, an, labels } = {}, plans = []) {
   const bad = (fehler, kennung) => ({ ok: false, fehler, ...(kennung ? { kennung } : {}) });
   const b = String(betreff ?? "").trim();
   if (!b.startsWith(BETREFF)) return bad(`Der Betreff beginnt nicht mit ${BETREFF}.`);
   const ab = adresse(von), empf = (Array.isArray(an) ? an : []).map(adresse);
   if (!ab || empf.length !== 1 || empf[0] !== ab) return bad("Absender und Empfänger müssen dieselbe eigene Adresse sein.");
+  if (Array.isArray(labels) && !labels.includes("SENT")) return bad("Die Mail wurde nicht aus dem eigenen Konto gesendet.");
   const roh = String(text ?? "").trim();
   if (!roh) return bad("Die Nachricht hat keinen Text.");
   if (roh.length > GRENZEN.text) return bad("Der Text ist zu lang.");
@@ -338,7 +340,7 @@ export function erstellePostfach(deps) {
         let r = { ok: false, fehler: "Der Verlauf ist leer." };
         if (Number(t?.messageCount) > msgs.length) r = { ok: false, fehler: "Der Verlauf ließ sich nicht vollständig lesen." };
         else for (const m of msgs) {
-          r = pruefeNachricht({ betreff: m.subject, text: m.plaintextBody, von: m.sender, an: m.toRecipients }, plans());
+          r = pruefeNachricht({ betreff: m.subject, text: m.plaintextBody, von: m.sender, an: m.toRecipients, labels: m.labelIds }, plans());
           if (!r.ok) break;
           if (!auftraege.has(r.auftrag.kennung)) auftraege.set(r.auftrag.kennung, { a: r.auftrag, zeit: zeitVon(m) });
         }

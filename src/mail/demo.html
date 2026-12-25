@@ -254,7 +254,7 @@ function mount() {
   frame.className = $("size").value === "side" ? "side" : "";
   mail = mountMail(frame, {
     gmail: $("conn").value === "off" ? null : fakeGmail,
-    sample: $("ai").checked ? fakeSample : null,
+    sample: $("ai").checked ? fakeSample : null, autoOrder: true,
     downloads: fakeDownloads,
     orderStore,
     onCreateTask: async (task) => log(`AUFGABE: ${task.title}\n${task.notes}`, true),
