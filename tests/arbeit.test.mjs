@@ -48,3 +48,21 @@ test("Automatisch einplanen lässt Arbeitszeiten frei; ohne sie gleiches Ergebni
   assert.deepEqual(voll.rest, ["x"]);
   assert.deepEqual(p.planDays({ ...opt, busy: a.arbeitszeiten(null, [MO]) }), p.planDays({ ...opt, busy: [] }));
 });
+
+// ---------- Nachtrag 25.12.2026 ----------
+test("Arbeitszeiten: Nachtschicht vom ausgeblendeten Sonntag reicht in den Montag der zweiten Woche", () => {
+  const arbeit = { woche: { 6: nacht }, tage: {} }; // Sonntag 22:00 bis Montag 06:00
+  const wochentage = (mo) => [0, 1, 2, 3, 4].map((i) => z.addDays(mo, i));
+  const r = a.arbeitszeiten(arbeit, [...wochentage(MO), ...wochentage(z.addDays(MO, 7))]);
+  assert.deepEqual(r.map((x) => x.dayKey), [z.addDays(MO, -1), z.addDays(MO, 6)]);
+  assert.equal(r[1].endMs, z.wallToMs(z.addDays(MO, 7), 360));
+  // ein Sonntag, dessen Schicht am selben Tag endet, gehört nicht dazu
+  assert.deepEqual(a.arbeitszeiten({ woche: { 6: frueh }, tage: {} }, wochentage(z.addDays(MO, 7))), []);
+});
+test("Arbeitszeiten: kein Zeitraum läuft rückwärts, auch nicht in der Nacht der Zeitumstellung", () => {
+  for (const tag of ["2026-03-29", "2026-10-25", "2027-03-28"]) {
+    for (const v of [[150, 180], [120, 150], [90, 210], [1380, 150], [150, 1380]]) {
+      for (const x of a.arbeitszeiten({ woche: {}, tage: { [tag]: v } }, [tag, z.addDays(tag, 1)])) assert.ok(x.endMs > x.startMs, `${tag} ${v}`);
+    }
+  }
+});

@@ -21,11 +21,15 @@ export const hatArbeit = (arbeit) => Object.values(obj(arbeit?.woche)).some(paar
 export function arbeitszeiten(arbeit, dayKeys) {
   if (!hatArbeit(arbeit) || !dayKeys.length) return [];
   const out = [], ab = z.wallToMs(dayKeys[0], 0);
-  for (const key of [z.addDays(dayKeys[0], -1), ...dayKeys]) {
+  // auch der Vortag jedes Tages zählt, wenn er selbst nicht gezeigt wird (ausgeblendetes Wochenende, Monatsanfang):
+  // eine Nachtschicht von dort reicht in den gezeigten Tag hinein
+  const tage = new Set(dayKeys), keys = dayKeys.flatMap((x) => (tage.has(z.addDays(x, -1)) ? [x] : [z.addDays(x, -1), x]));
+  for (const key of keys) {
     const v = arbeitAm(arbeit, key);
     if (!v) continue;
-    const endMs = v[1] > v[0] ? z.wallToMs(key, v[1]) : z.wallToMs(z.addDays(key, 1), v[1]);
-    if (endMs > ab) out.push({ dayKey: key, startMs: z.wallToMs(key, v[0]), endMs });
+    const startMs = z.wallToMs(key, v[0]), endMs = v[1] > v[0] ? z.wallToMs(key, v[1]) : z.wallToMs(z.addDays(key, 1), v[1]);
+    // nur was in einen gezeigten Tag reicht; ein Zeitraum ohne Dauer (Zeitumstellung) fällt weg
+    if (endMs > startMs && (tage.has(key) ? endMs > ab : endMs > z.wallToMs(z.addDays(key, 1), 0))) out.push({ dayKey: key, startMs, endMs });
   }
   return out;
 }
