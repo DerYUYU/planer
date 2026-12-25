@@ -51,3 +51,8 @@ test("Als Nächstes: die Karte mit dem früheren Block zuerst, auch wenn die Wic
   assert.deepEqual(q.map((x) => x.id), ["frueh", "ohne", "wichtigste"]);
   assert.deepEqual(heroQueue({ blocks: [], queueIds: ["wichtigste", "ohne"], nowMs: at(600) }).map((x) => x.id), ["wichtigste", "ohne"]);
 });
+test("Als Nächstes: die laufende Karte mit späterem Block verschiebt die übrigen nicht", () => {
+  const blocks = [{ id: "laeuft", startMs: at(840), endMs: at(870) }, { id: "block", startMs: at(900), endMs: at(960) }];
+  const q = heroQueue({ blocks, runningId: "laeuft", queueIds: ["block", "ohne", "laeuft"], nowMs: at(600) });
+  assert.deepEqual(q.map((x) => x.id), ["laeuft", "block", "ohne"]);
+});

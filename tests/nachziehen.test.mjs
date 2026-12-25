@@ -18,6 +18,10 @@ test("Verpasst: Teile einzeln, gearbeitete Zeit zählt ab", () => {
   const xs = verpasst([karte("a", { block: blk(T0, 600, 660, "a1"), parts: [blk(T0, 720, 780, "a2")], timeLog: [{ start: at(T0, 600), end: at(T0, 660) }, { start: at(T0, 720), end: at(T0, 740) }] })], nun);
   assert.deepEqual(xs.map((x) => [x.eventId, x.durMin, x.teil]), [["a2", 45, 0]]);
 });
+test("Verpasst: ist der Hauptblock derselbe Termin wie ein Teil, bleibt die Stelle des Teils erhalten", () => {
+  const xs = verpasst([karte("a", { parts: [blk(T0, 720, 780, "a2")] })], nun, (c) => c.parts[0]);
+  assert.deepEqual(xs.map((x) => [x.eventId, x.teil]), [["a2", 0]]);
+});
 const opt = { dayKeys: ["2026-12-15", "2026-12-16"], nowMs: nun, busy: [{ startMs: at("2026-12-15", 600), endMs: at("2026-12-15", 720) }], workStart: 480, workEnd: 1320, maxDay: 180 };
 test("Nachziehen: auf freie Zeit, höchstens 90 Minuten am Stück, nie in die Vergangenheit", () => {
   const cards = new Map(["a", "b", "c"].map((id) => [id, karte(id, { due: id === "b" ? "2027-05-01" : null })]));

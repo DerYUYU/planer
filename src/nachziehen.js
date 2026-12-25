@@ -16,7 +16,8 @@ export function verpasst(cards, nowMs, blockOf = (c) => c.block) {
   for (const c of cards) {
     if (!c || c.done || c.discarded || c.runningSince) continue;
     const ok = (b) => b && Number.isFinite(b.startMs) && b.endMs > b.startMs;
-    const alle = [[blockOf(c), null], ...(Array.isArray(c.parts) ? c.parts : []).map((x, i) => [x, i])].filter(([b]) => ok(b));
+    // Teile zuerst: ist der Hauptblock derselbe Termin wie ein Teil, zählt die Stelle des Teils
+    const alle = [...(Array.isArray(c.parts) ? c.parts : []).map((x, i) => [x, i]), [blockOf(c), null]].filter(([b]) => ok(b));
     if (!alle.length || alle.some(([b]) => b.endMs > nowMs)) continue;
     const da = new Set();
     for (const [b, teil] of alle) {

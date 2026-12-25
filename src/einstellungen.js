@@ -71,7 +71,8 @@ export function initSettings(P) {
       const a = minOf(ws.value), b = minOf(we.value);
       if (!ws.value || !we.value || b < a + 15) {
         ctx.toast("Das Ende der Planungszeit muss nach dem Beginn liegen. Es gilt weiter die alte Zeit.");
-        ws.value = z.minToHhmm(st.workStart); we.value = z.minToHhmm(st.workEnd);
+        const jetzt = P.settings(); // der gespeicherte Stand, nicht der vom Öffnen des Fensters
+        ws.value = z.minToHhmm(jetzt.workStart); we.value = z.minToHhmm(jetzt.workEnd);
         return;
       }
       save({ workStart: a, workEnd: b, workSet: true });

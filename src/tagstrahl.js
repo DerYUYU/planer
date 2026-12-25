@@ -94,7 +94,7 @@ export function heroQueue({ blocks = [], runningId = null, queueIds = [], nowMs,
     for (const b of live) add(b.id, "jetzt", b.endMs);
   } else for (const b of bl) add(b.id, "first");
   const spaeter = new Map(); // Karte → Beginn ihres nächsten Blocks, solange keiner läuft
-  for (const b of bl) if (b.startMs > nowMs && !spaeter.has(b.id)) spaeter.set(b.id, b.startMs);
+  for (const b of bl) if (b.startMs > nowMs && !spaeter.has(b.id) && !seen.has(b.id) && isOpen(b.id)) spaeter.set(b.id, b.startMs); // nur Karten, die noch einen Platz bekommen
   const nachZeit = queueIds.filter((id) => spaeter.has(id)).sort((a, b) => spaeter.get(a) - spaeter.get(b));
   for (const id of queueIds.map((x) => (spaeter.has(x) ? nachZeit.shift() : x))) add(id, isToday ? "next" : "first");
   return out;

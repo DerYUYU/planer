@@ -152,7 +152,14 @@ export function initMine(P) {
   };
   // ---------- Verpasste Zeitblöcke nachziehen ----------
   P.verpasst = () => verpasst(P.cards(), Date.now(), P.blockOf);
+  // nie zwei Läufe zugleich (Doppelklick): sonst gingen zwei Änderungen für denselben Block an den Kalender
+  let zieht = false;
   P.nachziehen = async () => {
+    if (zieht) return;
+    zieht = true;
+    try { await ziehe(); } finally { zieht = false; }
+  };
+  const ziehe = async () => {
     const xs = P.verpasst();
     if (!xs.length) { toast("Kein verpasster Zeitblock."); return; }
     if (!S.mcp) { toast("Keine Verbindung zu Google Kalender."); return; }
@@ -175,7 +182,7 @@ export function initMine(P) {
       return () => { const ids = [...ul.querySelectorAll("input:checked")].map((n) => n.value); return ids.length ? ids : null; };
     } });
     if (!wahl) return;
-    if (Date.now() - at > 10 * 6e4) { toast("Der Vorschlag war veraltet und wurde neu berechnet."); return P.nachziehen(); }
+    if (Date.now() - at > 10 * 6e4) { toast("Der Vorschlag war veraltet und wurde neu berechnet."); return ziehe(); }
     const fertig = [];
     let nicht = 0;
     for (const x of v.plan) if (wahl.includes(x.id)) {

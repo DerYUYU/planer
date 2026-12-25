@@ -1349,14 +1349,15 @@ export function initPlaner(ctx) {
     const ok = await ask({ title: "Spalte löschen?", text: `„${bucket.name}“ wird gelöscht.${n ? " " + wohin : ""}`, ok: "Löschen", kind: "warn" });
     if (!ok) return;
     const jetzt = P.plan(plan.id), da = new Set((jetzt?.buckets || []).map((b) => b.id));
-    if (!da.has(bucket.id) || !da.has(target.id)) { toast("Der Plan hat sich inzwischen geändert. Bitte noch einmal."); return; }
-    P.withUndo(`Spalte „${bucket.name}“ gelöscht`, () => {
+    if (!da.has(bucket.id) || !da.has(target.id) || k.doneBucketId(jetzt) !== erl) { toast("Der Plan hat sich inzwischen geändert. Bitte noch einmal."); return; }
+    const j = jetzt.buckets.findIndex((b) => b.id === bucket.id), stand = jetzt.buckets[j]; // Rückgängig stellt den Stand von jetzt wieder her, nicht den von vor der Frage
+    P.withUndo(`Spalte „${stand.name}“ gelöscht`, () => {
       for (const c of P.cardsOf(plan.id).filter((x) => x.bucket === bucket.id).sort(k.byOrder)) {
         const to = bucket.id === erl && c.fromBucket !== erl && da.has(c.fromBucket) ? c.fromBucket : target.id;
         P.patchCard(c.id, { bucket: to, progress: c.progress, fromBucket: null, order: P.cardsOf(plan.id).filter((x) => x.bucket === to).reduce((m, x) => Math.max(m, x.order), 0) + k.ORDER_STEP });
       }
       updateBuckets(plan.id, (bs) => bs.filter((b) => b.id !== bucket.id));
-    }, () => updateBuckets(plan.id, (bs) => (bs.some((b) => b.id === bucket.id) ? bs : [...bs.slice(0, i), bucket, ...bs.slice(i)])));
+    }, () => updateBuckets(plan.id, (bs) => (bs.some((b) => b.id === bucket.id) ? bs : [...bs.slice(0, j), stand, ...bs.slice(j)])));
   }
 
   // Ziehen: Karten zwischen und in Spalten, Spalten am Kopf
@@ -1567,7 +1568,8 @@ export function initPlaner(ctx) {
     const dur = p.planDur(card, P.settings().defDur, P.settings().buffer) / 6e4;
     const at = await P.suggestSlot(card, dur).catch(() => null);
     if (at == null) { toast("Heute und morgen ist keine Lücke frei."); return; }
-    await P.createBlock(P.card(card.id) || card, at, dur);
+    const c = P.card(card.id);
+    if (c && !c.done) await P.createBlock(c, at, dur); // während der Suche gelöscht oder erledigt: kein Block mehr
   };
   function cardMenu(id) {
     const c = P.card(id);
@@ -1597,10 +1599,10 @@ export function initPlaner(ctx) {
   /** Alle offenen Karten einer Spalte abhaken: erst nach Rückfrage, mit einem gemeinsamen Rückgängig. */
   async function allDone(planId, b) {
     const offen = () => P.cardsOf(planId).filter((c) => c.bucket === b.id && !c.done && !k.isGoalCard(c, P.plan(planId)));
-    const n = offen().length, wort = (x) => (x === 1 ? "Eine Karte" : `${x} Karten`);
+    const gefragt = new Set(offen().map((c) => c.id)), n = gefragt.size, wort = (x) => (x === 1 ? "Eine Karte" : `${x} Karten`);
     if (!n || !(await ask({ title: "Alle Karten erledigt?", text: `${wort(n)} in „${b.name}“ ${n === 1 ? "wird" : "werden"} als erledigt markiert${T.filter.q || k.filterCount(T.filter) ? ", auch die gerade ausgefilterten" : ""}.`, ok: "Alle erledigt" }))) return;
     let fertig = 0;
-    P.withUndo(() => `${wort(fertig)} erledigt`, () => { for (const c of offen()) if (P.patchCard(c.id, { progress: 2 })) fertig++; });
+    P.withUndo(() => `${wort(fertig)} erledigt`, () => { for (const c of offen()) if (gefragt.has(c.id) && P.patchCard(c.id, { progress: 2 })) fertig++; }); // nur die Karten, nach denen gefragt wurde
   }
   function bucketMenu(colEl) {
     const plan = P.plan(T.route.id);
