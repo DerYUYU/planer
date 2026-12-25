@@ -34,7 +34,11 @@ let ws, seq = 0;
 const pending = new Map();
 const errors = [];
 const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
-const evalJs = async (expr) => (await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result?.value;
+const evalJs = async (expr) => {
+  const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) errors.push("Prüfskript: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text).split("\n")[0] + " bei " + expr.slice(0, 160)); // nie still schlucken
+  return r.result?.value;
+};
 const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(out, name + ".png"), Buffer.from(r.data, "base64")); };
 const mouse = (type, x, y, buttons = 1) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
 async function drag(x1, y1, x2, y2, steps = 8) {

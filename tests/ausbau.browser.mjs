@@ -162,6 +162,20 @@ await laufen({
     ok("abschaltbar", !(await s2.js("!!document.getElementById('erinnerung')")));
     s2.ende();
   },
+  // ---------- Tastatur im Kalender ----------
+  tastatur: async (base, ok) => {
+    const d = { karte1: karte({ title: "Beet", block: { calId: CAL, eventId: "z1", startMs: um(10), endMs: um(11), at: 1 } }), karte2: fertig("Zu", um(8)) };
+    const s = await start(base, d, { pref: { area: "kalender", view: "tag" }, skript: termine(d) });
+    ok("Termin ist mit Tab erreichbar", await s.js("(() => { const n = [...document.querySelectorAll('.ev')].find((x) => x.textContent.includes('Beet')); n?.focus(); return !!n && document.activeElement === n && n.getAttribute('role') === 'button'; })()"));
+    await s.js("dispatchEvent(new Event('resize'))"); await wait(300);
+    await s.taste("Enter"); await wait(400);
+    ok("Enter auf einem Zeitblock öffnet die Karte", (await s.js("document.querySelector('dialog[open] .k-title')?.value")) === "Beet");
+    await s.js("document.querySelector('dialog[open]').close()"); await wait(200);
+    await s.js("document.querySelector('.donemark').focus()"); await s.taste("Enter"); await wait(500);
+    ok("Enter auf einem Häkchen öffnet die erledigte Karte", (await s.js("document.querySelector('dialog[open] .k-title')?.value")) === "Zu");
+    ok("keine Seitenfehler", !s.fehler.length, s.fehler.join());
+    s.ende();
+  },
   // ---------- Daten im alten Format ----------
   alt: async (base, ok) => {
     const alt = { title: "Uralt", plan: "pa", bucket: "ba1", order: 1000, due: "2026-01-02", createdAt: 1 };

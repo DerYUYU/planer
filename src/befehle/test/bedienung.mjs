@@ -19,7 +19,11 @@ let ws, seq = 0;
 const pending = new Map();
 const errors = [];
 const send = (method, params = {}) => new Promise((res) => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expr) => (await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result?.value;
+const js = async (expr) => {
+  const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) errors.push("Prüfskript: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text).split("\n")[0] + " bei " + expr.slice(0, 160)); // nie still schlucken
+  return r.result?.value;
+};
 const shot = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(out, name + ".png"), Buffer.from(r.data, "base64")); };
 const KEYS = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, ArrowRight: 39, ArrowLeft: 37, Tab: 9, F10: 121, Home: 36, End: 35, k: 75, "/": 191 };
 async function taste(key, mod = 0) {
