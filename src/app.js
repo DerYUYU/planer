@@ -79,6 +79,11 @@ function applyTheme() {
 const M = { api: null, loading: null }; // Mail-Bereich
 applyTheme();
 let uiTimer = 0, uiSig = sharedSig();
+// Letzter gemeinsamer Stand mit den anderen Geräten, je Schlüssel: Was davon abweicht, wurde hier geändert und ist noch nicht drüben.
+const uiWert = (k) => JSON.stringify(pref[k]);
+const uiBasis = { at: pref.uiAt || 0, werte: Object.fromEntries(SYNC_KEYS.map((k) => [k, uiWert(k)])) };
+const uiOffen = () => SYNC_KEYS.some((k) => uiWert(k) !== uiBasis.werte[k]);
+function uiSpaeter() { clearTimeout(uiTimer); uiTimer = setTimeout(() => planer?.saveUi(), 1500); }
 function savePref(local) {
   try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* ohne Speicher geht es auch */ }
   if (local) return;
@@ -87,16 +92,24 @@ function savePref(local) {
   uiSig = sig;
   pref.uiAt = Date.now();
   try { localStorage.setItem("planer.v1", JSON.stringify(pref)); } catch { /* egal */ }
-  clearTimeout(uiTimer);
-  uiTimer = setTimeout(() => planer?.saveUi(uiShared()), 1500);
+  uiSpaeter();
 }
-/** Einstellungen von einem anderen Gerät übernehmen, wenn sie neuer sind. */
+/** Einstellungen aus dem Speicher übernehmen, wenn sie neuer sind als der letzte gemeinsame Stand. Was hier inzwischen
+ *  geändert wurde, bleibt, außer dasselbe Feld wurde auf einem anderen Gerät später geändert. */
 function applyUi(ui) {
-  if (!(ui?.at > (pref.uiAt || 0))) return;
-  // die KI-Wahl eines anderen Geräts gilt nur, solange hier noch keine getroffen ist
-  for (const k of SYNC_KEYS) if (ui[k] !== undefined && !(k === "mailKi" && typeof pref.mailKi === "boolean")) pref[k] = ui[k];
-  pref.uiAt = ui.at;
+  if (!(ui?.at > uiBasis.at)) return;
+  const hierNeuer = (pref.uiAt || 0) > ui.at, behalten = new Map();
+  for (const k of SYNC_KEYS) {
+    if (ui[k] === undefined) continue;
+    const drueben = JSON.stringify(ui[k]), hier = uiWert(k) !== uiBasis.werte[k];
+    // die KI-Wahl eines anderen Geräts gilt nur, solange hier noch keine getroffen ist
+    if ((k === "mailKi" && typeof pref.mailKi === "boolean") || (hier && (hierNeuer || drueben === uiBasis.werte[k]))) { if (hier) behalten.set(k, drueben); } else pref[k] = ui[k];
+  }
   cleanPref();
+  uiBasis.at = ui.at;
+  for (const k of SYNC_KEYS) uiBasis.werte[k] = behalten.has(k) ? behalten.get(k) : uiWert(k);
+  // bleibt etwas von hier übrig, geht der gemeinsame Stand noch einmal hinaus, sonst hat ein laufender Zeitgeber nichts mehr zu tun
+  if (uiOffen()) { pref.uiAt = Math.max(pref.uiAt || 0, ui.at + 1); uiSpaeter(); } else { pref.uiAt = ui.at; clearTimeout(uiTimer); }
   uiSig = sharedSig();
   savePref(true);
   applyTheme(); applyNav();
@@ -1920,7 +1933,7 @@ function setMailKi(an) { pref.mailKi = an; delete pref.mailKiOffen; savePref(); 
 /** Leerer Browser, Speicher geladen: Wer schon Pläne hat, behält das bisherige Verhalten; für neue Nutzer bleibt es aus. */
 function mailKiKlaeren(bestand) { if (pref.mailKiOffen) setMailKi(typeof pref.mailKi === "boolean" ? pref.mailKi : bestand); }
 const ctx = {
-  setMailKi, mailKiKlaeren, nachOben, S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  setMailKi, mailKiKlaeren, nachOben, S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, uiOffen, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   merke: () => merke(), allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),

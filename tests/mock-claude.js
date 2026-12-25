@@ -77,10 +77,10 @@ if (!window.__mockMorgen) { const v = JSON.parse(localStorage.getItem("planer.v1
       const send = () => cb({ exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md });
       if (!halte.has(path)) return listen(send);
       const alt = window.__mockDbCache?.[path];
-      if (alt !== undefined) setTimeout(() => cb({ exists: alt !== null, data: () => clone(alt), metadata: { fromCache: true, hasPendingWrites: false } }), 20);
-      let aus = null;
-      gehalten.push(() => { aus = listen(send); });
-      return () => aus?.();
+      let aus = null, ab = false, frei = false;
+      if (alt !== undefined) setTimeout(() => { if (!ab && !frei) cb({ exists: alt !== null, data: () => clone(alt), metadata: { fromCache: true, hasPendingWrites: false } }); }, 20);
+      gehalten.push(() => { frei = true; if (!ab) aus = listen(send); });
+      return () => { ab = true; aus?.(); };
     },
     async get() { return { exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md }; },
     async set(v) { await new Promise((r) => setTimeout(r, 10)); stoer("set", path); store.docs[path] = clone(v); persist(); fire(); },

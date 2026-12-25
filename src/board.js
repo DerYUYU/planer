@@ -124,7 +124,7 @@ export function initPlaner(ctx) {
       if (tSure && mSure) { T.loaded = true; T.sure = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
       else T.loaded = true;
       render(); ctx.schedule();
-      if (erst && T.sure) { eingangNachholen(); uiUmzug(); kiKlaeren(); setTimeout(() => { P.morgenPruefen(); P.erinnern(); }, 600); }
+      if (erst && T.sure) { eingangNachholen(); uiUmzug(); uiNachholen(); kiKlaeren(); setTimeout(() => { P.morgenPruefen(); P.erinnern(); }, 600); }
     };
     T.store.onTasks((list, md) => { if (moving) return; rawTasks = list; if (!md?.fromCache) tSure = true; apply(); },
       (e) => { clearTimeout(timer); timer = 0; T.note = "Karten: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; render(); });
@@ -137,12 +137,19 @@ export function initPlaner(ctx) {
       if (u && typeof u === "object") { uiDa = true; ctx.applyUi(u); } else if (!md?.fromCache) uiDa = false;
       if (!md?.fromCache) uiSure = true;
       kiKlaeren();
-      if (uiSure && uiWarte) { const w = uiWarte; uiWarte = null; T.store.setUi(w).catch(() => {}); }
-      uiUmzug();
+      uiUmzug(); uiNachholen();
     }, () => {});
   }
   // ---------- Oberflächen-Einstellungen: eigenes Dokument, nie zusammen mit Plänen ----------
-  let uiSure = false, uiDa = null, uiWarte = null, uiUmgezogen = false;
+  let uiSure = false, uiDa = null, uiWarte = false, uiUmgezogen = false;
+  // Ohne eigenes Dokument stehen ältere Einstellungen vielleicht noch in meta.ui: dann erst schreiben, wenn auch die Pläne da sind.
+  const uiBereit = () => uiSure && (uiDa !== false || T.sure);
+  /** Änderung aus der Zeit vor dem bestätigten Stand nachholen, abgeglichen mit dem, was inzwischen ankam. */
+  function uiNachholen() {
+    if (!uiWarte || !uiBereit()) return;
+    uiWarte = false;
+    if (ctx.uiOffen()) T.store.setUi(ctx.uiShared()).catch(() => {});
+  }
   const kiKlaeren = () => { if (T.sure && uiSure) ctx.mailKiKlaeren(uiDa === true || P.plans().length > 0 || T.cards.size > 0); };
   // ---------- Arbeitszeiten ----------
   P.arbeit = () => P.settings().arbeit || null;
@@ -155,6 +162,7 @@ export function initPlaner(ctx) {
     const alt = T.meta.ui;
     if (!alt || typeof alt !== "object") return; // nichts umzuziehen: das Dokument entsteht bei der ersten Änderung
     ctx.applyUi(alt); // gilt nur, wenn neuer als der Stand im Browser
+    uiWarte = false;
     T.store.setUi(ctx.uiShared()).catch(() => {});
   }
 
@@ -455,17 +463,18 @@ export function initPlaner(ctx) {
     return made;
   }
   /** Warteschlange der Einfälle vor dem Laden (im Browser gemerkt, sonst nur im Fenster): ohne Wert lesen, mit Wert ersetzen. */
-  let egRam = [];
+  let egRam = [], egNurRam = false; // egNurRam: der Browser nahm den letzten Stand nicht an, dann gilt egRam
   function egWarte(neu) {
     if (neu === undefined) {
-      try { const v = JSON.parse(localStorage.getItem("planer.eingangWarte") || "null"); if (Array.isArray(v)) return v.filter((x) => typeof x === "string"); } catch { /* dann gilt egRam */ }
+      if (!egNurRam) try { const v = JSON.parse(localStorage.getItem("planer.eingangWarte") || "null"); if (Array.isArray(v)) return v.filter((x) => typeof x === "string"); } catch { /* dann gilt egRam */ }
       return egRam;
     }
     egRam = neu;
-    try { if (neu.length) localStorage.setItem("planer.eingangWarte", JSON.stringify(neu)); else localStorage.removeItem("planer.eingangWarte"); } catch { /* egRam reicht */ }
+    try { if (neu.length) localStorage.setItem("planer.eingangWarte", JSON.stringify(neu)); else localStorage.removeItem("planer.eingangWarte"); egNurRam = false; } catch { egNurRam = true; }
     return neu;
   }
   function eingangNachholen() {
+    if (T.store?.kind !== "db") return; // ohne Datenspeicher ginge die Karte beim Schließen verloren: weiter warten
     const titles = egWarte();
     if (!titles.length) return;
     egWarte([]);
@@ -1674,11 +1683,11 @@ export function initPlaner(ctx) {
     quickDue: (id, key) => { P.patchCard(id, { due: key }); toast("Fälligkeit gesetzt"); },
     blockAt: (id, ms) => { const c = P.card(id); if (c) P.createBlock(c, ms, p.planDur(c, P.settings().defDur, P.settings().buffer) / 6e4); },
     /** Einstellungen der Oberfläche im eigenen Dokument sichern (geräteübergreifend, ohne Pläne). Vor dem
-     *  bestätigten Stand wartet der letzte Wert, damit kein alter Stand aus dem Zwischenspeicher gewinnt. */
-    saveUi: (ui) => {
-      if (T.store?.kind !== "db") return;
-      if (!uiSure) { uiWarte = ui; return; }
-      T.store.setUi(ui).catch(() => {});
+     *  bestätigten Stand wartet das Schreiben, damit kein alter Stand aus dem Zwischenspeicher gewinnt. */
+    saveUi: () => {
+      if (T.store && T.store.kind !== "db") return;
+      if (!uiBereit()) { uiWarte = true; return; }
+      T.store.setUi(ctx.uiShared()).catch(() => {});
     },
     /** Aktueller Weg im Planer (für den Verlauf) und Wiederherstellen eines Wegs. */
     route: () => ({ ...T.route }),
