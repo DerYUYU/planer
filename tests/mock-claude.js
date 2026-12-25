@@ -41,7 +41,7 @@
   const tools = {
     list_calendars: () => ({ calendars: cals }),
     list_events: (i) => ({ accessRole: i.calendarId.includes("#") ? "reader" : "owner", events: events.filter((e) => e.cal === i.calendarId && (e.start.dateTime || e.start.date) < i.endTime && (e.end.dateTime || e.end.date) > i.startTime) }),
-    create_event: (i) => { const e = ev(i.calendarId, i.summary, i.allDay ? i.startTime.slice(0, 10) : i.startTime + "+01:00", i.allDay ? i.endTime.slice(0, 10) : i.endTime + "+01:00", { description: i.description, colorId: i.colorId, organizer: { self: true } }); events.push(e); return e; },
+    create_event: (i) => { const e = ev(i.calendarId, i.summary, i.allDay ? i.startTime.slice(0, 10) : i.startTime + "+01:00", i.allDay ? i.endTime.slice(0, 10) : i.endTime + "+01:00", { description: i.description, colorId: i.colorId, organizer: { self: true }, ...(i.recurrenceData ? { recurrence: i.recurrenceData, recurringEventId: "s" + n } : {}), ...(i.addGoogleMeetUrl ? { hangoutLink: "https://meet.example/neu" } : {}) }); events.push(e); return e; },
     get_event: (i) => { const e = events.find((x) => x.id === i.eventId && x.cal === i.calendarId); if (!e) throw { code: "tool_error", message: "Not Found" }; return { event: e }; },
     respond_to_event: (i) => { const e = events.find((x) => x.id === i.eventId); const me = e?.attendees?.find((a) => a.self); if (me) me.responseStatus = i.responseStatus; return e; },
     update_event: (i) => { const e = events.find((x) => x.id === i.eventId); if (i.description !== undefined) e.description = i.description; if (i.location !== undefined) e.location = i.location; if (i.startTime) { e.start = i.allDay ? { date: i.startTime.slice(0, 10) } : { dateTime: i.startTime + "+01:00" }; e.end = i.allDay ? { date: i.endTime.slice(0, 10) } : { dateTime: i.endTime + "+01:00" }; } if (i.summary) e.summary = i.summary; if (i.recurrenceData) e.recurrence = i.recurrenceData; return e; },
@@ -65,8 +65,13 @@
   // window.__mockDbFrei(). window.__mockDbCache: {Pfad: Daten} liefert vorher einen alten Stand mit fromCache true.
   const halte = new Set(window.__mockDbHalte || []), gehalten = [];
   window.__mockDbFrei = () => { halte.clear(); for (const f of gehalten.splice(0)) f(); };
+  // Störung beim Schreiben (window.__mockDbStoerung: (art, pfad) => Fehlercode oder null)
+  const stoer = (art, path) => { const code = window.__mockDbStoerung?.(art, path); if (code) throw { code }; };
+  const istObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  const misch = (a, b) => { const o = { ...a }; for (const [x, v] of Object.entries(b)) o[x] = istObj(v) && istObj(o[x]) ? misch(o[x], v) : v; return o; };
   const docRef = (path) => ({
-    onSnapshot: (cb) => {
+    onSnapshot: (cb, err) => {
+      if (window.__metaFehler && path === PLB) { setTimeout(() => err?.({ code: "unavailable" }), 20); return () => {}; } // Pläne nicht erreichbar
       const send = () => cb({ exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md });
       if (!halte.has(path)) return listen(send);
       const alt = window.__mockDbCache?.[path];
@@ -76,7 +81,9 @@
       return () => aus?.();
     },
     async get() { return { exists: path in store.docs, data: () => clone(store.docs[path]), metadata: md }; },
-    async set(v) { await new Promise((r) => setTimeout(r, 10)); store.docs[path] = clone(v); persist(); fire(); },
+    async set(v) { await new Promise((r) => setTimeout(r, 10)); stoer("set", path); store.docs[path] = clone(v); persist(); fire(); },
+    // wie bei claude.ai: braucht das Dokument, mischt Objekte, ersetzt Listen
+    ...(window.__mockDbOhneUpdate ? {} : { async update(v) { await new Promise((r) => setTimeout(r, 10)); stoer("update", path); if (!(path in store.docs)) throw { code: "invalid_argument" }; store.docs[path] = misch(store.docs[path], clone(v)); persist(); fire(); } }),
     async delete() { delete store.docs[path]; persist(); fire(); },
     collection: (name) => colRef(path + "/" + name),
   });
@@ -105,7 +112,7 @@
     search_threads: (i) => /label:planer-eingang/.test(i?.query || "")
       ? { threads: PF.filter((t) => !t.trash && !t.labels.some((l) => pfName(l) === "Planer/Fehler")).map((t) => ({ id: t.id })) }
       : ({ threads: MAILS.map((m) => ({ id: m.id, messageCount: 1, messages: [gmsg(m, false)] })), resultCountEstimate: String(MAILS.length) }),
-    get_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) return { id: p.id, messageCount: 1, messages: [{ id: p.id + "m", threadId: p.id, sender: p.von ?? ICH, toRecipients: p.an ?? [ICH], subject: p.betreff, plaintextBody: p.text, internalDate: String(Date.now()), labelIds: p.labels }] };
+    get_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) return { id: p.id, messageCount: 1, messages: [{ id: p.id + "m", threadId: p.id, sender: p.von ?? ICH, toRecipients: p.an ?? [ICH], subject: p.betreff, plaintextBody: p.text, internalDate: String(Date.now()), labelIds: ["SENT", ...p.labels] }] };
       const m = MAILS.find((x) => x.id === i.threadId); return { id: m.id, messageCount: 1, messages: [gmsg(m, true)], viewUrl: "https://mail.google.com/mail/u/0/#inbox/" + m.id }; },
     get_message: (i) => {
       const m = MAILS.find((x) => x.id + "m" === i.messageId);
@@ -116,7 +123,7 @@
       return { id: m.id + "m", raw: btoa(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") };
     },
     list_labels: () => ({ labels: [{ labelId: "INBOX", labelType: "SYSTEM", name: "INBOX" }, ...["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES"].map((id) => ({ labelId: id, labelType: "SYSTEM", name: id, threadsTotal: 3, threadsUnread: 1 })), { labelId: "Label_1", labelType: "USER", name: "Bewerbung", color: { backgroundColor: "#a479e2", textColor: "#ffffff" } }, ...(PF.length ? pfLabels : [])] }),
-    list_drafts: () => ({}),
+    list_drafts: () => ({}), send_message: () => ({ id: "gesendet1" }),
     label_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) p.labels.push(...i.labelIds); return {}; }, unlabel_thread: () => ({}),
     trash_thread: (i) => { const p = PF.find((t) => t.id === i.threadId); if (p) p.trash = true; return {}; },
     create_label: (i) => { const l = { labelId: "Label_PF" + pfLabels.length, labelType: "USER", name: i.displayName }; pfLabels.push(l); return l; },
@@ -126,7 +133,12 @@
       (server === "Gmail" && pfCall(tool, input) ? pfLog : log).push({ server, tool, input }); await new Promise((r) => setTimeout(r, 50));
       if (server === "Gmail") { const f = gmail[tool], nein = pfCall(tool, input) && window.__mockPostfachSperre?.[tool]; if (nein) throw { code: nein, message: tool }; if (!f) throw { code: "not_in_manifest", message: tool }; return answer(f(input || {})); }
       if (!tools[tool]) throw { code: "not_in_manifest", message: tool };
-      return answer(tools[tool](input || {}));
+      // Störung (window.__mockGoogle: (tool, input) => {code, trotzdem} oder null); trotzdem: Google führt es aus, nur die Antwort fehlt
+      const st = window.__mockGoogle?.(tool, input);
+      if (st && !st.trotzdem) throw { code: st.code, message: tool };
+      const erg = tools[tool](input || {});
+      if (st) throw { code: st.code, message: tool };
+      return answer(erg);
     },
     watchTool(server, tool, input, handler) {
       const src = server === "Gmail" ? gmail : tools;

@@ -1,22 +1,34 @@
 // Prüft die Seite im Playwright-Testbrowser ohne Fenster über das DevTools-Protokoll
 // (nie Edge oder den Browser des Nutzers; anderer Browser über PRUEF_BROWSER):
 // lädt /pruef.html (Attrappe), klickt, zieht, macht Fotos und sammelt Fehler.
-// Aufruf: node tests/browser-check.mjs <ausgabeordner> [basis-url]
+// Aufruf: node tests/browser-check.mjs [ausgabeordner] [basis-url]
+//   Ohne Ordner landen Fotos und Ergebnis im Temp-Ordner, ohne Adresse startet das Skript den Prüfserver selbst.
+//   PRUEF_JETZT=2026-12-20T14:00 stellt die Uhr der Seite und des Skripts um (die Attrappe baut ihre Termine um heute
+//   herum, manche Prüfung hängt sonst vom Wochentag ab). Ende mit Code 1 bei einem Fehler.
 import { spawn, execSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { RUHE, devPort, pruefserver, ruhig } from "./browser-hilfe.mjs";
 
-const out = resolve(process.argv[2]); // absolut, sonst legt der Browser das Profil nicht an und zeigt ein Fehlerfenster
-const base = process.argv[3] || "http://127.0.0.1:8781";
+const args = process.argv.slice(2).filter((x) => !x.startsWith("--"));
+const out = resolve(args[0] || join(tmpdir(), "planer-pruefung")); // absolut, sonst legt der Browser das Profil nicht an und zeigt ein Fehlerfenster
+const srv = args[1] ? null : await pruefserver();
+const base = args[1] || srv.base;
+// Uhr umstellen: gleiche Verschiebung in der Seite und hier
+const versatz = process.env.PRUEF_JETZT ? new Date(process.env.PRUEF_JETZT).getTime() - Date.now() : 0;
+const uhr = `(() => { const D = Date, off = ${versatz}; globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + off); } static now() { return D.now() + off; } }; })()`;
+if (versatz) (0, eval)(uhr);
 const BROWSER = process.env.PRUEF_BROWSER || join(process.env.LOCALAPPDATA || "", "ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-win64/chrome-headless-shell.exe");
 if (!existsSync(BROWSER)) { console.error("Testbrowser fehlt: " + BROWSER); process.exit(1); }
-const port = 9300 + Math.floor(Math.random() * 500);
 mkdirSync(out, { recursive: true });
 const prof = join(out, "profil-" + Date.now());
 mkdirSync(prof, { recursive: true });
-const proc = spawn(BROWSER, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+const proc = spawn(BROWSER, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
 const stop = () => { try { execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: "ignore" }); } catch { /* schon weg */ } };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// wartet, bis die Seite ruhig ist, höchstens ms; kurze Pausen beim Ziehen bleiben fest
+const wait = (ms) => (ms >= 150 && seitenlauf ? ruhig(evalJs, ms) : new Promise((r) => setTimeout(r, ms)));
+let seitenlauf = false;
 
 let ws, seq = 0;
 const pending = new Map();
@@ -41,7 +53,7 @@ const ok = (name, cond, info = "") => { check.push(`${cond ? "OK  " : "FEHL"} ${
 try {
   let target;
   for (let i = 0; i < 150 && !target; i++) {
-    try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
+    try { target = (await (await fetch(`http://127.0.0.1:${devPort(prof)}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
     if (!target) await wait(150);
   }
   ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -54,6 +66,9 @@ try {
     if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(d.params.entry.text + " " + (d.params.entry.url || ""));
   });
   await send("Runtime.enable"); await send("Log.enable"); await send("Page.enable");
+  if (versatz) await send("Page.addScriptToEvaluateOnNewDocument", { source: uhr });
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: RUHE });
+  seitenlauf = true;
   const hell = process.argv.includes("--hell") ? "?hell" : "";
   await send("Page.navigate", { url: `${base}/pruef.html${hell}` });
   await wait(1500);
@@ -403,8 +418,8 @@ try {
   ok("Mein Tag: keine „Kalenderwoche“ im Zeitstrahl", (await evalJs("document.querySelectorAll('#tag-zeitstrahl .tg-blk').length >= 1 && !document.getElementById('tag-zeitstrahl').textContent.includes('Kalenderwoche')")) === true);
   // Zeitstrahl nach Entwurf A: Raster mit Stunden, Blöcke nach Dauer, Jetzt-Linie, rechts „Jetzt dran“ und Zahlen
   const zs = await evalJs(`(() => { const g = document.querySelector('#tag-zeitstrahl .tg-grid'); const b = [...g.querySelectorAll('.tg-blk')];
-    const px = (s) => { const [a, e] = s.split(' – ').map((x) => { const [h, m] = x.split(':'); return +h * 60 + +m; }); return e - a; };
-    return { stunden: g.querySelectorAll('.tg-h').length, proportional: b.filter((x) => x.querySelector('.tm') && x.offsetHeight > 40).every((x) => Math.abs(x.offsetHeight + 2 - px(x.querySelector('.tm').textContent) * 1.2) <= 3),
+    const px = (s) => { const [a, e] = s.split(' – ').map((x) => { const [h, m] = x.split(':'); return +h * 60 + +m; }); return e - a; }; // über Mitternacht (e ≤ a) nicht messbar, der Block ist am Tagesrand abgeschnitten
+    return { stunden: g.querySelectorAll('.tg-h').length, proportional: b.filter((x) => x.querySelector('.tm') && x.offsetHeight > 40 && px(x.querySelector('.tm').textContent) > 0).every((x) => Math.abs(x.offsetHeight + 2 - px(x.querySelector('.tm').textContent) * 1.2) <= 3),
       jetzt: !!g.querySelector('.tg-now'), hero: document.getElementById('tag-hero')?.textContent || '', facts: [...document.querySelectorAll('.day-facts .fact span')].map((s) => s.textContent),
       tlLinks: document.getElementById('tag-zeitstrahl').getBoundingClientRect().left < document.getElementById('tag-hero').getBoundingClientRect().left }; })()`);
   ok("Mein Tag: Zeitstrahl links mit Stundenraster und Blöcken nach Dauer", zs.stunden >= 8 && zs.proportional && zs.tlLinks, JSON.stringify(zs));
@@ -422,7 +437,7 @@ try {
   const runId = await evalJs("document.getElementById('tag-hero')?.dataset.id || ''");
   const nav1 = await evalJs(`(() => { const b = document.getElementById('nav-timer'); return { vis: !!b && !b.hidden && b.getBoundingClientRect().height > 0, t: b?.querySelector('b')?.textContent || '', id: b?.dataset.id || '', run: document.getElementById('tag-hero').classList.contains('run'), skip: !!document.getElementById('tag-hero-skip') }; })()`);
   ok("Laufende Arbeit: Uhr in der Navigation und Jetzt dran farbig markiert, ohne Später", nav1.vis && /^\d\d:\d\d$/.test(nav1.t) && nav1.id === runId && nav1.run && !nav1.skip, JSON.stringify(nav1));
-  await evalJs("document.getElementById('a-kalender').click()"); await wait(1300);
+  await evalJs("document.getElementById('a-kalender').click()"); await new Promise((r) => setTimeout(r, 2300)); // echte Zeit: die Uhr soll weiterzählen
   const nav2 = await evalJs(`(() => { const b = document.getElementById('nav-timer'); return { vis: !b.hidden && b.getBoundingClientRect().height > 0, t: b.querySelector('b').textContent, tip: b.title }; })()`);
   ok("Laufende Arbeit: Uhr bleibt im Kalender sichtbar und zählt weiter", nav2.vis && /^\d\d:\d\d$/.test(nav2.t) && nav2.t !== "00:00" && nav2.tip.startsWith("Timer läuft:"), JSON.stringify(nav2));
   await evalJs("document.getElementById('nav-timer').click()"); await wait(400);
@@ -706,9 +721,15 @@ try {
   ok("Logbuch: geplante Zeitblöcke als Umriss in der linken Spaltenhälfte, mit Stand", umr.blk >= 1 && umr.umriss === umr.blk && umr.links && !umr.stand.split(",").includes(""), JSON.stringify(umr));
   await shot("17b-logbuch-umriss");
   await evalJs("document.getElementById('b-logbuch').click()"); await wait(300);
-  await evalJs("document.querySelector('.chip.due').click()"); await wait(300);
+  // eigene fällige Karte ohne Zeitblock: Liegt der Block einer Karte am Tag ihrer Fälligkeit, entfällt die Marke
+  // mit Absicht. Die Beispielkarte ist montags fällig und wird heute geblockt, montags gab es darum keine Marke.
+  const marke = (tun) => evalJs(`claude.use("db").then((db) => { const d = db.doc("data/users/pruefer/planer/tasks/tmarke"); return ${tun}; }).then(() => true)`);
+  await marke(`d.set({ title: "Marke prüfen", plan: "eingang", bucket: window.__db.docs["data/users/pruefer/planer"].plans.find((p) => p.id === "eingang").buckets[0].id, order: 99000, due: "${new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date())}", progress: 0, done: false, prio: 2, labels: [], checklist: [], links: [], comments: [], createdAt: 1 })`);
+  await wait(500);
+  await evalJs("[...document.querySelectorAll('.chip.due')].find((n) => n.textContent.includes('Marke prüfen'))?.click()"); await wait(300);
   ok("Klick auf Fälligkeitsmarke öffnet die Karte", (await evalJs("!!document.querySelector('dialog.kdlg[open]')")) === true);
   await key("Escape"); await wait(200);
+  await marke("d.delete()"); await wait(300);
   await shot("17-kalender-mit-planer");
 
   // Einstellungen: Wochenende aus
@@ -1244,4 +1265,8 @@ try {
   console.log(check.join("\n"));
   try { ws?.close(); } catch { /* egal */ }
   stop();
+  srv?.ende();
 }
+const fehl = check.filter((x) => !x.startsWith("OK")).length;
+console.log(`${check.length - fehl} von ${check.length} OK`);
+process.exit(fehl ? 1 : 0);

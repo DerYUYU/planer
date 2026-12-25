@@ -4,14 +4,11 @@
 // Startet den Prüfserver und den Playwright-Testbrowser ohne Fenster selbst (nie Edge oder den Browser des Nutzers).
 // Aufruf: node tests/datenverlust.browser.mjs [k1|k2]   (ohne Angabe beide; Ende mit Code 1 bei einem Fehler)
 import { spawn, execSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { BROWSER, devPort, pruefserver, wait } from "./browser-hilfe.mjs";
 
-const BROWSER = process.env.PRUEF_BROWSER || join(process.env.LOCALAPPDATA || "", "ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-win64/chrome-headless-shell.exe");
-if (!existsSync(BROWSER)) { console.error("Testbrowser fehlt: " + BROWSER); process.exit(1); }
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const kill = (p) => { try { execSync(`taskkill /PID ${p.pid} /T /F`, { stdio: "ignore" }); } catch { /* schon weg */ } };
 const nur = process.argv[2];
 
@@ -25,18 +22,14 @@ const karte = { title: "Beet umgraben", plan: "pa", bucket: "ba1", order: 1000, 
 const docs = (meta, extra = {}) => ({ docs: { [PLB]: meta, [PLB + "/tasks/tk1"]: karte, ...extra } });
 
 // ---------- Prüfserver und Browser ----------
-const root = fileURLToPath(new URL("..", import.meta.url));
-const sport = 8900 + Math.floor(Math.random() * 300);
-const server = spawn(process.execPath, [join(root, "tests/serve.mjs"), String(sport)], { stdio: "ignore" });
-const base = `http://127.0.0.1:${sport}`;
+const { base, ende: serverEnde } = await pruefserver();
 
 async function seite(vorher) {
-  const port = 9300 + Math.floor(Math.random() * 500);
-  const prof = mkdtempSync(join(tmpdir(), "planer-dv-"));
-  const proc = spawn(BROWSER, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+  const prof = mkdtempSync(join(process.env.PANE_SCRATCH_DIR || tmpdir(), "planer-dv-"));
+  const proc = spawn(BROWSER, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
   let target;
   for (let i = 0; i < 150 && !target; i++) {
-    try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
+    try { target = (await (await fetch(`http://127.0.0.1:${devPort(prof)}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
     if (!target) await wait(150);
   }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -140,7 +133,7 @@ try {
 } catch (e) {
   ergebnis.push("FEHL Ablauf | " + (e?.stack || e));
 } finally {
-  kill(server);
+  serverEnde();
 }
 console.log(ergebnis.join("\n"));
 const fehl = ergebnis.filter((x) => x.startsWith("FEHL")).length;

@@ -1,16 +1,17 @@
-// Bedienprüfung der Demo in Edge ohne Fenster (DevTools-Protokoll): Tasten, Maus, Fotos.
-// Vorher den Prüfserver starten: node tests/serve.mjs 8791
-// Aufruf: node src/befehle/test/bedienung.mjs <ausgabeordner> [basis-url]
+// Bedienprüfung der Demo im Playwright-Testbrowser ohne Fenster (nie Edge oder der Browser des Nutzers): Tasten, Maus, Fotos.
+// Aufruf: node src/befehle/test/bedienung.mjs [ausgabeordner] [basis-url]   (ohne Adresse startet das Skript den Prüfserver selbst)
 import { spawn, execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { BROWSER, devPort, pruefserver } from "../../../tests/browser-hilfe.mjs";
 
-const out = process.argv[2];
-const base = process.argv[3] || "http://127.0.0.1:8791";
-const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-const port = 9300 + Math.floor(Math.random() * 500);
+const out = resolve(process.argv[2] || join(tmpdir(), "planer-befehle")); // absolut, sonst legt der Browser das Profil nicht an
+const srv = process.argv[3] ? null : await pruefserver();
+const base = process.argv[3] || srv.base;
 mkdirSync(out, { recursive: true });
-const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${join(out, "profil-" + Date.now())}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+const prof = join(out, "profil-" + Date.now());
+const edge = spawn(BROWSER, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
 const stop = () => { try { execSync(`taskkill /PID ${edge.pid} /T /F`, { stdio: "ignore" }); } catch { /* schon weg */ } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,7 +47,7 @@ const imFenster = (m, w, h) => m.l >= 0 && m.t >= 0 && m.r <= w && m.b <= h;
 try {
   let target;
   for (let i = 0; i < 40 && !target; i++) {
-    try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
+    try { target = (await (await fetch(`http://127.0.0.1:${devPort(prof)}/json/list`)).json()).find((t) => t.type === "page"); } catch { /* startet noch */ }
     if (!target) await wait(150);
   }
   ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -241,6 +242,6 @@ try {
   writeFileSync(join(out, "ergebnis.txt"), check.join("\n") + "\n");
   console.log(check.join("\n"));
   try { ws?.close(); } catch { /* egal */ }
-  stop();
+  stop(); srv?.ende();
   process.exit(check.some((c) => !c.startsWith("OK")) ? 1 : 0);
 }
