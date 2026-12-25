@@ -227,12 +227,12 @@ export function initSettings(P) {
       box.append(...[
         offen ? h("p", { text: `${offen === 1 ? "Eine Karte konnte" : `${offen} Karten konnten`} nicht gespeichert werden, weil der Speicher voll ist. Ihr neuer Stand bleibt hier sichtbar, solange das Fenster offen ist.` }) : null,
         h("p", { class: "info", text: "Der Planer löscht nie von selbst. Speichere zuerst eine Sicherung und wähle dann, welche erledigten Karten gehen dürfen. Offene Karten sind nie dabei." }),
-        h("div", { class: "row" }, h("button", { type: "button", class: "btn", id: "pz-sichern", onclick: async () => { gesichert = (await exportBackup()) || gesichert; stand.textContent = gesichert ? "Sicherung gespeichert." : ""; } }, "Sicherung speichern"), stand),
+        h("div", { class: "row" }, h("button", { type: "button", class: "btn", id: "pz-sichern", onclick: async () => { const e = await exportBackup(); gesichert = e === true || gesichert; stand.textContent = e === "ablage" ? "Nur in der Zwischenablage: bitte erst in eine Datei einfügen." : gesichert ? "Sicherung gespeichert." : ""; } }, "Sicherung speichern"), stand),
         wahl].filter(Boolean));
       return () => { const w = wahl.querySelector("input:checked")?.value; return w ? { gruppe: w } : null; };
     } });
     if (!v) return;
-    const g = k.platzGruppen(P.cards(), P.plans(), Date.now()).find((x) => x.id === v.gruppe), n = g.ids.length;
+    const g = k.platzGruppen(P.cards(), P.plans(), Date.now()).find((x) => x.id === v.gruppe), n = g?.ids.length; // die Gruppe kann inzwischen leer oder weg sein
     if (!n) return;
     const wort = (x) => (x === 1 ? "1 Karte" : `${x} Karten`);
     if (!(await ask({ title: `${wort(n)} endgültig löschen?`, kind: "warn", ok: "Endgültig löschen",
@@ -259,7 +259,7 @@ export function initSettings(P) {
       return false;
     }
     // Rückfall ohne downloads: in die Zwischenablage
-    try { await navigator.clipboard.writeText(json); ctx.toast("Speichern nicht möglich. Die Sicherung liegt in der Zwischenablage, bitte in eine Datei einfügen."); return true; }
+    try { await navigator.clipboard.writeText(json); ctx.toast("Speichern nicht möglich. Die Sicherung liegt in der Zwischenablage, bitte in eine Datei einfügen."); return "ablage"; /* noch keine Datei: zählt nicht als gespeichert */ }
     catch { ctx.toast("Weder Speichern noch Zwischenablage möglich."); return false; }
   }
 
