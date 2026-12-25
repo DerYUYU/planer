@@ -16,6 +16,7 @@ const L = [
   ["datenverlust", "tests/datenverlust.browser.mjs", []],
   ["befunde", "tests/befunde.browser.mjs", []],
   ["ausbau", "tests/ausbau.browser.mjs", []],
+  ["abgleich", "tests/abgleich.browser.mjs", []],
   ["befehle", "src/befehle/test/bedienung.mjs", [join(out, "befehle")]],
 ];
 const start = Date.now();
