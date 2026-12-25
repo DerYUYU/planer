@@ -86,7 +86,7 @@ if (!window.__mockMorgen) { const v = JSON.parse(localStorage.getItem("planer.v1
     async set(v) { await new Promise((r) => setTimeout(r, 10)); stoer("set", path); store.docs[path] = clone(v); persist(); fire(); },
     // wie bei claude.ai: braucht das Dokument, mischt Objekte, ersetzt Listen
     ...(window.__mockDbOhneUpdate ? {} : { async update(v) { await new Promise((r) => setTimeout(r, 10)); stoer("update", path); if (!(path in store.docs)) throw { code: "invalid_argument" }; store.docs[path] = misch(store.docs[path], clone(v)); persist(); fire(); } }),
-    async delete() { delete store.docs[path]; persist(); fire(); },
+    async delete() { stoer("delete", path); delete store.docs[path]; persist(); fire(); },
     collection: (name) => colRef(path + "/" + name),
   });
   const colRef = (path) => ({

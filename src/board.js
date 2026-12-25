@@ -106,10 +106,12 @@ export function initPlaner(ctx) {
         const r = k.migrate(rawTasks, rawMeta, Date.now());
         if (r.changed) {
           const ch = new Map(r.tasks.map((t) => [t.id, t]));
+          // mit dem Stand davor: nur die Änderung geht hinaus, was ein anderes Gerät inzwischen schrieb, bleibt stehen
+          const vorMeta = rawMeta, vor = new Map(rawTasks.map((t) => [t.id, t]));
           rawTasks = rawTasks.map((t) => ch.get(t.id) || t);
           rawMeta = r.meta;
           moving = true;
-          T.store.setMeta(r.meta).then(() => Promise.all(r.tasks.map((t) => T.store.putTask(t))))
+          T.store.setMeta(r.meta, vorMeta).then(() => Promise.all(r.tasks.map((t) => T.store.putTask(t, vor.get(t.id)))))
             .then(() => { if (r.tasks.length) toast(`${r.tasks.length === 1 ? "Eine Aufgabe" : r.tasks.length + " Aufgaben"} aus der alten Liste in den Plan „Eingang“ übernommen.`); }, storeErr)
             .finally(() => { moving = false; });
         }
@@ -529,6 +531,9 @@ export function initPlaner(ctx) {
       return () => ({ block: cb.checked });
     } : null });
     if (!v) return false;
+    // während der Rückfrage kann ein anderes Fenster Inhalt ergänzt haben: dann bleibt die Karte
+    const jetzt = P.card(card.id);
+    if (jetzt && !k.isEmptyCard(jetzt)) { toast("Die Karte hat inzwischen Inhalt und bleibt. Bitte verwerfen."); return false; }
     T.cards.delete(card.id); offeneKarten.delete(card.id); render(); ctx.schedule();
     await T.store.deleteTask(card.id).catch(() => toast("Löschen nicht gespeichert."));
     if (b?.eventId && v.block) {
@@ -776,14 +781,21 @@ export function initPlaner(ctx) {
     return plan;
   }
   async function deletePlan(plan) {
-    const cards = P.cardsOf(plan.id);
     if (!T.sure) { toast(LAEDT); return; }
-    const n = cards.length;
-    const ok = await ask({ title: "Plan löschen?", text: `„${plan.name}“ wird gelöscht${n ? (n === 1 ? ", mit seiner einen Karte" : `, mit seinen ${n} Karten`) : ""}. Das lässt sich nicht rückgängig machen.${cards.some((c) => c.block) ? " Zeitblöcke im Kalender bleiben stehen." : ""}`, ok: "Löschen", kind: "warn" });
+    const vorher = P.cardsOf(plan.id), n = vorher.length, inhalt = vorher.filter((c) => !k.isEmptyCard(c)).length;
+    const ok = await ask({ title: "Plan löschen?", ok: "Löschen", kind: "warn",
+      text: `„${plan.name}“ wird gelöscht${n ? (n === 1 ? ", mit seiner einen Karte" : `, mit seinen ${n} Karten`) : ""}. Das lässt sich nicht rückgängig machen.${inhalt ? ` ${inhalt === 1 ? "Eine Karte hat" : `${inhalt} Karten haben`} Notizen, Checklisten oder erfasste Zeit.` : ""}${vorher.some((c) => c.block) ? " Zeitblöcke im Kalender bleiben stehen." : ""}`,
+      build: inhalt ? (box) => { box.append(h("button", { type: "button", class: "btn self-start", id: "pl-sichern", onclick: () => P.exportBackup?.() }, "Vorher Sicherung speichern")); return () => true; } : null });
     if (!ok) return;
-    for (const c of cards) T.cards.delete(c.id);
+    // erst jetzt zählen: was ein anderes Fenster inzwischen in einen anderen Plan gezogen hat, bleibt; kam etwas dazu, neu fragen
+    const cards = P.cardsOf(plan.id);
+    if (!P.plan(plan.id)) return;
+    if (cards.some((c) => !vorher.some((x) => x.id === c.id))) { toast("In dem Plan sind inzwischen neue Karten. Bitte noch einmal löschen."); return; }
+    for (const c of cards) { T.cards.delete(c.id); offeneKarten.delete(c.id); }
     go({ kind: "hub" });
-    await Promise.all(cards.map((c) => T.store.deleteTask(c.id))).catch(() => toast("Nicht alle Karten ließen sich löschen."));
+    const erg = await Promise.allSettled(cards.map((c) => T.store.deleteTask(c.id)));
+    // ohne den Plan wären übrig gebliebene Karten unsichtbar: dann bleibt er stehen
+    if (erg.some((x) => x.status === "rejected")) { cards.forEach((c, i) => { if (erg[i].status === "rejected") T.cards.set(c.id, c); }); render(); toast("Nicht alle Karten ließen sich löschen. Der Plan bleibt stehen."); return; }
     await P.saveMeta({ ...T.meta, plans: P.plans().filter((x) => x.id !== plan.id) });
     toast("Plan gelöscht");
   }

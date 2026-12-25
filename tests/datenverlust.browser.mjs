@@ -82,4 +82,93 @@ async function k2(base, ok) {
   } finally { u.ende(); }
 }
 
-await laufen({ k1, k2 });
+// ---------- Feinschliff vom 25.12.2026: alter Datenstand, Umzug, Löschen mit zwei Fenstern ----------
+const aufPlan = { area: "planer", planRoute: { kind: "plan", id: "pa", view: "board" }, morgen: false };
+const TK = (id) => `${PLB}/tasks/${id}`;
+const alles = (s) => s.js(`JSON.stringify(Object.fromEntries(Object.entries(window.__db.docs).filter(([k]) => k === ${JSON.stringify(PLB)} || k.startsWith(${JSON.stringify(PLB + "/tasks/")})).sort()))`);
+const kartenIm = (s) => s.js(`JSON.stringify(Object.fromEntries(Object.entries(window.__db.docs).filter(([k]) => k.startsWith(${JSON.stringify(PLB + "/tasks/")})).map(([k, v]) => [k.split("/").pop(), v])))`).then(JSON.parse);
+/** Schreiben eines anderen Geräts, mit Meldung an dieses Fenster. */
+const fremd = (s, pfad, felder) => s.js(`claude.use("db").then((db) => db.doc(${JSON.stringify(pfad)}).update(${JSON.stringify(felder)}))`);
+const ZAEHLE = "window.__schreibt = []; window.__mockDbStoerung = (art, pfad) => { window.__schreibt.push(art + ' ' + pfad); return null; };";
+const menue = async (s, sel, ...texte) => { await s.rechts(sel); await wait(200); for (const t of texte) await s.klick(".pb-mz", t); };
+
+// Erster Start der neuen Version mit einem Stand, wie ihn v1.11.2 hinterlässt: nichts davon darf sich ändern
+async function altstand(base, ok) {
+  const jetzt = Date.now(), H = 3600e3;
+  const plaene = [
+    { id: "pa", name: "Garten", color: "#3e8ee8", group: "Leben", buckets: [{ id: "ba1", name: "To do" }, { id: "ba2", name: "In Arbeit" }, { id: "be", name: "Erledigt" }], labels: { 3: "Eilig" }, createdAt: 1, autoPlan: true, zielarbeit: true, weekGoal: { kind: "stunden", value: 4 }, goal: { text: "Beet fertig" } },
+    { id: "pb", name: "Umzug", color: "#2bb7b3", buckets: [{ id: "bb1", name: "To do" }], labels: {}, createdAt: 2, state: "spaeter" },
+    { id: "pe", name: "Eingang", color: "#8e24aa", buckets: [{ id: "be1", name: "To do" }], labels: {}, createdAt: 3 },
+  ];
+  const meta = { schema: 2, plans: plaene, settings: { workStart: "07:30", workEnd: "17:00", unbekannt: "bleibt" }, frames: [frame], ui: { theme: "dunkel", accent: "violett", at: 1000 }, fremd: { a: 1 } };
+  const karten = {
+    [TK("a1")]: { ...karte, note: "Spaten holen", checklist: [{ id: "c1", text: "Spaten", done: true }, { id: "c2", text: "Handschuhe", done: false }], comments: [{ id: "k1", text: "Boden ist hart", at: jetzt - 50 * H }], links: [{ id: "l1", url: "https://beispiel.example/beet", title: "Anleitung" }], labels: [3] },
+    [TK("a2")]: { ...karte, title: "Hecke schneiden", durMin: 60, block: { startMs: jetzt - 26 * H, endMs: jetzt - 25 * H, calId: "primary", eventId: "ev-alt-1" }, parts: [{ startMs: jetzt - 24 * H, endMs: jetzt - 23 * H, calId: "primary", eventId: "ev-alt-2" }] },
+    [TK("a3")]: { ...karte, title: "Rasen mähen", bucket: "ba2", progress: 1, runningSince: jetzt - 2 * H, timeLog: [{ start: jetzt - 30 * H, end: jetzt - 29 * H }], spentMin: 60 },
+    [TK("a4")]: { ...karte, title: "Laub rechen", bucket: "be", fromBucket: "ba1", progress: 2, done: true, doneAt: jetzt - 40 * H, spentMin: 45 },
+    [TK("a5")]: { ...karte, title: "Teich anlegen", bucket: "be", fromBucket: "ba1", progress: 2, done: true, doneAt: jetzt - 90 * H, discarded: true, discardReason: "zu teuer" },
+    [TK("a6")]: { ...karte, title: "Blumen gießen", due: "2026-01-05", myDay: "2026-01-05", repeat: { every: 1, unit: "week" }, prio: 4 },
+    [TK("a7")]: { title: "Nur das Nötigste", plan: "pb", bucket: "bb1", fremdesFeld: { x: 1 } },
+    [TK("a8")]: { ...karte, title: "Antwort an die Gärtnerei", plan: "pe", bucket: "be1", source: { kind: "mail", threadId: "th-1", von: "gaertnerei@beispiel.example" } },
+  };
+  const s = await seite(base, vorbereiten({ db: { docs: { [PLB]: meta, ...karten, [PLB + "/ui/oberflaeche"]: { theme: "dunkel", accent: "violett", at: 1000 } } }, skript: ZAEHLE }), { warte: 300 });
+  try {
+    const vorher = await alles(s);
+    await wait(3500); // Start, Morgen-Übersicht, Erinnerung, Abgleich mit dem Kalender
+    await s.js("document.getElementById('a-planer').click()"); await wait(400);
+    await s.js("[...document.querySelectorAll('#pl-side .ps')].find((b) => b.textContent.includes('Garten'))?.click()"); await wait(600);
+    const schreibt = JSON.parse(await s.js("JSON.stringify(window.__schreibt)")).filter((x) => !x.endsWith("/ui/oberflaeche"));
+    ok("Alter Stand: Pläne, Einstellungen und Karten bleiben Zeichen für Zeichen gleich", (await alles(s)) === vorher);
+    ok("Alter Stand: kein Schreiben auf Pläne oder Karten", !schreibt.length, schreibt.join(", "));
+    ok("Alter Stand: alle Karten sind zu sehen", (await s.js("document.querySelectorAll('.kcard').length")) >= 4, String(await s.js("document.querySelectorAll('.kcard').length")));
+    ok("Alter Stand: keine Skriptfehler", !s.fehler.length, s.fehler.join(" / ").slice(0, 300));
+  } finally { s.ende(); }
+}
+
+// Umzug alter Aufgaben ohne Plan: nur die Änderung geht hinaus, was ein anderes Gerät inzwischen ergänzt hat, bleibt
+async function umzugAlt(base, ok) {
+  const s = await seite(base, vorbereiten({ db: docs(metaNeu, { [TK("talt")]: { title: "Alte Aufgabe", list: "eingang", prio: 2, done: false, createdAt: 5 } }), halte: [PLB], pref: { morgen: false } }));
+  try {
+    await s.js(`window.__db.docs[${JSON.stringify(TK("talt"))}].note = "Notiz vom anderen Gerät"`); // dieses Fenster kennt sie noch nicht
+    await s.js("window.__mockDbFrei()"); await wait(1500);
+    const c = (await kartenIm(s)).talt, m = await metaIm(s);
+    ok("Umzug: alte Aufgabe liegt in einem Plan", !!c?.plan && m.plans.some((p) => p.id === c.plan), JSON.stringify(c));
+    ok("Umzug: Notiz des anderen Geräts bleibt", c?.note === "Notiz vom anderen Gerät", JSON.stringify(c));
+    ok("Umzug: Pläne, Einstellungen, Frames bleiben", heil(m), JSON.stringify(m)?.slice(0, 200));
+    ok("Umzug: keine Skriptfehler", !s.fehler.length, s.fehler.join(" / ").slice(0, 200));
+  } finally { s.ende(); }
+}
+
+// Löschen, während ein anderes Fenster dieselben Karten ändert
+async function loeschen(base, ok) {
+  const leer = { ...karte, title: "Leere Karte" }, voll = { ...karte, title: "Mit Notiz", note: "wichtig" };
+  const s = await seite(base, vorbereiten({ db: docs(metaNeu, { [TK("leer")]: leer, [TK("t2")]: voll }), pref: aufPlan }));
+  try {
+    // leere Karte: Rückfrage offen, das andere Fenster schreibt eine Notiz hinein
+    await menue(s, ".kcard[data-id='leer']", "Löschen");
+    ok("Karte löschen: Rückfrage offen", (await s.text("#ask-h")) === "Karte löschen?", String(await s.text("#ask-h")));
+    await fremd(s, TK("leer"), { note: "Notiz vom anderen Fenster" }); await wait(300);
+    await s.klick("#ask-ok"); await wait(500);
+    ok("Karte löschen: Karte mit neuem Inhalt bleibt", (await kartenIm(s)).leer?.note === "Notiz vom anderen Fenster", JSON.stringify((await kartenIm(s)).leer || null));
+    // Plan löschen: Rückfrage offen, das andere Fenster zieht eine Karte in einen anderen Plan
+    await s.klick("#pl-planmenu"); await s.klick("#pm-del");
+    ok("Plan löschen: Rückfrage nennt Karten mit Inhalt und bietet die Sicherung an", /haben Notizen/.test(await s.text("dialog.ask .ask-body")) && (await s.js("!!document.getElementById('pl-sichern')")), String(await s.text("dialog.ask .ask-body")));
+    await fremd(s, TK("t2"), { plan: "pb", bucket: "bb1" }); await wait(300);
+    await s.klick("#ask-ok"); await wait(900);
+    const k = await kartenIm(s), m = await metaIm(s);
+    ok("Plan löschen: umgezogene Karte bleibt", k.t2?.plan === "pb" && k.t2.note === "wichtig", JSON.stringify(k.t2 || null));
+    ok("Plan löschen: Plan und seine übrigen Karten sind weg", !m.plans.some((p) => p.id === "pa") && !k.tk1 && !k.leer, JSON.stringify({ plaene: m.plans.map((p) => p.id), karten: Object.keys(k) }));
+    ok("Plan löschen: der andere Plan, Einstellungen und Frames bleiben", m.plans.some((p) => p.id === "pb") && m.settings?.workStart === "07:30" && m.frames?.length === 1);
+    ok("Löschen: keine Skriptfehler", !s.fehler.length, s.fehler.join(" / ").slice(0, 200));
+  } finally { s.ende(); }
+  // Lässt sich eine Karte nicht löschen, bleibt der Plan stehen, sonst wäre sie unsichtbar
+  const f = await seite(base, vorbereiten({ db: docs(metaNeu, { [TK("t2")]: voll }), pref: aufPlan, skript: `window.__mockDbStoerung = (art, pfad) => (art === "delete" && pfad.endsWith("/t2") ? "unavailable" : null);` }));
+  try {
+    await f.klick("#pl-planmenu"); await f.klick("#pm-del"); await f.klick("#ask-ok"); await wait(900);
+    const k = await kartenIm(f), m = await metaIm(f);
+    ok("Plan löschen mit Störung: Plan und Karte bleiben", m.plans.some((p) => p.id === "pa") && !!k.t2, JSON.stringify({ plaene: m.plans.map((p) => p.id), karten: Object.keys(k) }));
+    ok("Plan löschen mit Störung: Meldung", /Plan bleibt stehen/.test(await f.toast()), await f.toast());
+  } finally { f.ende(); }
+}
+
+await laufen({ k1, k2, altstand, umzugAlt, loeschen });
