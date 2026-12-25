@@ -6,10 +6,10 @@
 <title>Planer</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["shortcuts"]}</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
+/* Schrift Inter (OFL, src/schrift/OFL.txt) liegt bei: keine Abrufe bei fremden Diensten */
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url(src/schrift/inter-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url(src/schrift/inter-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 /* Planer: dunkles Design mit Violett als Standard, Inter in vier Größen (20, 15, 13, 12).
    Links die Navigation mit Symbol und Text, rechts der gewählte Bereich über den ganzen Bildschirm. */
 :root{color-scheme:dark;--bg:light-dark(#ffffff,#0c0c0f);--pane:light-dark(#f7f8fa,#111115);--elev:light-dark(#ffffff,#17171c);--ink:light-dark(#1f1f1f,#ececf1);--mute:light-dark(#5f6368,#9b9ca8);--line:light-dark(#e6e7ea,#23242a);--soft:light-dark(#eef2f8,#18191e);--hover:light-dark(#eceef2,#1d1e24);--acc:light-dark(#2f5fd0,#7aa2ff);--accink:light-dark(#ffffff,#0c0c0f);--now:#e5483a;--bad:light-dark(#b3261e,#f28b82);--shadow:0 12px 40px light-dark(rgb(0 0 0/.18),rgb(0 0 0/.6));--hour:100px;--hline:light-dark(#d6d8dd,#30323a);--gut:76px}
@@ -247,7 +247,7 @@ button{cursor:pointer}
 .acts .btn{padding:0 12px;flex:none}
 .err{color:var(--bad);font-size:14px;margin:0}
 .err:empty{display:none}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:light-dark(#303134,#e8eaed);color:light-dark(#fff,#202124);padding:10px 12px 10px 18px;border-radius:10px;display:flex;gap:14px;align-items:center;font-size:14px;box-shadow:var(--shadow);z-index:40;max-width:calc(100vw - 24px)}
+.toast{position:fixed;inset:auto auto 20px 50%;margin:0;border:0;overflow:visible;transform:translateX(-50%);background:light-dark(#303134,#e8eaed);color:light-dark(#fff,#202124);padding:10px 12px 10px 18px;border-radius:10px;display:flex;gap:14px;align-items:center;font-size:14px;box-shadow:var(--shadow);z-index:40;max-width:calc(100vw - 24px)}
 .toast[hidden]{display:none}
 .toast button{border:0;background:transparent;color:light-dark(#8ab4f8,#0b57d0);font-weight:600;min-height:36px;padding:0 8px;border-radius:6px}
 @media(prefers-reduced-motion:no-preference){.ev,.chip{transition:box-shadow .15s}}
@@ -300,7 +300,6 @@ button{cursor:pointer}
 .ev.mini .grip.gtop{height:3px}
 .ev.tiny .grip{height:3px}
 .ev.tiny .grip.gtop{display:none}
-.toast{inset:auto auto 20px 50%;margin:0;border:0;overflow:visible}
 .toast:not(:popover-open){display:none}
 #d-rsvp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px}
 #d-rsvp span{margin-right:4px;color:var(--mute)}
@@ -310,7 +309,6 @@ button{cursor:pointer}
 .glist small{color:var(--mute)}
 .scope{display:flex;gap:4px 14px;flex-wrap:wrap}
 .scope .chk{font-size:14px}
-.wdays{display:flex;flex-wrap:wrap;gap:4px}
 .wday{min-width:36px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:500 13px Inter,system-ui,sans-serif;cursor:pointer}
 .wday:hover{background:var(--hover)}
 .wday[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accink)}
@@ -414,7 +412,7 @@ input.late{color:var(--bad);font-weight:600}
   <section class="area pl" id="planview" aria-label="Planer"></section>
   <section class="area mailview" id="mailview" aria-label="Mail"></section>
 
-  <aside class="detail idle" id="dlg" aria-label="Details">
+  <aside class="detail idle" id="dlg" aria-label="Details" tabindex="-1">
   <form class="dlg" id="d-form" novalidate hidden>
     <div class="dhead"><h2 id="d-head"><span class="dot"></span><span id="d-headtext">Termin</span></h2><button type="button" class="ib" id="d-close" aria-label="Details schließen" title="Schließen (Esc)"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
     <div id="d-edit" class="k-sec-body">
