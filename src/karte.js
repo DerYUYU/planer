@@ -5,7 +5,7 @@ import { istAbschliessen } from "./kuerzel.js";
 import * as w from "./wiederholung.js";
 
 export function initCard(P) {
-  const { T, z, p, k, h, ico, select, popover, menu, ask, field, durText, ctx } = P;
+  const { z, p, k, h, ico, select, popover, menu, field, durText, ctx } = P;
   const { S, fmtD, toast } = ctx;
   let cur = null; // {id, dlg, parts}
 
@@ -286,5 +286,4 @@ export function initCard(P) {
       else note.textContent = "Heute und morgen ist keine Lücke frei. Bitte selbst eine Zeit wählen.";
     } catch { if (box.isConnected) note.textContent = "Die Termine ließen sich nicht prüfen. Bitte selbst eine Zeit wählen."; }
   }
-  void ask; void T;
 }

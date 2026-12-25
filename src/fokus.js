@@ -154,5 +154,4 @@ export function initFocus(P) {
     const n = nextInfo(card);
     return h("p", { class: "fo-next" + (n.warn ? " warn" : ""), id: "fo-next", role: "status", hidden: !n.text, text: n.text });
   }
-  void T;
 }

@@ -320,6 +320,7 @@
   :where(.pm) .from{flex-basis:140px}
 }
 @container pm (max-width:760px){
+  .pm-mhead{flex-wrap:wrap;gap:4px 10px}.pm-mhead>.date{order:5;flex-basis:100%;padding:0 0 0 50px}
   .pm{--nav-w:0px}
   .pm-searchf{margin-left:0}
   .pm-nav{position:absolute;top:64px;bottom:0;left:0;z-index:25;width:256px;padding-top:8px;background:var(--m-pane);box-shadow:var(--m-shadow);transform:translateX(-105%);transition:transform .2s}

@@ -744,7 +744,7 @@ export function initMine(P) {
     const time = b && z.dayKey(b.startMs) === c.due ? z.hhmm(b.startMs) : "";
     const dur = c.durMin > 0 ? durText(c.durMin) : "";
     const day = !c.due ? "" : col === "week" ? fmtD(c.due, { weekday: "short" }).replace(".", "") : col === "late" || col === "later" ? fmtD(c.due, { day: "2-digit", month: "2-digit", ...(c.due.slice(0, 4) === heute().slice(0, 4) ? {} : { year: "2-digit" }) }) : "";
-    const text = [day, time, dur].filter(Boolean).join(" · ");
+    const text = [day, time, dur].filter(Boolean).map((x) => x.replace(/ /g, "\u00a0")).join(" · "); // bricht nur an den Punkten um
     return text ? h("span", { class: "hpill" + (col === "late" && !c.done ? " bad" : ""), text }) : null;
   }
   function tcard(c, col) {
@@ -845,5 +845,4 @@ export function initMine(P) {
         P.timerBtn(c), where && plan ? h("span", { class: "where", title: `${plan.name} · ${bucket?.name || ""}` }, h("i", { class: "pdot", style: { "--c": plan.color } }), `${plan.name}${bucket ? " · " + bucket.name : ""}`) : null, acts),
       P.metaRow(c));
   }
-  void T;
 }

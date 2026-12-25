@@ -332,6 +332,8 @@
 .tcard .tt{font-weight:600;margin-bottom:6px;overflow-wrap:anywhere}
 .tcard .trow{display:flex;align-items:center;gap:6px;min-height:22px}
 .tcard .trow .sp{flex:1}
+.tcard .trow .hpill{flex:0 1 auto;min-width:0;white-space:normal;padding:2px 6px}
+.tcard .trow .hpill:not(.bad){padding:2px 0;background:none}
 .tcard .ktimer{margin-left:0}
 .tcard.done{opacity:.5}
 .tcard.done .tt{text-decoration:line-through}
@@ -415,15 +417,16 @@
 .day-next .t{color:var(--mute);font-variant-numeric:tabular-nums;width:44px;flex:none;font-size:13px}
 .day-next .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .day-next h3,.day-tl>h3{text-transform:uppercase;letter-spacing:.06em;font-size:12px!important;color:var(--mute)}
-.day-facts{display:flex;flex-wrap:wrap;gap:10px}
-.fact{flex:1 1 170px;padding:12px 14px;border-radius:12px;background:var(--pane);display:flex;flex-direction:column;gap:2px}
+.day-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.fact{padding:12px 14px;border-radius:12px;background:var(--pane);display:flex;flex-direction:column;gap:2px}
 .fact b{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
 .fact span{font-size:12px;color:var(--mute)}
 .fact.bad b{color:var(--bad)}
 .fact .fact-bar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:8px}
 .fact .fact-bar i{display:block;height:100%;border-radius:3px;background:var(--c,var(--acc))}
+.fact.wgoal{display:flex;align-items:stretch;gap:2px;color:inherit;white-space:normal}
 .fact.wgoal.ok b{color:var(--c,var(--ink))}
-.wcap{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0 2px;padding:6px 10px;border-radius:10px;background:var(--soft);font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.wcap{display:flex;align-items:center;gap:6px;margin:6px 0 2px;padding:6px 10px;border-radius:10px;background:var(--soft);font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
 .wcap svg{flex:none}
 .wcap.over{color:var(--ink);background:color-mix(in srgb,var(--bad) 14%,var(--elev));border:1px solid color-mix(in srgb,var(--bad) 40%,var(--line))}
 .wcap.over svg,.wcap.over b{color:var(--bad)}
@@ -454,6 +457,7 @@
 .tl li.past{opacity:.55}
 .tl li.done .nm{text-decoration:line-through}
 .day .info{font-size:13px}
+.info+.day-acts{margin-top:10px}
 .day-acts{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 /* Zeitraum zum Einplanen */
 .pl-top #tag-other{cursor:pointer;color:inherit}
@@ -499,7 +503,7 @@
 .k-sec>h3 .sp{flex:1}
 .k-sec>h3 label{text-transform:none;letter-spacing:0;font-weight:400;font-size:13px;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .k-sec>h3 input{accent-color:var(--acc)}
-.kdlg textarea,.kdlg input[type=text],.kdlg input[type=url],.kdlg input[type=date],.kdlg input[type=time],.kdlg select{font-size:15px;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
+.kdlg textarea,.kdlg input[type=text],.kdlg input[type=url],.kdlg input[type=date],.kdlg input[type=time],.kdlg input[type=number],.kdlg select{font-size:15px;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
 .kdlg textarea{min-height:96px;resize:vertical;line-height:1.45}
 .kdlg textarea:focus,.kdlg input:focus,.kdlg select:focus{border-color:var(--acc);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
 .kdlg .k-title:focus{box-shadow:none}
@@ -570,7 +574,7 @@
   .bcol{width:270px}
   .mrow{grid-template-columns:22px minmax(0,1fr)}
   .mrow .where{grid-column:2}
-  .tl li{grid-template-columns:86px 10px minmax(0,1fr)}
+  .tl li{grid-template-columns:94px 10px minmax(0,1fr)}
 }
 
 .spent-ask{position:fixed;right:16px;bottom:20px;z-index:41;width:min(320px,calc(100vw - 32px));background:var(--elev);color:inherit;border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow);display:grid;gap:8px;font-size:14px}
@@ -625,6 +629,7 @@
 .app.navsmall .nv-clock{flex-direction:column;gap:0;min-height:48px;font-size:10px}
 .app.navsmall .nv-clock .nc-mini{display:block}
 .nv-clock .nc-mini{display:none;font-size:10px;font-weight:600;font-style:normal}
+@media(max-width:600px){.zp-bar{flex-wrap:wrap}.zp-bar .title{order:-1;flex-basis:100%}}
 @media(max-width:600px){#nav .nv-clock .nc-mini,#nav .nv-clock small{display:none}#nav .nv-clock{margin-top:0}}
 @media(prefers-reduced-motion:no-preference){.nv-clock svg{animation:nc-puls 2s ease-in-out infinite}}
 @keyframes nc-puls{50%{opacity:.45}}
@@ -643,8 +648,8 @@
 .tag-nurtag{font-size:13px;color:var(--mute);gap:6px;min-height:32px}
 .day-sec h3 .day-h-act{margin-left:auto}
 /* Wochenrückblick (Quest-Idee 8) */
-.rb{overflow:auto;padding:22px 26px 40px;display:flex;flex-direction:column;gap:16px;max-width:1100px}
-.rb-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.rb{overflow:auto;padding:22px 26px 40px;display:flex;flex-direction:column;gap:16px;padding-right:max(26px,calc(100% - 1100px))}
+.rb-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .rb-stat{display:flex;flex-direction:column;gap:2px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--pane)}
 .rb-stat b{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
 .rb-stat span{font-size:13px;color:var(--mute)}
@@ -676,7 +681,7 @@
 .rb-blocks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .rb-blocks li{display:flex;align-items:center;gap:10px;padding:8px 2px;border-top:1px solid var(--line);font-size:14px}
 .rb-blocks li:first-child{border-top:0}
-.rb-when{flex:none;width:150px;color:var(--mute);font-variant-numeric:tabular-nums;font-size:13px}
+.rb-when{flex:none;width:176px;white-space:nowrap;color:var(--mute);font-variant-numeric:tabular-nums;font-size:13px}
 .rb-t{flex:1;min-width:0;text-align:left;color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rb-t:hover{text-decoration:underline}
 .rb-st{flex:none;font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}

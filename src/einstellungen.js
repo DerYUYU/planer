@@ -54,7 +54,7 @@ export function initSettings(P) {
       chk("st-navsmall", "Navigation links eingeklappt (nur Symbole)", !!pref.navSmall, (v) => { pref.navSmall = v; ctx.savePref(); ctx.applyNav(); }));
 
     // Kalender
-    sec("cal", "Kalender",
+    sec("kalender", "Kalender",
       chk("st-weekends", "Wochenenden in der Woche zeigen", pref.weekends !== false, (v) => { pref.weekends = v; ctx.savePref(); ctx.render(); }),
       chk("st-declined", "Abgesagte Termine zeigen", pref.showDeclined !== false, (v) => { pref.showDeclined = v; ctx.savePref(); ctx.render(); }),
       chk("st-due", "Fällige Karten im Kalender zeigen", pref.showDue !== false, (v) => { pref.showDue = v; ctx.savePref(); ctx.render(); }),
