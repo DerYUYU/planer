@@ -173,6 +173,22 @@ await laufen({
     const s2 = await start(base, k1, { pref: { area: "kalender", erinnern: 0 }, warte: 2500, skript: termine(k1) });
     ok("abschaltbar", !(await s2.js("!!document.getElementById('erinnerung')")));
     s2.ende();
+    // kommt sie, während ein Fenster offen ist, darf sie dessen Knöpfe im Kopf und Fuß nicht verdecken
+    const k2 = { ...k1, karte2: karte({ title: "Offen", block: { calId: CAL, eventId: "z2", startMs: um(11), endMs: um(12), at: 1 } }) };
+    const schnell = "(() => { const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(f, ms === 15000 ? 300 : ms, ...a); })();";
+    const faelle = [["Karte", { area: "planer", planRoute: { kind: "plan", id: "pa", view: "board" } }, ".kcard[data-id='karte2']", ["#k-more", "#k-close"]],
+      ["Termin", { area: "kalender", view: "tag" }, "#b-new", ["#d-close"]]];
+    await Promise.all(faelle.flatMap(([name, pref, sel, knoepfe]) => [[1440, 760], [390, 844]].map(async ([breite, hoehe]) => {
+      const s3 = await start(base, k2, { pref, breite, hoehe, jetzt: neun - 10 * MIN, skript: schnell + termine(k2) });
+      await s3.js(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); if (n.matches("button")) n.click(); else { n.focus(); n.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); } })()`); await wait(500);
+      await s3.js(uhr());
+      for (let i = 0; i < 40 && !(await s3.js("!!document.getElementById('erinnerung')")); i++) await wait(100);
+      const lage = await s3.js(`(() => { const da = document.getElementById("erinnerung"); if (!da || !document.querySelector("dialog[open], #dlg:not(.idle)")) return "Fenster oder Erinnerung fehlt";
+        const zu = ${JSON.stringify(knoepfe)}.filter((x) => { const n = document.querySelector(x), r = n.getBoundingClientRect(), o = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !(o === n || n.contains(o)); });
+        const r = da.getBoundingClientRect(); return zu.length ? "verdeckt: " + zu : r.left < 0 || r.right > innerWidth ? "ragt hinaus" : "ok"; })()`);
+      ok(`${name} offen, Breite ${breite}: Erinnerung verdeckt keinen Knopf im Kopf`, lage === "ok", lage);
+      s3.ende();
+    })));
   },
   // ---------- Tastatur im Kalender ----------
   tastatur: async (base, ok) => {
