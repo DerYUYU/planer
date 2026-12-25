@@ -14,7 +14,7 @@
 
   // Anzeige: dunkel, Violett, Woche, Meine Aufgaben als Board; Mail- und Board-Zustand frisch
   localStorage.clear();
-  localStorage.setItem("planer.v1", JSON.stringify({ theme: "dunkel", accent: "violett", view: "woche", area: "kalender", mineView: "board" }));
+  localStorage.setItem("planer.v1", JSON.stringify({ theme: "dunkel", accent: "violett", view: "woche", area: "kalender", mineView: "board", ...(window.__mockMorgen ? {} : { morgenAm: "2026-12-09" }) }));
 
   const pad = (n) => String(n).padStart(2, "0");
   const MO = Date.UTC(2026, 11, 7); // Montag der Woche
@@ -100,24 +100,24 @@
   const log = (...r) => r.map(([i, h1, m1, h2, m2]) => ({ start: ms(i, h1, m1), end: ms(i, h2, m2) }));
 
   // Masterarbeit
-  card("ma1", "ma", "ma-s", "Kapitel 3: Methodik schreiben", { progress: 1, prio: 3, due: day(2), durMin: 90, labels: [5], showChecklist: true,
+  card("mast1", "ma", "ma-s", "Kapitel 3: Methodik schreiben", { progress: 1, prio: 3, due: day(2), durMin: 90, labels: [5], showChecklist: true,
     note: "Aufbau wie im Exposé, Interviews als Hauptquelle. Abschnitt 3.4 nach der Sprechstunde anpassen.",
     checklist: ["+ Forschungsdesign", "+ Auswahl der Interviews", "+ Leitfaden beschreiben", "Auswertung nach Kategorien", "Grenzen der Methode"],
     timeLog: log([0, 10, 0, 12, 0], [1, 8, 0, 9, 30], [2, 10, 40, 11, 5]), runningSince: NOW - 34 * 6e4 });
-  card("ma2", "ma", "ma-r", "Interviews transkribieren", { progress: 1, prio: 3, due: day(1), durMin: 60, labels: [4], showChecklist: true,
+  card("mast2", "ma", "ma-r", "Interviews transkribieren", { progress: 1, prio: 3, due: day(1), durMin: 60, labels: [4], showChecklist: true,
     checklist: ["+ Interview 1", "+ Interview 2", "+ Interview 3", "+ Interview 4", "Interview 5", "Interview 6"], timeLog: log([0, 16, 0, 17, 30]) });
-  card("ma3", "ma", "ma-r", "Literaturliste aktualisieren", { prio: 1, due: day(4), durMin: 30, labels: [4] });
-  card("ma4", "ma", "ma-s", "Ergebnisse auswerten", { prio: 3, due: day(3), durMin: 120, labels: [5], checklist: ["Kategorien zählen", "Zitate auswählen", "Tabelle 4.1"] });
-  card("ma5", "ma", "ma-u", "Feedback der Betreuung einarbeiten", { prio: 4, due: day(4), durMin: 120, labels: [13], checklist: ["+ Anmerkungen sortieren", "Kapitel 2 kürzen", "Begriffe vereinheitlichen"] });
-  card("ma6", "ma", "ma-u", "Abbildungen vereinheitlichen", { prio: 1, due: day(11), durMin: 45 });
-  card("ma10", "ma", "ma-s", "Kapitel 4: Diskussion gliedern", { prio: 2, durMin: 60, labels: [5] });
-  card("ma7", "ma", "ma-e", "Exposé final abgeben", { progress: 2, prio: 4, due: day(0), doneAt: ms(0, 15, 40), spentMin: 50, labels: [13] });
-  card("ma8", "ma", "ma-e", "Forschungsfrage schärfen", { progress: 2, prio: 3, doneAt: ms(-3, 11), spentMin: 90 });
-  card("ma9", "ma", "ma-e", "Zitierstil festlegen", { progress: 2, prio: 1, doneAt: ms(-5, 14), spentMin: 20, labels: [4] });
-  block("ma1", 2, 10, 45, 12, 30);
-  block("ma4", 3, 9, 0, 11, 0);
-  block("ma5", 4, 10, 0, 12, 0);
-  block("ma2", 0, 16, 0, 17, 30);
+  card("mast3", "ma", "ma-r", "Literaturliste aktualisieren", { prio: 1, due: day(4), durMin: 30, labels: [4] });
+  card("mast4", "ma", "ma-s", "Ergebnisse auswerten", { prio: 3, due: day(3), durMin: 120, labels: [5], checklist: ["Kategorien zählen", "Zitate auswählen", "Tabelle 4.1"] });
+  card("mast5", "ma", "ma-u", "Feedback der Betreuung einarbeiten", { prio: 4, due: day(4), durMin: 120, labels: [13], checklist: ["+ Anmerkungen sortieren", "Kapitel 2 kürzen", "Begriffe vereinheitlichen"] });
+  card("mast6", "ma", "ma-u", "Abbildungen vereinheitlichen", { prio: 1, due: day(11), durMin: 45 });
+  card("mast10", "ma", "ma-s", "Kapitel 4: Diskussion gliedern", { prio: 2, durMin: 60, labels: [5] });
+  card("mast7", "ma", "ma-e", "Exposé final abgeben", { progress: 2, prio: 4, due: day(0), doneAt: ms(0, 15, 40), spentMin: 50, labels: [13] });
+  card("mast8", "ma", "ma-e", "Forschungsfrage schärfen", { progress: 2, prio: 3, doneAt: ms(-3, 11), spentMin: 90 });
+  card("mast9", "ma", "ma-e", "Zitierstil festlegen", { progress: 2, prio: 1, doneAt: ms(-5, 14), spentMin: 20, labels: [4] });
+  block("mast1", 2, 10, 45, 12, 30);
+  block("mast4", 3, 9, 0, 11, 0);
+  block("mast5", 4, 10, 0, 12, 0);
+  block("mast2", 0, 16, 0, 17, 30);
 
   // Website-Relaunch
   card("web1", "web", "web-i", "Navigation umsetzen", { progress: 1, prio: 3, due: day(2), durMin: 90, labels: [4], showChecklist: true,
