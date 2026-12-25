@@ -11,7 +11,7 @@ import * as az from "./arbeit.js";
 import { initHinweise } from "./hinweise.js";
 import { navClock } from "./tagstrahl.js";
 import * as L from "./befehle/logik.js";
-import { openStore, gleich } from "./speicher.js";
+import { openStore, gleich, mergeWert } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
 import { initCard } from "./karte.js";
@@ -72,6 +72,9 @@ export function initPlaner(ctx) {
   // ---------- Karten, die der Speicher noch nicht genommen hat ----------
   // Sie bleiben mit ihrem neuen Stand sichtbar und werden wiederholt, statt beim nächsten Abgleich still zu verschwinden.
   const offeneKarten = new Map(); // id → {karte, alt}
+  // Pläne und Einstellungen, deren Speichern gescheitert ist: { basis } ist der letzte bestätigte Stand. Der Stand
+  // im Fenster bleibt dann stehen und wird wie eine offene Karte nachgeschrieben.
+  let metaOffen = null, metaNr = 0;
   let vollGefragt = false;
   const storeErr = (e) => {
     if (e?.code !== "quota_exceeded") { toast("Nicht gespeichert (" + String(e?.code || "Fehler") + ")." + (offeneKarten.size ? " Der Planer versucht es weiter." : "")); return; }
@@ -87,12 +90,15 @@ export function initPlaner(ctx) {
   };
   /** Alle offenen Karten noch einmal schreiben; Ergebnis: Anzahl, die offen bleibt. */
   P.nachschreiben = async () => {
-    for (const { karte, alt } of [...offeneKarten.values()]) await sichere(karte, alt).catch(() => {});
+    // je Karte den Eintrag neu holen: während des Wartens kann sie geändert, gespeichert oder gelöscht worden sein
+    for (const id of [...offeneKarten.keys()]) { const x = offeneKarten.get(id); if (x) await sichere(x.karte, x.alt).catch(() => {}); }
+    if (metaOffen) await metaSichern(T.meta, metaOffen.basis);
     return offeneKarten.size;
   };
+  const offenes = () => offeneKarten.size || metaOffen;
   P.offeneKarten = () => offeneKarten.size;
-  setInterval(() => { if (offeneKarten.size) P.nachschreiben(); }, 30000);
-  window.addEventListener("online", () => { if (offeneKarten.size) P.nachschreiben(); });
+  setInterval(() => { if (offenes()) P.nachschreiben(); }, 30000);
+  window.addEventListener("online", () => { if (offenes()) P.nachschreiben(); });
 
   async function start() {
     T.store = await openStore(window.claude);
@@ -119,7 +125,8 @@ export function initPlaner(ctx) {
       if (rawMeta.schema >= 2) schemaSeen = true;
       T.cards = new Map(rawTasks.filter((t) => t && typeof t.id === "string").map((t) => [t.id, k.normCard(t)]));
       for (const [id, x] of offeneKarten) T.cards.set(id, x.karte);
-      T.meta = rawMeta;
+      // ein noch nicht gespeicherter Stand bleibt stehen; was ein anderes Gerät inzwischen geändert hat, kommt dazu
+      T.meta = metaOffen ? mergeWert(metaOffen.basis, T.meta, rawMeta) : rawMeta;
       // altes Feld meta.ui (vor dem eigenen Dokument): gilt nur, wenn es neuer ist als der Stand im Browser
       if (rawMeta.ui && typeof rawMeta.ui === "object") ctx.applyUi(rawMeta.ui);
       const erst = !T.sure;
@@ -193,8 +200,10 @@ export function initPlaner(ctx) {
       }
       const n = { ...c };
       for (const f of new Set([...Object.keys(alt), ...Object.keys(neu)])) if (!gleich(alt[f], neu[f]) && gleich(c[f], neu[f])) n[f] = alt[f];
+      // den Plan oder die Spalte von damals gibt es nicht mehr: die Karte bleibt, wo sie jetzt ist
       const pl = P.plan(n.plan);
-      if (pl && !pl.buckets.some((b) => b.id === n.bucket)) { n.bucket = c.bucket; n.order = c.order; }
+      if (n.plan && !pl) { n.plan = c.plan; n.bucket = c.bucket; n.order = c.order; }
+      else if (pl && !pl.buckets.some((b) => b.id === n.bucket)) { n.bucket = c.bucket; n.order = c.order; }
       if (gleich(n, c)) continue;
       putCard(k.normCard(n));
       titelNachziehen(n, c);
@@ -277,7 +286,15 @@ export function initPlaner(ctx) {
     if (!T.sure) { toast(LAEDT); return Promise.resolve(false); }
     // Stand davor in derselben Form (bereinigte Pläne), damit nur echte Änderungen hinausgehen
     const alt = { ...T.meta, ...(T.meta.plans ? { plans: m.plans === T.meta.plans ? T.meta.plans : P.plans() } : {}) };
-    T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m, alt).then(() => true, () => { toast("Einstellungen nicht gespeichert."); return false; });
+    const basis = T.meta;
+    T.meta = m; render(); ctx.schedule();
+    return metaSichern(alt, basis, true);
+  };
+  // Verglichen wird im Speicher immer gegen den letzten bestätigten Stand (speicher.js), auch beim Nachschreiben.
+  const metaSichern = (alt, basis, laut) => {
+    const nr = ++metaNr;
+    return T.store.setMeta(T.meta, alt).then(() => { if (nr === metaNr && metaOffen) { metaOffen = null; render(); } return true; },
+      () => { metaOffen = metaOffen || { basis }; if (laut) toast("Noch nicht gespeichert. Der Planer versucht es weiter."); render(); return false; });
   };
   P.savePlan = (plan) => P.saveMeta({ ...T.meta, plans: P.plans().map((x) => (x.id === plan.id ? plan : x)) });
   /**
@@ -547,7 +564,9 @@ export function initPlaner(ctx) {
   P.copyCard = (id) => {
     const c = P.card(id), plan = c && P.plan(c.plan);
     if (!plan) return null;
-    const erl = k.doneBucketId(plan), bucket = c.bucket !== erl ? c.bucket : c.fromBucket || plan.buckets.find((b) => b.id !== erl)?.id;
+    // die Kopie ist offen: nie in „Erledigt“ und nie in eine Spalte, die es nicht mehr gibt
+    const erl = k.doneBucketId(plan), gut = (b) => b && b !== erl && plan.buckets.some((x) => x.id === b);
+    const bucket = [c.bucket, c.fromBucket].find(gut) || plan.buckets.find((b) => b.id !== erl)?.id;
     const n = P.createCard({ title: c.title + " (Kopie)", note: c.note, plan: c.plan, bucket, prio: c.prio, start: c.start, due: c.due, durMin: c.durMin, labels: c.labels });
     return n && P.patchCard(n.id, { checklist: c.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), links: c.links, showChecklist: c.showChecklist });
   };
@@ -599,13 +618,19 @@ export function initPlaner(ctx) {
     const old = P.blockOf(P.card(card.id) || card);
     if (old) {
       if (!old.eventId) {
-        if (Date.now() - (P.card(card.id)?.block?.at || 0) < BLOCK_WARTE) { toast("Der Zeitblock wird gerade noch angelegt."); return false; }
+        const at0 = P.card(card.id)?.block?.at || 0;
+        if (Date.now() - at0 < BLOCK_WARTE) { toast("Der Zeitblock wird gerade noch angelegt."); return false; }
         // Das Anlegen blieb ohne Antwort (App geschlossen, Verbindung weg): am alten Tag nachsehen, sonst neu anlegen
         const r = await ctx.rangeEvents(z.dayKey(old.startMs), 1);
         if (r.failed) { toast("Der Kalender ist gerade nicht erreichbar. Bitte gleich noch einmal."); return false; }
         const e = p.findBlocks(r.events).get(card.id), c = P.card(card.id);
         if (!c) return false;
+        // während des Nachsehens kam die alte Antwort doch noch, oder ein zweiter Klick legt gerade an: von vorn, sonst gäbe es zwei Termine
+        if (c.block?.eventId || (c.block?.at || 0) !== at0) return P.createBlock(c, startMs, durMin);
         if (e && !String(e.id).startsWith("neu-")) return moveBlock(c, { startMs: e.startMs, endMs: e.endMs, calId: e.calId, eventId: e.id, e: null }, startMs, endMs);
+        // der vorläufige Termin im Fenster muss mit weg, sonst gälte die Karte gleich wieder als eingeplant (Endlosschleife)
+        const lokal = blocks().get(card.id);
+        if (lokal && String(lokal.id).startsWith("neu-")) ctx.removeLocalEvent(lokal);
         putCard({ ...c, block: null });
         return P.createBlock(P.card(card.id), startMs, durMin);
       }
@@ -796,8 +821,7 @@ export function initPlaner(ctx) {
     const erg = await Promise.allSettled(cards.map((c) => T.store.deleteTask(c.id)));
     // ohne den Plan wären übrig gebliebene Karten unsichtbar: dann bleibt er stehen
     if (erg.some((x) => x.status === "rejected")) { cards.forEach((c, i) => { if (erg[i].status === "rejected") T.cards.set(c.id, c); }); render(); toast("Nicht alle Karten ließen sich löschen. Der Plan bleibt stehen."); return; }
-    await P.saveMeta({ ...T.meta, plans: P.plans().filter((x) => x.id !== plan.id) });
-    toast("Plan gelöscht");
+    if (await P.saveMeta({ ...T.meta, plans: P.plans().filter((x) => x.id !== plan.id) })) toast("Plan gelöscht");
   }
   function editLabels(plan) {
     ask({ title: "Labels benennen", ok: "Fertig", build: (box) => {
@@ -1067,7 +1091,8 @@ export function initPlaner(ctx) {
     const fk = a && body.contains(a) ? a.dataset.fk : null;
     const scroll = [...body.querySelectorAll("[data-sk]")].map((n) => [n.dataset.sk, n.scrollLeft, n.scrollTop]);
     body.textContent = "";
-    const wartet = offeneKarten.size ? `${offeneKarten.size === 1 ? "Eine Karte ist" : offeneKarten.size + " Karten sind"} noch nicht gespeichert. Der Planer versucht es weiter, bitte das Fenster offen lassen.` : "";
+    const wartet = offeneKarten.size ? `${offeneKarten.size === 1 ? "Eine Karte ist" : offeneKarten.size + " Karten sind"} noch nicht gespeichert. Der Planer versucht es weiter, bitte das Fenster offen lassen.`
+      : metaOffen ? "Pläne oder Einstellungen sind noch nicht gespeichert. Der Planer versucht es weiter, bitte das Fenster offen lassen." : "";
     note.hidden = !(wartet || T.note); note.textContent = wartet || T.note;
     const r = T.route;
     if (!T.loaded) body.append(h("p", { class: "m-empty", text: T.note ? "Die Karten sind gerade nicht erreichbar." : "Wird geladen." }));

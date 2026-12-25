@@ -171,4 +171,26 @@ async function loeschen(base, ok) {
   } finally { f.ende(); }
 }
 
-await laufen({ k1, k2, altstand, umzugAlt, loeschen });
+// Scheitert das Speichern einer Einstellung, bleibt sie im Fenster stehen und wird nachgeschrieben. Was ein anderes
+// Gerät inzwischen an den Plänen geändert hat, bleibt dabei erhalten (Nachtrag 25.12.2026).
+async function nachholen(base, ok) {
+  const s = await seite(base, vorbereiten({ db: docs(metaNeu), pref: aufPlan,
+    skript: `window.__stoer = true; window.__mockDbStoerung = (art, pfad) => (window.__stoer && pfad === ${JSON.stringify(PLB)} ? "permission_denied" : null);` }), { warte: 1200 });
+  try {
+    await s.js("document.getElementById('b-settings').click()"); await wait(300);
+    await s.js(`(() => { const x = document.getElementById("st-dur"); x.value = "45"; x.dispatchEvent(new Event("change", { bubbles: true })); })()`); await wait(700);
+    ok("Einstellung mit Störung: steht noch nicht im Speicher, mit Meldung", (await metaIm(s)).settings.defDur == null && /versucht es weiter/.test(await s.toast()), await s.toast());
+    await s.js("document.getElementById('st-close').click()");
+    const planC = { id: "pc", name: "Vom anderen Gerät", color: "#2bb7b3", buckets: [{ id: "bc1", name: "To do" }], labels: {}, createdAt: 5 };
+    await s.js(`window.__stoer = false; claude.use("db").then((db) => db.doc(${JSON.stringify(PLB)}).update({ plans: ${JSON.stringify([planA, planB, planC])} }))`); await wait(500);
+    ok("Einstellung mit Störung: Hinweis, dass noch etwas offen ist", /Pläne oder Einstellungen sind noch nicht gespeichert/.test(await s.js("document.body.innerText")));
+    await s.js("window.dispatchEvent(new Event('online'))"); await wait(900);
+    const m = await metaIm(s);
+    ok("Einstellung wird nachgeschrieben", m.settings?.defDur === 45 && m.settings?.workStart === "07:30", JSON.stringify(m.settings));
+    ok("Plan des anderen Geräts bleibt dabei erhalten", m.plans.length === 3 && m.frames?.length === 1, JSON.stringify(m.plans.map((p) => p.id)));
+    ok("Hinweis ist wieder weg", !/Pläne oder Einstellungen sind noch nicht gespeichert/.test(await s.js("document.body.innerText")));
+    ok("Nachschreiben: keine Skriptfehler", !s.fehler.length, s.fehler.join(" / ").slice(0, 200));
+  } finally { s.ende(); }
+}
+
+await laufen({ k1, k2, altstand, umzugAlt, loeschen, nachholen });
