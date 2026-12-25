@@ -2,6 +2,8 @@
 // Reine Funktionen ohne DOM, getestet in tests/karten.test.mjs.
 import * as z from "./zeit.js";
 import * as w from "./wiederholung.js";
+import * as lb from "./logbuch.js";
+import { WORK as PLAN_WORK } from "./planer.js";
 
 export const PROGRESS = ["Nicht begonnen", "In Arbeit", "Erledigt"];
 export const PRIOS = ["", "Niedrig", "Mittel", "Wichtig", "Dringend"]; // 1 bis 4
@@ -288,8 +290,8 @@ export function dropOnDay(card, key, grab = 0) {
 // ---------- Wiederkehrende Karten ----------
 export const REPEATS = [["", "Nicht wiederholen"], ["daily", "Täglich"], ["weekdays", "Werktags"], ["weekly", "Wöchentlich"], ["monthly", "Monatlich"], ["yearly", "Jährlich"], ["days", "An bestimmten Wochentagen"], ["perweek", "x-mal pro Woche, Tag egal"]];
 
-/** Nächster Termin einer wiederkehrenden Karte nach dem Tag key. */
-export function nextDue(key, repeat) {
+/** Nächster Termin einer wiederkehrenden Karte nach dem Tag key. monthDay: gewünschter Monatstag (kurze Monate kürzen ihn). */
+export function nextDue(key, repeat, monthDay = 0) {
   if (repeat === "daily") return z.addDays(key, 1);
   if (repeat === "weekdays") { let k = z.addDays(key, 1); while (z.weekday(k) > 4) k = z.addDays(k, 1); return k; }
   if (repeat === "weekly") return z.addDays(key, 7);
@@ -297,24 +299,39 @@ export function nextDue(key, repeat) {
     const [y, m, d] = key.split("-").map(Number);
     const n = repeat === "monthly" ? { y: y + Math.floor(m / 12), m: (m % 12) + 1 } : { y: y + 1, m };
     const days = new Date(Date.UTC(n.y, n.m, 0)).getUTCDate();
-    return z.keyOf(n.y, n.m, Math.min(d, days));
+    return z.keyOf(n.y, n.m, Math.min(Math.max(d, monthDay), days));
   }
   return null;
 }
 
 /**
- * Folgekarte, wenn eine wiederkehrende Karte erledigt wird: gleiche Angaben,
- * Checkliste offen, Start und Fällig um einen Schritt weiter. null ohne Wiederholung.
+ * Ursprünglicher Monatstag einer monatlichen oder jährlichen Karte: Der 31. wird im Februar zum 28. und kommt danach
+ * zurück. Gilt nur, solange die Karte am gekürzten Monatsende liegt; von Hand verlegt zählt der neue Tag.
  */
-export function nextCard(card, id, now, today) {
+function wishDay(card, key) {
+  const d = +key.slice(8), last = z.addDays(key, 1).slice(8) === "01";
+  return last && Number.isInteger(card.repeatDay) && card.repeatDay > d && card.repeatDay <= 31 ? card.repeatDay : d;
+}
+/**
+ * Folgekarte, wenn eine wiederkehrende Karte erledigt wird: gleiche Angaben, Checkliste offen, Start und Fällig
+ * um einen Schritt weiter, ohne Zeiten, Plantag und Erledigt-Angaben der alten. Sie steht in der Spalte, aus der
+ * die alte Karte kam, nie in „Erledigt“. null ohne Wiederholung.
+ */
+export function nextCard(card, id, now, today, plan = null) {
   if (!card.repeat || !REPEATS.some(([v]) => v === card.repeat)) return null;
   const base = card.due || card.start || today;
   // x-mal pro Woche, Tag egal: fällig am Sonntag, Runde zählt mit
   const pw = card.repeat === "perweek" ? w.perWeekNext(card.round, card.perWeek, card.due, today) : null;
-  const due = pw ? pw.due : card.repeat === "days" ? w.nextOnDays(base, card.repeatDays) || nextDue(base, "weekly") : nextDue(base, card.repeat);
+  const due = pw ? pw.due : card.repeat === "days" ? w.nextOnDays(base, card.repeatDays) || nextDue(base, "weekly") : nextDue(base, card.repeat, wishDay(card, base));
   const shift = z.diffDays(base, due);
+  const erl = doneBucketId(plan), ids = arr(plan?.buckets).map((b) => b.id);
+  const gut = (b) => b && b !== erl && (!plan || ids.includes(b));
+  const bucket = [card.bucket, card.fromBucket].find(gut) || ids.find((b) => b !== erl) || card.fromBucket || card.bucket;
+  const wd = card.repeat === "monthly" || card.repeat === "yearly" ? wishDay(card, base) : 0;
   return {
     ...card, id, createdAt: now, progress: 0, done: false, doneAt: null, block: null, parts: [], comments: [], wichtig: null,
+    bucket, fromBucket: null, timeLog: [], spentMin: null, runningSince: null, myDay: null, discarded: false, discardReason: "",
+    repeatDay: wd > +due.slice(8) ? wd : null,
     checklist: card.checklist.map((x) => ({ ...x, done: false })),
     due: card.due ? due : null, start: card.start ? z.addDays(card.start, shift) : null,
     ...(card.due || card.start ? {} : { due }),
@@ -468,8 +485,8 @@ export function planTier(card, planList, dayKey) {
 }
 
 // ---------- Einstellungen fürs Planen ----------
-/** Standard-Planungszeit in Minuten: 08:00 bis 22:00. */
-export const WORK = { start: 480, end: 1320 };
+/** Standard-Planungszeit in Minuten, siehe planer.js. */
+export const WORK = PLAN_WORK;
 /** Standard: höchstens so viele Minuten plant „Automatisch einplanen“ je Tag ein. */
 export const AUTO_MAX = 180;
 /**
@@ -645,20 +662,17 @@ export function withWeekOverride(overrides, dayKey, value) {
 
 /**
  * Fortschritt der Woche (Montag bis Sonntag, Berliner Zeit) für Karten eines Plans.
- * Stunden: Einträge aus timeLog, auf die Woche zugeschnitten; Karten ohne Einträge, die diese Woche erledigt wurden, zählen mit spentMin.
- * Anzahl: in dieser Woche erledigte Karten. Ergebnis {kind, done}: done in Minuten (Stunden) oder Stück.
+ * Stunden: erfasste Zeit der Woche, gerechnet wie im Rückblick (lb.timeIn); mit now zählt ein laufender Timer mit.
+ * Anzahl: in dieser Woche erledigte Karten. dayStart: „Tag beginnt um“ in Minuten, verschiebt die Wochengrenze mit.
+ * Ergebnis {kind, done}: done in Minuten (Stunden) oder Stück.
  */
-export function weekProgress(cards, kind, dayKey) {
-  const from = z.wallToMs(z.weekStart(dayKey), 0), to = z.wallToMs(z.addDays(z.weekStart(dayKey), 7), 0);
+export function weekProgress(cards, kind, dayKey, { dayStart = 0, now = null } = {}) {
+  const from = z.planDayBounds(z.weekStart(dayKey), dayStart).startMs, to = z.planDayBounds(z.addDays(z.weekStart(dayKey), 7), dayStart).startMs;
   const inWeek = (ms) => Number.isFinite(ms) && ms >= from && ms < to;
   let ms = 0, n = 0;
   for (const c of arr(cards)) {
     if (c.discarded) continue; // verworfene Karten zählen nicht
-    const doneNow = !!c.done && inWeek(c.doneAt);
-    if (kind === "anzahl") { if (doneNow) n++; continue; }
-    const log = cleanLog(c.timeLog);
-    if (log.length) for (const e of log) ms += Math.max(0, Math.min(e.end, to) - Math.max(e.start, from));
-    else if (doneNow && spentOk(c.spentMin)) ms += spentOk(c.spentMin) * 6e4;
+    if (kind === "anzahl") { if (c.done && inWeek(c.doneAt)) n++; } else ms += lb.timeIn(c, from, to, now);
   }
   return { kind, done: kind === "anzahl" ? n : Math.round(ms / 6e4) };
 }
@@ -673,10 +687,10 @@ export function goalText(kind, done, value) {
 }
 
 /** Stand des Wochenziels eines Plans oder null ohne Ziel: {kind, value, override, done, text, frac, reached}. */
-export function planGoalStatus(plan, cards, dayKey) {
+export function planGoalStatus(plan, cards, dayKey, opt) {
   const g = weekGoalFor(plan, dayKey);
   if (!g) return null;
-  const pr = weekProgress(arr(cards).filter((c) => c.plan === plan.id), g.kind, dayKey);
+  const pr = weekProgress(arr(cards).filter((c) => c.plan === plan.id), g.kind, dayKey, opt);
   return { ...g, done: pr.done, ...goalText(g.kind, pr.done, g.value) };
 }
 
@@ -694,14 +708,14 @@ export function capacityDays(dayKey, today) {
  * Wochenziele: nur Pläne mit Stunden-Ziel, offen = Ziel minus diese Woche erfasste Zeit (Anzahl-Ziele haben keine Dauer).
  * Ergebnis {freeMin, goalMin, goals: [{id, name, min}], over, shortMin}.
  */
-export function weekCapacity({ freeByDay, maxDay = AUTO_MAX, plans, cards, dayKey }) {
+export function weekCapacity({ freeByDay, maxDay = AUTO_MAX, plans, cards, dayKey, dayStart = 0, now = null }) {
   const cap = maxDay > 0 ? maxDay : Infinity;
   const freeMin = Math.round(arr(freeByDay).reduce((s, m) => s + Math.max(0, Math.min(Number(m) || 0, cap)), 0));
   const goals = [];
   for (const pl of arr(plans)) {
     const g = weekGoalFor(pl, dayKey);
     if (g?.kind !== "stunden") continue;
-    const done = weekProgress(arr(cards).filter((c) => c.plan === pl.id), "stunden", dayKey).done;
+    const done = weekProgress(arr(cards).filter((c) => c.plan === pl.id), "stunden", dayKey, { dayStart, now }).done;
     goals.push({ id: pl.id, name: pl.name || "", min: Math.max(0, Math.round(g.value * 60 - done)) });
   }
   const goalMin = goals.reduce((s, x) => s + x.min, 0);
@@ -792,6 +806,25 @@ export function doneColumnPatch(card, patch, plan, cards) {
   return {};
 }
 /**
+ * Auswahl für „Platz schaffen“ bei vollem Speicher: Gruppen erledigter Karten [{id, name, ids}], nie offene und nie Zielkarten.
+ * Gelöscht wird daraus nur nach ausdrücklicher Rückfrage.
+ */
+export function platzGruppen(cards, plans, now) {
+  const byId = new Map(arr(plans).map((x) => [x.id, x]));
+  const fertig = arr(cards).filter((c) => c?.done && !isGoalCard(c, byId.get(c.plan)));
+  const alt = (tage) => fertig.filter((c) => msOk(c.doneAt) && now - c.doneAt > tage * 864e5);
+  return [["verworfen", "Verworfene Karten", fertig.filter((c) => c.discarded)], ["jahr", "Erledigt vor mehr als einem Jahr", alt(365)],
+    ["halb", "Erledigt vor mehr als sechs Monaten", alt(182)], ["quartal", "Erledigt vor mehr als drei Monaten", alt(91)], ["alle", "Alle erledigten und verworfenen Karten", fertig]]
+    .map(([id, name, xs]) => ({ id, name, ids: xs.map((c) => c.id) }));
+}
+/** Änderung für den Umzug in einen anderen Plan: Erledigtes bleibt erledigt (Spalte „Erledigt“, falls es sie gibt), Offenes kommt in eine offene Spalte. */
+export function planMove(card, plan, cards) {
+  const erl = doneBucketId(plan), ids = arr(plan?.buckets).map((b) => b.id);
+  const bucket = card.done && erl ? erl : ids.find((id) => id !== erl) ?? ids[0];
+  if (!bucket) return null;
+  return { plan: plan.id, bucket, progress: card.progress, fromBucket: null, order: endOrder(cards, { ...card, plan: plan.id }, bucket) };
+}
+/**
  * Spalten des Boards (nach Spalte gruppiert) mit Spalte „Erledigt“: Erledigtes aus anderen Spalten steht dort,
  * frisch Abgehaktes bleibt für die Belohnung noch kurz (ms) in seiner alten Spalte.
  */
@@ -811,7 +844,7 @@ export function doneColumnGroups(groups, erl, now, ms = REWARD_MS) {
 // Ein Plan kann ein Ziel haben: plan.goal = {text, due, unit, start, now, target, cardId}. Zielkarten
 // (cardId, Titel „Ziel: …“ oder Label „Ziel“) bleiben gespeichert, stehen aber nicht in den Spalten
 // und werden nie automatisch eingeplant.
-const GOAL_PREFIX = /^\s*ziel\s*[:\-–]\s*/i;
+const GOAL_PREFIX = /^\s*ziel\s*:\s*/i; // nur mit Doppelpunkt: „Ziel-Vereinbarung“ ist eine normale Karte
 /** Zahl für einen Messwert („84,5“, 84.5) oder null; anders als goalValue auch 0, negativ und groß. */
 export const measureNum = (v) => { const n = typeof v === "string" ? Number(v.trim().replace(",", ".")) : Number(v); return v !== "" && v != null && Number.isFinite(n) && Math.abs(n) < 1e9 ? Math.round(n * 100) / 100 : null; };
 /** Ist die Karte die Zielkarte ihres Plans? */

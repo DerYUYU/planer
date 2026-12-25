@@ -19,6 +19,20 @@ export function mergeLog(log, gapMin = PAUSE_MIN) {
   return out;
 }
 
+/**
+ * Erfasste Zeit einer Karte im Zeitraum [fromMs, toMs) in ms, für Wochenziel und Rückblick dieselbe Rechnung:
+ * Einträge (kurze Pausen verschmolzen), ein laufender Timer bis now; ohne Einträge zählt bei erledigten
+ * Karten die eingetragene Zeit (spentMin) zum Zeitpunkt des Abhakens.
+ */
+export function timeIn(card, fromMs, toMs, now = null) {
+  const cut = (a, b) => Math.max(0, Math.min(b, toMs) - Math.max(a, fromMs));
+  const xs = mergeLog(card?.timeLog), r = card?.runningSince;
+  let ms = xs.reduce((s, e) => s + cut(e.start, now == null ? e.end : Math.min(e.end, now)), 0);
+  if (now != null && Number.isFinite(r) && r > 0 && now > r) ms += cut(r, now);
+  else if (!xs.length && card?.done && Number.isFinite(card.doneAt) && card.doneAt >= fromMs && card.doneAt < toMs && card.spentMin > 0) ms += card.spentMin * MIN;
+  return ms;
+}
+
 /** Zeitraum nur in der Vergangenheit: endet er nach nowMs, rückt er (mit gleicher Dauer) davor. Mindestens 1 Minute lang. */
 export function clampPast(start, end, nowMs) {
   let s = Math.min(start, end), e = Math.max(start, end);

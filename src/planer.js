@@ -5,6 +5,8 @@ import * as z from "./zeit.js";
 export const PRIOS = ["", "niedrig", "mittel", "wichtig", "dringend"]; // 1 bis 4, ohne Angabe gilt mittel
 export const MARK_RE = /\[planer:([A-Za-z0-9_-]{4,64})\]/;
 export const DONE = "✓ ";
+/** Standard-Planungszeit in Minuten: 08:00 bis 22:00 (einzige Quelle, auch für die Einstellungen). */
+export const WORK = { start: 480, end: 1320 };
 
 /** Kennung, die einen Termin als Zeitblock einer Aufgabe ausweist. */
 export const marker = (taskId) => `[planer:${taskId}]`;
@@ -101,8 +103,7 @@ export function sortTasks(tasks, { by = "faellig", dayKey, query = "", showDone 
 }
 
 /** Freie Lücken eines Tages in der Arbeitszeit (Minuten), ab jetzt, ohne belegte Zeiten. */
-export function freeSlots({ dayKey, nowMs, busy, workStart = 480, workEnd = 1080, step = 15 }) {
-  const dayStart = z.wallToMs(dayKey, 0);
+export function freeSlots({ dayKey, nowMs, busy, workStart = WORK.start, workEnd = WORK.end, step = 15 }) {
   let from = z.wallToMs(dayKey, workStart);
   const to = z.wallToMs(dayKey, workEnd);
   if (nowMs > from) {
@@ -110,7 +111,6 @@ export function freeSlots({ dayKey, nowMs, busy, workStart = 480, workEnd = 1080
     const m = nowMs >= z.wallToMs(z.addDays(dayKey, 1), 0) ? 1440 : Math.ceil(z.wallMinutes(nowMs) / step) * step;
     from = Math.max(from, z.wallToMs(dayKey, Math.min(m, 1440)));
   }
-  void dayStart;
   if (from >= to) return [];
   const bs = busy.filter((b) => b.endMs > from && b.startMs < to).map((b) => [Math.max(b.startMs, from), Math.min(b.endMs, to)]).sort((a, b) => a[0] - b[0]);
   const out = [];
@@ -164,10 +164,10 @@ export function planDay({ dayKey, ...rest }) {
   return planDays({ dayKeys: [dayKey], ...rest });
 }
 
-/** Planlänge einer Aufgabe in Millisekunden: Schätzung mal Aufschlag, auf das Raster aufgerundet. Der Block wird so lang angelegt. */
 /** Luft beim automatischen Einplanen: höchstens maxRunMin Minuten am Stück (Standard 90), danach mindestens runGap Minuten frei. */
 export const AUTO = { maxRunMin: 90, runGap: 30 };
 
+/** Planlänge einer Aufgabe in Millisekunden: Schätzung mal Aufschlag, auf das Raster aufgerundet. Der Block wird so lang angelegt. */
 export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(((t.durMin || defaultMin) * (1 + buffer)) / step) * step * 6e4;
 
 /**
@@ -180,14 +180,14 @@ export const planDur = (t, defaultMin = 30, buffer = 0, step = 15) => Math.ceil(
  * maxDay: höchstens so viele Minuten plant der Vorschlag je Tag ein (0 = ohne
  * Grenze); vorhandene Termine zählen nicht mit. Was nicht mehr darunter passt,
  * kommt am nächsten Tag dran. maxRunMin: höchstens so viele Minuten
- * Blöcke des Vorschlags am Stück (0 = ohne Grenze), gemessen vom Anfang des ersten bis
+ * Zeitblöcke am Stück (0 = ohne Grenze; blocks: schon vorhandene eigene Zeitblöcke zählen mit), gemessen vom Anfang des ersten bis
  * zum Ende des letzten Blocks; als am Stück gilt ein Abstand unter runGap Minuten, die
  * Pause zählt also mit hinein. Längere Aufgaben werden mit split in Teile bis zu dieser
  * Länge zerlegt (Teile mindestens minChunk Minuten).
  * tier(task, dayKey): optionale Stufe je Tag, kleinere zuerst, vor dem Rang (etwa Wichtigste, dann Zielarbeit).
  * Ergebnis: {plan: [{taskId, startMs, endMs, frameId, part, dayKey}], rest: [taskId], noDur: [taskId]}.
  */
-export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd = 1080, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0, maxRunMin = 0, runGap = 30, tier = null }) {
+export function planDays({ dayKeys, nowMs, busy, blocks = [], tasks, workStart = WORK.start, workEnd = WORK.end, step = 15, defaultMin = 30, buffer = 0, frames = [], pause = 0, split = false, minChunk = 30, needDur = false, maxDay = 0, maxRunMin = 0, runGap = 30, tier = null }) {
   const last = dayKeys[dayKeys.length - 1];
   const left = new Map();
   const seen = new Set();
@@ -199,16 +199,19 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
   /** Hält der neue Block [a, b) die Grenze in Minuten am Stück ein? */
   const runOk = (a, b) => {
     if (!maxRunMin) return true;
-    const xs = [...plan.map((x) => [x.startMs, x.endMs]), [a, b]].sort((u, v) => u[0] - v[0]);
-    let from = xs[0][0];
-    for (let i = 0; i < xs.length; i++) {
-      if (i && xs[i][0] - xs[i - 1][1] >= runGap * 6e4) from = xs[i][0];
-      if (xs[i][1] - from > maxRunMin * 6e4) return false;
+    // nur die Kette um den neuen Block zählt: ein alter, zu langer Block woanders sperrt nicht den ganzen Tag
+    let from = a, to = b;
+    for (let mehr = true; mehr;) {
+      mehr = false;
+      for (const x of [...blocks, ...plan]) {
+        if (x.endMs <= from - runGap * 6e4 || x.startMs >= to + runGap * 6e4 || (x.startMs >= from && x.endMs <= to)) continue;
+        from = Math.min(from, x.startMs); to = Math.max(to, x.endMs); mehr = true;
+      }
     }
-    return true;
+    return to - from <= maxRunMin * 6e4;
   };
   /** Nächster Startpunkt zum Probieren: ein Raster weiter oder genau dann, wenn die Luft nach einem Block reicht. */
-  const next = (a) => plan.reduce((m, x) => (x.endMs + runGap * 6e4 > a && x.endMs + runGap * 6e4 < m ? x.endMs + runGap * 6e4 : m), a + stepMs);
+  const next = (a) => [...blocks, ...plan].reduce((m, x) => (x.endMs + runGap * 6e4 > a && x.endMs + runGap * 6e4 < m ? x.endMs + runGap * 6e4 : m), a + stepMs);
   for (const dayKey of dayKeys) {
     const slots = tagSlots(freeSlots({ dayKey, nowMs, busy, workStart, workEnd, step }), frameWindows(frames, dayKey));
     let used = 0; // an diesem Tag schon eingeplant (ms)
@@ -221,8 +224,8 @@ export function planDays({ dayKeys, nowMs, busy, tasks, workStart = 480, workEnd
       seen.add(t.id);
       let need = left.get(t.id) ?? planDur(t, defaultMin, buffer, step);
       const fits = new Set(frames.filter((f) => taskFits(t, f)).map((f) => f.id));
-      const tier = (x) => (x.fid && fits.has(x.fid) ? 0 : x.fid ? 2 : 1);
-      const order = () => slots.filter((x) => x.endMs - x.startMs >= stepMs).sort((a, b) => tier(a) - tier(b) || a.startMs - b.startMs);
+      const passt = (x) => (x.fid && fits.has(x.fid) ? 0 : x.fid ? 2 : 1);
+      const order = () => slots.filter((x) => x.endMs - x.startMs >= stepMs).sort((a, b) => passt(a) - passt(b) || a.startMs - b.startMs);
       /** Frühester Platz in der Lücke s für einen Block von lo bis hi: {a, len} oder null. Kein Rest unter minChunk, nicht zu viele am Stück. */
       const fit = (s, hi, lo) => {
         for (let a = s.startMs; a + lo <= s.endMs; a = next(a)) {
@@ -306,7 +309,8 @@ export function byUrgency(a, b) {
 export const BACKUP_APP = "planer-sicherung";
 export const BACKUP_VERSION = 1;
 const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
-const withId = (x) => isObj(x) && typeof x.id === "string" && x.id.length > 0;
+/** Kennungen landen im Pfad des Speichers: nur Buchstaben, Ziffern, _ und -, wie beim Postfach und in den Zeitblöcken. */
+const withId = (x) => isObj(x) && typeof x.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x.id);
 
 /** Dateiname der Sicherung: planer-sicherung-JJJJ-MM-TT.json (Ortszeit). */
 export function backupFileName(date = new Date()) {
@@ -337,9 +341,10 @@ export function parseBackup(text) {
   if (d.version > BACKUP_VERSION) return bad("Die Sicherung ist neuer als diese Planer-Version.");
   if (!Array.isArray(d.plans) || !Array.isArray(d.cards)) return bad("Pläne oder Karten fehlen in der Datei.");
   const plans = d.plans.filter(withId), cards = d.cards.filter(withId);
+  const verworfen = d.plans.length - plans.length + d.cards.length - cards.length + (Array.isArray(d.frames) ? d.frames.filter((x) => !withId(x)).length : 0);
   const t = Date.parse(d.exportedAt);
   return {
-    ok: true, plans: plans.length, cards: cards.length, stand: Number.isFinite(t) ? new Date(t).toISOString() : null,
+    ok: true, verworfen, plans: plans.length, cards: cards.length, stand: Number.isFinite(t) ? new Date(t).toISOString() : null,
     data: {
       plans, cards, frames: Array.isArray(d.frames) ? d.frames.filter(withId) : [],
       settings: isObj(d.settings) ? d.settings : {}, ui: isObj(d.ui) ? d.ui : {},
@@ -353,7 +358,7 @@ export function parseBackup(text) {
  */
 export function mergeBackup(data, meta = {}) {
   const byId = (cur, add) => {
-    const m = new Map((Array.isArray(cur) ? cur : []).filter(withId).map((x) => [x.id, x]));
+    const m = new Map((Array.isArray(cur) ? cur : []).filter((x) => isObj(x) && typeof x.id === "string").map((x) => [x.id, x]));
     for (const x of add) m.set(x.id, x);
     return [...m.values()];
   };

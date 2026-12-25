@@ -64,7 +64,15 @@ export function initSettings(P) {
       [["", "Automatisch (Kalender „Planer“, sonst Hauptkalender)"], ...S.cals.filter((c) => ctx.writable(c.id) || !c.id.includes("#")).map((c) => [c.id, String(c.summary ?? c.id)])], st.blockCal || "");
     const ws = h("input", { type: "time", step: "900", id: "st-start", value: z.minToHhmm(st.workStart) });
     const we = h("input", { type: "time", step: "900", id: "st-end", value: z.minToHhmm(st.workEnd) });
-    const hours = () => { const a = minOf(ws.value), b = minOf(we.value); save({ workStart: a, workEnd: Math.max(b, a + 15), workSet: true }); };
+    const hours = () => {
+      const a = minOf(ws.value), b = minOf(we.value);
+      if (!ws.value || !we.value || b < a + 15) {
+        ctx.toast("Das Ende der Planungszeit muss nach dem Beginn liegen. Es gilt weiter die alte Zeit.");
+        ws.value = z.minToHhmm(st.workStart); we.value = z.minToHhmm(st.workEnd);
+        return;
+      }
+      save({ workStart: a, workEnd: b, workSet: true });
+    };
     ws.onchange = hours; we.onchange = hours;
     sec("plan", "Planen",
       field("Kalender für Zeitblöcke", cal),
@@ -113,6 +121,11 @@ export function initSettings(P) {
     sec("postfach", "Postfach", pf,
       h("p", { class: "info", text: "Automatische Läufe legen Karten als Mail in das Gmail-Label „Planer/Eingang“. Der Planer holt sie beim Öffnen und alle 5 Minuten ab, solange sein Fenster zu sehen ist, und legt die Mail danach in den Papierkorb. Ungültige Aufträge bekommen das Label „Planer/Fehler“ und bleiben liegen." }));
 
+    // Mail und KI: klar sagen, was an das Modell geht
+    sec("ki", "Mail und KI",
+      chk("st-mailki", "Posteingang von selbst ordnen (KI)", pref.mailKi === true, (v) => ctx.setMailKi(v)),
+      h("p", { class: "info", id: "st-mailki-info", text: "Eingeschaltet gehen Absender, Betreff und Anriss neuer Mails (höchstens 40 auf einmal) an das KI-Modell von Claude, das sie einordnet. Bei „Antwort nötig“ geht der ganze Verlauf mit, damit ein Antwortentwurf entsteht. Gesendet wird nie von selbst. Ausgeschaltet geht nur etwas an das Modell, wenn du im Mail-Bereich selbst eine KI-Taste drückst." }));
+
     // Datensicherung
     const fileIn = h("input", { type: "file", id: "st-import-file", accept: ".json,application/json", hidden: true, onchange: () => importFile(fileIn) });
     sec("backup", "Datensicherung",
@@ -120,6 +133,7 @@ export function initSettings(P) {
       h("div", { class: "row" },
         h("button", { type: "button", class: "btn", id: "st-export", onclick: exportBackup }, "Sicherung exportieren"),
         h("button", { type: "button", class: "btn", id: "st-import", onclick: () => fileIn.click() }, "Sicherung importieren"), fileIn),
+      T.store?.kind === "db" ? h("button", { type: "button", class: "btn self-start", id: "st-platz", onclick: () => P.platzSchaffen() }, "Platz schaffen …") : null,
       h("p", { class: "info", text: "Beim Importieren wird hinzugefügt und bei gleicher Kennung überschrieben. Vorhandene Karten und Pläne, die nicht in der Datei stehen, bleiben erhalten." }));
 
     // Tasten
@@ -148,6 +162,32 @@ export function initSettings(P) {
   P.zeigePostfach = () => { const box = dlg?.querySelector("#st-postfach-box"); if (box) fillPostfach(box); };
 
   P.exportBackup = () => exportBackup();
+  /** Speicher voll: Sicherung anbieten, dann erledigte Karten löschen, aber nur gewählte Gruppen und nach einer zweiten Rückfrage. */
+  P.platzSchaffen = async () => {
+    const offen = P.offeneKarten();
+    let gesichert = false;
+    const v = await ask({ title: offen ? "Speicher voll" : "Platz schaffen", ok: "Weiter", build: (box) => {
+      const stand = h("span", { class: "info", id: "pz-stand", role: "status" });
+      const wahl = h("div", { class: "k-sec-body", role: "radiogroup", "aria-label": "Welche Karten löschen?" }, k.platzGruppen(P.cards(), P.plans(), Date.now()).map((g) =>
+        h("label", { class: "chk" }, h("input", { type: "radio", name: "pz-gruppe", id: "pz-g-" + g.id, value: g.id, disabled: !g.ids.length }), `${g.name} (${g.ids.length})`)));
+      box.append(...[
+        offen ? h("p", { text: `${offen === 1 ? "Eine Karte konnte" : `${offen} Karten konnten`} nicht gespeichert werden, weil der Speicher voll ist. Ihr neuer Stand bleibt hier sichtbar, solange das Fenster offen ist.` }) : null,
+        h("p", { class: "info", text: "Der Planer löscht nie von selbst. Speichere zuerst eine Sicherung und wähle dann, welche erledigten Karten gehen dürfen. Offene Karten sind nie dabei." }),
+        h("div", { class: "row" }, h("button", { type: "button", class: "btn", id: "pz-sichern", onclick: async () => { gesichert = (await exportBackup()) || gesichert; stand.textContent = gesichert ? "Sicherung gespeichert." : ""; } }, "Sicherung speichern"), stand),
+        wahl].filter(Boolean));
+      return () => { const w = wahl.querySelector("input:checked")?.value; return w ? { gruppe: w } : null; };
+    } });
+    if (!v) return;
+    const g = k.platzGruppen(P.cards(), P.plans(), Date.now()).find((x) => x.id === v.gruppe), n = g.ids.length;
+    if (!n) return;
+    const wort = (x) => (x === 1 ? "1 Karte" : `${x} Karten`);
+    if (!(await ask({ title: `${wort(n)} endgültig löschen?`, kind: "warn", ok: "Endgültig löschen",
+      text: `${g.name}: ${wort(n)} mit Notizen, Checklisten und erfassten Zeiten. Das lässt sich nicht rückgängig machen.${gesichert ? "" : " Du hast gerade keine Sicherung gespeichert."}` }))) return;
+    const weg = await P.loescheKarten(g.ids);
+    const rest = await P.nachschreiben();
+    ctx.toast(`${wort(weg)} gelöscht${weg < n ? `, ${n - weg} nicht` : ""}.${offen ? (rest ? ` ${wort(rest)} noch nicht gespeichert.` : " Alles gespeichert.") : ""}`);
+    if (dlg) draw();
+  };
   async function exportBackup() {
     const json = JSON.stringify(p.buildBackup({ cards: P.cards(), meta: T.meta, ui: ctx.uiSnapshot() }), null, 2);
     const name = p.backupFileName(new Date());
@@ -157,15 +197,16 @@ export function initSettings(P) {
       try {
         await dl.save({ filename: name, data: new Blob([json], { type: "application/json" }) });
         ctx.toast("Sicherung gespeichert");
+        return true;
       } catch (e) {
-        if (e?.code === "declined") return;
+        if (e?.code === "declined") return false;
         ctx.toast(e?.code === "rate_limited" ? "Es ist schon eine Speichern-Frage offen. Kurz warten und noch einmal." : "Speichern geht in dieser Ansicht nicht.");
       }
-      return;
+      return false;
     }
     // Rückfall ohne downloads: in die Zwischenablage
-    try { await navigator.clipboard.writeText(json); ctx.toast("Speichern nicht möglich. Die Sicherung liegt in der Zwischenablage, bitte in eine Datei einfügen."); }
-    catch { ctx.toast("Weder Speichern noch Zwischenablage möglich."); }
+    try { await navigator.clipboard.writeText(json); ctx.toast("Speichern nicht möglich. Die Sicherung liegt in der Zwischenablage, bitte in eine Datei einfügen."); return true; }
+    catch { ctx.toast("Weder Speichern noch Zwischenablage möglich."); return false; }
   }
 
   async function importFile(input) {
@@ -179,16 +220,20 @@ export function initSettings(P) {
     if (!r.ok) { ctx.toast(r.error); return; }
     const stand = r.stand ? new Date(r.stand).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "unbekannt";
     const yes = await ask({ title: "Sicherung einspielen?", ok: "Einspielen",
-      text: `${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}, Stand ${stand}. Gleiche Einträge werden überschrieben, nichts wird gelöscht.` });
+      text: `${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}, Stand ${stand}. Gleiche Einträge werden überschrieben, nichts wird gelöscht.${r.verworfen ? ` ${r.verworfen === 1 ? "Ein Eintrag" : `${r.verworfen} Einträge`} mit ungültiger Kennung ${r.verworfen === 1 ? "bleibt" : "bleiben"} außen vor.` : ""}` });
     if (!yes) return;
     // erst mit bestätigtem Stand: die Sicherung wird in den geladenen Stand gemischt
     if (!T.sure) { ctx.toast("Der Planer lädt noch. Bitte gleich noch einmal einspielen."); return; }
     const m = p.mergeBackup(r.data, T.meta);
     // Einstellungen der Oberfläche liegen in meta.ui; die Sicherung enthält sie getrennt
     if (!(await P.saveMeta(m.meta))) return;
-    for (const c of m.cards) await P.putCardRaw(c);
+    let fehlt = 0;
+    for (let i = 0; i < m.cards.length; i += 10) {
+      if (i) ctx.toast(`Sicherung wird eingespielt: ${i} von ${m.cards.length} Karten`);
+      fehlt += (await Promise.all(m.cards.slice(i, i + 10).map((c) => P.putCardRaw(c)))).filter((x) => !x).length;
+    }
     ctx.importUi(m.ui);
-    ctx.toast(`Eingespielt: ${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${r.cards} ${r.cards === 1 ? "Karte" : "Karten"}.`);
+    ctx.toast(`Eingespielt: ${r.plans} ${r.plans === 1 ? "Plan" : "Pläne"}, ${m.cards.length - fehlt} von ${m.cards.length} Karten.${fehlt ? ` ${fehlt} noch nicht gespeichert, der Planer versucht es weiter.` : ""}`);
     if (dlg) draw();
   }
 
@@ -231,5 +276,4 @@ export function initSettings(P) {
       if (dlg) draw();
     });
   }
-  void k;
 }

@@ -22,12 +22,8 @@ export function initCard(P) {
           onclick: () => { const c = P.card(cardId); if (!c) return; P.patchCard(c.id, { labels: on ? c.labels.filter((x) => x !== i) : [...c.labels, i].sort((a, b) => a - b) }); draw(); } }, ico("check", 14));
         const inp = h("input", { type: "text", maxlength: "40", placeholder: name, value: String(plan?.labels?.[i] || ""), "aria-label": `Name für Label ${name}`,
           onchange: (ev) => {
-            const pl = getPlan();
-            if (!pl) return;
-            const labels = { ...pl.labels };
-            const v = ev.target.value.trim();
-            if (v) labels[i] = v; else delete labels[i];
-            P.savePlan({ ...pl, labels });
+            const id = getPlan()?.id, v = ev.target.value.trim();
+            if (id) P.updatePlan(id, (pl) => { const labels = { ...pl.labels }; if (v) labels[i] = v; else delete labels[i]; return { labels }; });
           } });
         box.append(h("div", { class: "lab-row" }, btn, inp));
       });
@@ -96,9 +92,9 @@ export function initCard(P) {
       onchange: (ev) => { const v = ev.target.value.trim(); if (v && v !== card.title) patch({ title: v }); else ev.target.value = card.title; },
       onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); ev.target.blur(); } } });
     const more = h("button", { type: "button", class: "ib", id: "k-more", "aria-label": "Weitere Aktionen", title: "Weitere Aktionen", onclick: () => menu(more, [
-      { label: "Kopie anlegen", icon: "plus", id: "k-copy", run: () => { const c = P.createCard({ ...card, title: card.title + " (Kopie)", checklist: undefined }); if (c) { P.patchCard(c.id, { checklist: card.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), labels: card.labels, links: card.links, showChecklist: card.showChecklist }); P.openCard(c.id); } } },
-      { label: card.myDay === S.today ? "Aus Mein Tag nehmen" : "Zu Mein Tag", icon: "sun", id: "k-myday", run: () => patch({ myDay: card.myDay === S.today ? null : S.today }) },
-      ...(card.done && card.wichtig !== S.today ? [] : [{ label: card.wichtig === S.today ? "Nicht mehr die Wichtigste" : "Wichtigste heute", icon: "flag", id: "k-top", run: () => { P.toggleTop?.(card.id); draw(false); } }]),
+      { label: "Kopie anlegen", icon: "plus", id: "k-copy", run: () => { const c = P.copyCard(card.id); if (c) P.openCard(c.id); } },
+      { label: card.myDay === P.heute() ? "Aus Mein Tag nehmen" : "Zu Mein Tag", icon: "sun", id: "k-myday", run: () => patch({ myDay: P.card(card.id)?.myDay === P.heute() ? null : P.heute() }) },
+      ...(card.done && card.wichtig !== P.heute() ? [] : [{ label: card.wichtig === P.heute() ? "Nicht mehr die Wichtigste" : "Wichtigste heute", icon: "flag", id: "k-top", run: () => { P.toggleTop?.(card.id); draw(false); } }]),
       ...(card.discarded && !k.isEmptyCard(card) ? [] : ["sep"]),
       ...(card.discarded ? [] : [{ label: "Karte verwerfen", icon: "trash", kind: "warn", id: "k-discard", run: async () => { if (await P.discardCard(card)) draw(false); } }]),
       ...(k.isEmptyCard(card) ? [{ label: "Karte löschen", icon: "trash", kind: "warn", id: "k-del", run: async () => { if (await P.deleteCard(card)) close(); } }] : []),
@@ -182,11 +178,8 @@ export function initCard(P) {
     // Seite: Plan, Spalte, Fortschritt, Priorität, Daten
     const plans = P.plans();
     const planSel = select({ id: "k-plan", onchange: (ev) => {
-      const to = P.plan(ev.target.value);
-      if (!to?.buckets.length) return;
-      const last = P.cardsOf(to.id).filter((c) => c.bucket === to.buckets[0].id).reduce((m, c) => Math.max(m, c.order), 0);
-      // Labels gehören zum Plan: beim Umzug behalten die Nummern ihre Farbe
-      patch({ plan: to.id, bucket: to.buckets[0].id, order: last + k.ORDER_STEP });
+      P.moveToPlan(card.id, ev.target.value);
+      draw(false);
     } }, plans.map((x) => [x.id, x.name]), card.plan);
     const bucketSel = select({ id: "k-bucket", onchange: (ev) => {
       const last = P.cardsOf(card.plan).filter((c) => c.bucket === ev.target.value).reduce((m, c) => Math.max(m, c.order), 0);

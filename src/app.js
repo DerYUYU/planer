@@ -36,8 +36,15 @@ const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Nu
 
 // ---------- Vorlieben: im Browser für den schnellen Start, zusätzlich im Artefakt-Speicher ----------
 const pref = (() => { try { return JSON.parse(localStorage.getItem("planer.v1")) || {}; } catch { return {}; } })();
+// „Posteingang von selbst ordnen“ (KI) ist für neue Nutzer aus. Wer den Planer schon nutzt, behält sein Verhalten: der alte
+// Schalter im Mail-Bereich, sonst an. Ein leerer Browser entscheidet erst, wenn der Speicher geladen ist (mailKiKlaeren).
+if (typeof pref.mailKi !== "boolean" && !pref.mailKiOffen) {
+  let alt = null, neu = true;
+  try { neu = localStorage.getItem("planer.v1") == null; alt = JSON.parse(localStorage.getItem("planer.mail.ansicht.v1"))?.autoOrder; } catch { /* dann wie neu */ }
+  if (typeof alt === "boolean") pref.mailKi = alt; else if (neu) pref.mailKiOffen = true; else pref.mailKi = true;
+}
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
-const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup", "chips", "uiSize"];
+const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup", "chips", "uiSize", "mailKi"];
 // gehören zum Gerät (Ansicht, Größe, Fenster) und bleiben im Browser; die übrigen gleichen die Geräte ab
 const DEVICE_KEYS = new Set(["view", "ndays", "navSmall", "winFull", "uiSize"]);
 const SYNC_KEYS = UI_KEYS.filter((k) => !DEVICE_KEYS.has(k));
@@ -55,6 +62,7 @@ function cleanPref() {
   pref.area = ["kalender", "planer", "mail"].includes(pref.area) ? pref.area : "kalender";
   pref.uiSize = uiSize(pref.uiSize);
   pref.chips = pref.chips && typeof pref.chips === "object" ? pref.chips : {};
+  if (typeof pref.mailKi !== "boolean") delete pref.mailKi;
   delete pref.planDays; // feste Tageszahl gibt es nicht mehr, Zeitraum wird in Mein Tag gewählt
 }
 cleanPref();
@@ -85,14 +93,14 @@ function savePref(local) {
 /** Einstellungen von einem anderen Gerät übernehmen, wenn sie neuer sind. */
 function applyUi(ui) {
   if (!(ui?.at > (pref.uiAt || 0))) return;
-  for (const k of SYNC_KEYS) if (ui[k] !== undefined) pref[k] = ui[k];
+  // die KI-Wahl eines anderen Geräts gilt nur, solange hier noch keine getroffen ist
+  for (const k of SYNC_KEYS) if (ui[k] !== undefined && !(k === "mailKi" && typeof pref.mailKi === "boolean")) pref[k] = ui[k];
   pref.uiAt = ui.at;
   cleanPref();
   uiSig = sharedSig();
   savePref(true);
   applyTheme(); applyNav();
-  S.view = pref.view;
-  syncWatches(); renderSide(); schedule();
+  syncWatches(); renderSide(); schedule(); // Ansicht und Größe gehören zum Gerät und springen nicht mit
 }
 
 // ---------- Zustand ----------
@@ -1107,11 +1115,11 @@ function infoFor(e) {
     p.append("Zeitblock einer Karte. ", b, " ");
   }
   const meet = e?.raw?.hangoutLink;
-  if (typeof meet === "string" && meet.startsWith("https://")) { const a = el("a", null, "Google Meet beitreten"); a.href = meet; a.target = "_blank"; a.rel = "noopener"; p.append(a, " · "); }
+  if (typeof meet === "string" && meet.startsWith("https://")) { const a = el("a", null, "Google Meet beitreten"); a.href = meet; a.target = "_blank"; a.rel = "noopener noreferrer"; p.append(a, " · "); }
   const link = e?.raw?.htmlLink;
   if (typeof link === "string" && link.startsWith("https://")) {
     const a = el("a", null, "In Google Kalender öffnen");
-    a.href = link; a.target = "_blank"; a.rel = "noopener";
+    a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer";
     p.append(a);
   }
 }
@@ -1168,6 +1176,25 @@ function remindInput(v) {
   if (v === "0") return { useDefaultReminders: false };
   return { overrideReminders: [{ method: "popup", minutes: +v }] };
 }
+/**
+ * Angaben eines Termins für eine Kopie (Duplizieren, Kalenderwechsel, Rückgängig nach dem Löschen): Ort, Text, Farbe,
+ * Sichtbarkeit, „frei“ statt „beschäftigt“, Erinnerungen und ein neuer Meet-Link. Gäste nicht: Google würde sie neu einladen.
+ */
+function copyFields(raw) {
+  const x = {};
+  for (const k of ["location", "description", "colorId"]) if (raw?.[k]) x[k] = raw[k];
+  if (raw?.visibility && raw.visibility !== "default") x.visibility = raw.visibility;
+  if (raw?.transparency === "transparent") x.availability = "AVAILABILITY_FREE";
+  const r = raw?.reminders;
+  if (r && r.useDefault !== true) {
+    const o = (Array.isArray(r.overrides) ? r.overrides : []).filter((v) => v && typeof v.method === "string" && Number.isFinite(v.minutes)).map((v) => ({ method: v.method, minutes: v.minutes }));
+    if (o.length) x.overrideReminders = o; else if (r.useDefault === false) x.useDefaultReminders = false;
+  }
+  if (typeof raw?.hangoutLink === "string") x.addGoogleMeetUrl = true;
+  return x;
+}
+/** Erinnerung aus dem Formular in eine Kopie: ersetzt die übernommene ganz. */
+function setRemind(input, v) { delete input.overrideReminders; delete input.useDefaultReminders; Object.assign(input, remindInput(v)); }
 function fillGuests(e) {
   const ul = $("g-list");
   ul.textContent = "";
@@ -1256,6 +1283,7 @@ function openEvent(e) {
   infoFor(e);
   actions([{ label: "Löschen", id: "a-del", run: () => confirmDelete(e) }, "sp", { label: "Abbrechen", id: "a-cancel", run: closeDialog }, { label: "Speichern", id: "a-save", kind: "pri", run: save }]);
   openDialog();
+  dlg.focus({ preventScroll: true }); // damit Entf und Tab im Fenster gelten
 }
 
 function openView(e) {
@@ -1329,7 +1357,8 @@ function fillRep(startKey) {
 for (const id of ["f-repeat", "f-repfreq", "f-repend", "f-repint", "f-repuntil", "f-repcount"]) $(id).addEventListener("input", drawRep);
 
 /** „Dieser und alle künftigen“: alte Serie vor diesem Termin beenden, ab hier eine neue anlegen. */
-async function saveFuture(e, f, timeIn, title, loc, desc, remind) {
+async function saveFuture(e, f, timeIn, title, loc, desc, remind, extra = {}) {
+  const D0 = D; // Angaben des Fensters, das gleich geschlossen wird
   let master = null;
   try {
     const r = await S.mcp.callTool(SERVER, "get_event", { calendarId: e.calId, eventId: e.raw.recurringEventId }, { cache: { staleTime: 0, gcTime: 6e4 } });
@@ -1343,16 +1372,40 @@ async function saveFuture(e, f, timeIn, title, loc, desc, remind) {
   if (mStart && mStart >= key) { $("d-err").textContent = "Das ist der erste Termin der Serie. Bitte „Alle Termine der Serie“ wählen."; return; }
   const cut = wh.splitRule(rule, key, e.allDay);
   closeDialog();
-  const res = await write("update_event", { calendarId: e.calId, eventId: master.id || e.raw.recurringEventId, recurrenceData: lines.map((x) => (x === rule ? cut.old : x)) }, null);
-  const back = res?.payload?.event || res?.payload;
+  const serie = { calendarId: e.calId, eventId: master.id || e.raw.recurringEventId };
+  const tag = fmtD(key, { day: "numeric", month: "long" });
+  let nein = false; // Google hat sicher abgelehnt (sonst ist ein fehlendes Ergebnis nur unklar)
+  const res = await write("update_event", { ...serie, recurrenceData: lines.map((x) => (x === rule ? cut.old : x)) }, null, () => { nein = true; });
+  if (nein) return;
+  let back = res?.payload?.event || res?.payload;
+  if (!res) { // ohne Antwort: nachsehen, ob die Serie schon gekürzt ist
+    try {
+      const r = await S.mcp.callTool(SERVER, "get_event", serie, { cache: { staleTime: 0, gcTime: 6e4 } });
+      back = r.payload?.event || r.payload;
+    } catch { back = null; }
+    if (!Array.isArray(back?.recurrence)) { toast(`Unklar, ob die Serie jetzt vor dem ${tag} endet. Bitte in Google Kalender nachsehen.`); return; }
+  }
   // nur weiter, wenn Google die gekürzte Regel bestätigt; sonst gäbe es doppelte Termine
-  if (!res || (Array.isArray(back?.recurrence) && !back.recurrence.includes(cut.old))) { if (res) toast("Google hat die Serie nicht gekürzt. Bitte in Google Kalender ändern."); return; }
+  if (Array.isArray(back?.recurrence) && !back.recurrence.includes(cut.old)) { toast(res ? "Google hat die Serie nicht gekürzt. Bitte in Google Kalender ändern." : "Die Serie ist unverändert. Bitte noch einmal versuchen."); return; }
   const input = { calendarId: e.calId, summary: title || "(Ohne Titel)", ...timeIn, recurrenceData: [cut.next] };
+  Object.assign(input, copyFields(master), extra);
+  delete input.location; delete input.description;
   if (loc) input.location = loc;
   if (desc.trim()) input.description = desc;
-  if (master.colorId) input.colorId = master.colorId;
-  if (remind !== "std") Object.assign(input, remindInput(remind));
-  await write("create_event", input, "Ab diesem Termin geändert");
+  if (remind !== D0.remind0) setRemind(input, remind);
+  if (await write("create_event", input, "Ab diesem Termin geändert", () => { nein = true; })) return;
+  // Die alte Serie ist gekürzt, die neue fehlt vielleicht: nachsehen und sonst die alte Regel zurückschreiben
+  if (!nein) {
+    const r = await rangeEvents(key, 1);
+    const da = r.events.some((x) => x.raw?.recurringEventId && x.raw.recurringEventId !== serie.eventId && (x.title || "(Ohne Titel)") === input.summary);
+    if (da) { toast("Ab diesem Termin geändert"); return; }
+    if (r.failed) { toast(`Unklar, ob die neue Serie ab ${tag} angelegt ist. Bitte in Google Kalender nachsehen; „Rückgängig“ stellt die alte Serie wieder her.`, zurueck); return; }
+  }
+  await zurueck();
+  async function zurueck() {
+    if (await write("update_event", { ...serie, recurrenceData: lines }, null)) toast("Die neue Serie ließ sich nicht anlegen. Die alte Serie ist unverändert wiederhergestellt.");
+    else toast(`Achtung: Die Serie endet jetzt vor dem ${tag}, die neue fehlt. „Rückgängig“ versucht es noch einmal, sonst bitte in Google Kalender prüfen.`, zurueck);
+  }
 }
 
 function readForm() {
@@ -1411,21 +1464,23 @@ async function save() {
   const all = !$("w-scope").hidden && $("f-scope-all").checked;
   const timeChanged = f.allDay !== e.allDay || (f.allDay ? f.startKey !== e.startKey || f.endKey !== e.endKey : f.startMs !== e.startMs || f.endMs !== e.endMs);
   const calTo = $("f-cal").value;
-  if (!$("w-scope").hidden && $("f-scope-future").checked) { await saveFuture(e, f, timeIn, title, loc, desc, remind); return; }
+  // im Fenster neu eingetragene Gäste und Meet-Link, wenn dabei ein neuer Termin entsteht
+  const neuDazu = { ...(g.list.length ? { attendees: g.list.map((email) => ({ email })), notificationLevel: $("f-notify").checked ? "ALL" : "NONE" } : {}), ...($("f-meet").checked ? { addGoogleMeetUrl: true } : {}) };
+  if (!$("w-scope").hidden && $("f-scope-future").checked) { await saveFuture(e, f, timeIn, title, loc, desc, remind, neuDazu); return; }
   if (all && timeChanged) { $("d-err").textContent = "Die Zeit lässt sich hier nur für diesen einen Termin ändern. Für die ganze Serie bitte in Google Kalender."; return; }
   // in einen anderen Kalender: als Kopie anlegen und den alten löschen
   if (calTo && calTo !== e.calId) {
-    const input = { calendarId: calTo, summary: title || "(Ohne Titel)", ...timeIn };
+    const input = { calendarId: calTo, summary: title || "(Ohne Titel)", ...timeIn, ...copyFields(e.raw), ...neuDazu };
+    delete input.location; delete input.description;
     if (loc) input.location = loc;
     if (desc.trim()) input.description = desc;
-    if (e.raw?.colorId) input.colorId = e.raw.colorId;
-    if (remind !== "std") Object.assign(input, remindInput(remind));
+    if (remind !== D.remind0) setRemind(input, remind);
     closeDialog();
     replaceLocal(e, null);
     addLocalEvent(calTo, { ...e.raw, id: "neu-" + Date.now(), summary: input.summary });
     render();
     const ok = await write("create_event", input, null, () => { const d = S.data.get(e.calId); d?.events.push(e); });
-    if (ok) await write("delete_event", { calendarId: e.calId, eventId: e.id }, `Nach „${calName(calTo)}“ verschoben`);
+    if (ok) await write("delete_event", { calendarId: e.calId, eventId: e.id }, `Nach „${calName(calTo)}“ verschoben${e.raw?.hangoutLink ? ", mit neuem Meet-Link" : ""}`);
     return;
   }
   const input = { calendarId: e.calId, eventId: all ? e.raw.recurringEventId : e.id };
@@ -1488,10 +1543,9 @@ async function deleteNow(e, input, undoable) {
   render();
   planer?.onEventDeleted(e);
   const undo = undoable ? () => {
-    const again = { calendarId: e.calId, summary: raw.summary || "(Ohne Titel)", ...(e.allDay ? z.allDayInput(e.startKey, e.endKey) : z.timedInput(e.startMs, e.endMs)) };
-    for (const k of ["location", "description", "colorId"]) if (raw[k]) again[k] = raw[k];
+    const again = { calendarId: e.calId, summary: raw.summary || "(Ohne Titel)", ...(e.allDay ? z.allDayInput(e.startKey, e.endKey) : z.timedInput(e.startMs, e.endMs)), ...copyFields(raw) };
     addLocalEvent(e.calId, { ...raw, id: "neu-" + Date.now() });
-    write("create_event", again, "Wiederhergestellt");
+    write("create_event", again, raw.hangoutLink ? "Wiederhergestellt, mit neuem Meet-Link" : "Wiederhergestellt");
   } : null;
   await write("delete_event", input, input.eventId === e.id ? "Termin gelöscht" : "Serie gelöscht", () => { const d = S.data.get(e.calId); d?.events.push(z.normEvent(raw, e.calId)); }, undo);
 }
@@ -1713,7 +1767,7 @@ document.addEventListener("keydown", (ev) => {
   if (isArea("mail")) return; // im Mail-Bereich gelten die Tasten des Mail-Moduls
   if (k === "b") { ev.preventDefault(); setArea(isArea("planer") ? "kalender" : "planer"); return; }
   if (isArea("planer")) { if (planer?.key(ev)) ev.preventDefault(); return; }
-  if ((k === "delete" || k === "backspace") && D?.mode === "edit" && D.e) confirmDelete(D.e);
+  if (k === "delete" && D?.mode === "edit" && D.e && dlg.contains(document.activeElement)) confirmDelete(D.e); // nur im Terminfenster
   else if (k === "t") $("b-today").click();
   else if (k === "d") setView("tag");
   else if (k === "w") setView("woche");
@@ -1810,8 +1864,12 @@ function importUi(ui) {
   S.view = pref.view;
   syncWatches(); renderSide(); schedule();
 }
+/** „Posteingang von selbst ordnen“ ein- oder ausschalten (Einstellungen und Menü im Mail-Bereich). */
+function setMailKi(an) { pref.mailKi = an; delete pref.mailKiOffen; savePref(); M.api?.setAutoOrder(an); }
+/** Leerer Browser, Speicher geladen: Wer schon Pläne hat, behält das bisherige Verhalten; für neue Nutzer bleibt es aus. */
+function mailKiKlaeren(bestand) { if (pref.mailKiOffen) setMailKi(typeof pref.mailKi === "boolean" ? pref.mailKi : bestand); }
 const ctx = {
-  S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  setMailKi, mailKiKlaeren, S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   merke: () => merke(), allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),
@@ -1848,6 +1906,7 @@ async function mountMailView() {
       sample,
       taskLabel: "Als Karte anlegen",
       theme: pref.theme === "system" ? undefined : THEME[pref.theme],
+      autoOrder: pref.mailKi === true, onAutoOrder: setMailKi,
       // „Als Karte anlegen“ fragt nach Plan und Spalte
       onCreateTask: (t) => {
         if (!planer) throw new Error("Der Planer ist noch nicht bereit");
@@ -1954,10 +2013,9 @@ function eventMenu(e) {
     cardId ? { titel: "Karte öffnen", symbol: "karte", ausfuehren: () => planer.openCard(cardId) } : null,
     { titel: "Duplizieren", symbol: "kopieren", deaktiviert: !ed || !!cardId, ausfuehren: () => {
       const len = e.endMs - e.startMs, s = e.allDay ? null : e.endMs;
-      const input = { calendarId: e.calId, summary: e.title || "(Ohne Titel)", ...(e.allDay ? z.allDayInput(e.startKey, e.endKey) : z.timedInput(s, s + len)) };
-      for (const k of ["location", "description", "colorId"]) if (e.raw?.[k]) input[k] = e.raw[k];
+      const input = { calendarId: e.calId, summary: e.title || "(Ohne Titel)", ...(e.allDay ? z.allDayInput(e.startKey, e.endKey) : z.timedInput(s, s + len)), ...copyFields(e.raw) };
       addLocalEvent(e.calId, { ...e.raw, id: "neu-" + Date.now(), ...(e.allDay ? {} : { start: { dateTime: new Date(s).toISOString() }, end: { dateTime: new Date(s + len).toISOString() } }) });
-      write("create_event", input, "Kopie angelegt");
+      write("create_event", input, "Kopie angelegt" + (e.raw?.hangoutLink ? ", mit neuem Meet-Link" : "") + (guests(e) ? ". Gäste sind nicht übernommen." : ""));
     } },
     { titel: "Verschieben", symbol: "verschieben", deaktiviert: !ed, untermenue: MOVES.filter(([, m]) => !e.allDay || m >= 1440).map(([n, m]) => ({ titel: n, ausfuehren: shift(m) })) },
     { titel: "Farbe", symbol: "farbe", deaktiviert: !ed, untermenue: () => [

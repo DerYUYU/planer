@@ -9,7 +9,7 @@ export function initFocus(P) {
   const { S, toast } = ctx;
   let cur = null; // {id, dlg, tick}
 
-  const queue = () => k.focusQueue(P.cards(), new Map(P.plans().map((x) => [x.id, x])), S.today, (c) => P.blockOf(c));
+  const queue = () => k.focusQueue(P.cards(), new Map(P.plans().map((x) => [x.id, x])), P.heute(), (c) => P.blockOf(c));
   const running = (id) => { const c = P.card(id); return !!c && !c.done && !!c.runningSince; };
   const clockOpt = () => ({ rest: ctx.pref.focusRest === true, sec: ctx.pref.focusSec !== false });
   const clockNow = (c) => k.focusClock(c, Date.now(), clockOpt(), P.settings().pause || 0);
@@ -61,7 +61,7 @@ export function initFocus(P) {
   /** Termine von heute: die für Mein Tag geladenen und die des Kalenders, ohne Doppelte. */
   function todayEvents() {
     const seen = new Set(), out = [];
-    for (const e of [...(T.day?.key === S.today ? T.day.events || [] : []), ...ctx.allEvents()]) {
+    for (const e of [...(T.day?.key === P.heute() ? T.day.events || [] : []), ...ctx.allEvents()]) {
       const id = e.key || e.id;
       if (seen.has(id)) continue;
       seen.add(id); out.push(e);
@@ -72,7 +72,7 @@ export function initFocus(P) {
   function nextInfo(card) {
     const now = Date.now();
     const planEndMs = ts.focusPlanEnd({ nowMs: now, durMin: card.durMin, loggedMs: k.loggedMs(card, now), block: P.blockOf(card) });
-    const x = ts.focusNextEvent({ events: todayEvents(), nowMs: now, dayEndMs: z.wallToMs(z.addDays(S.today, 1), 0), planEndMs, isBlock: (e) => !!p.taskIdOf(e.raw) });
+    const x = ts.focusNextEvent({ events: todayEvents(), nowMs: now, dayEndMs: z.planDayBounds(P.heute(), P.settings().dayStart || 0).endMs, planEndMs, isBlock: (e) => !!p.taskIdOf(e.raw) });
     if (!x) return { text: "", warn: false };
     const head = `Nächster Termin ${x.inMin < 1 ? "jetzt" : "in " + durText(x.inMin)}: ${x.title} um ${z.hhmm(x.startMs)}`;
     if (!x.overMin) return { text: head, warn: false };
@@ -90,7 +90,7 @@ export function initFocus(P) {
   function finish() {
     if (!cur?.id) return;
     const id = cur.id, next = k.focusNext(queue(), id);
-    P.patchCard(id, { progress: 2 }); // beendet den Timer und trägt „Gebraucht“ nach
+    P.setProgress(id, 2); // mit Meldung und Rückgängig; beendet den Timer und trägt „Gebraucht“ nach
     go(next);
   }
   function skip() {
@@ -131,7 +131,7 @@ export function initFocus(P) {
     d.append(h("div", { class: "fo" },
       h("div", { class: "fo-top" },
         plan ? h("span", { class: "fo-plan" }, h("i", { class: "pdot", style: { "--c": plan.color } }), plan.name) : null,
-        card.wichtig === S.today ? h("span", { class: "fo-top-tag", id: "fo-wichtigste" }, ico("flag", 14), " Wichtigste heute") : null,
+        card.wichtig === P.heute() ? h("span", { class: "fo-top-tag", id: "fo-wichtigste" }, ico("flag", 14), " Wichtigste heute") : null,
         h("span", { class: "sp" }), h("small", { class: "fo-count", text: `${n} offen` }), closeBtn),
       h("h2", { class: "fo-title", text: card.title || "(Ohne Titel)" }),
       nextLine(card),

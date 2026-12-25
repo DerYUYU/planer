@@ -62,11 +62,11 @@ test("Sortieren und Filtern", () => {
 
 test("Freie Lücken: Arbeitszeit, jetzt, belegte Zeiten", () => {
   const busy = [{ startMs: at(9), endMs: at(10) }, { startMs: at(9, 30), endMs: at(11) }, { startMs: at(14), endMs: at(15) }];
-  const s = p.freeSlots({ dayKey: T, nowMs: at(7), busy });
+  const s = p.freeSlots({ dayKey: T, nowMs: at(7), busy, workEnd: 1080 });
   assert.deepEqual(s.map((x) => [z.hhmm(x.startMs), z.hhmm(x.endMs)]), [["08:00", "09:00"], ["11:00", "14:00"], ["15:00", "18:00"]]);
-  const s2 = p.freeSlots({ dayKey: T, nowMs: at(11, 7), busy });
+  const s2 = p.freeSlots({ dayKey: T, nowMs: at(11, 7), busy, workEnd: 1080 });
   assert.equal(z.hhmm(s2[0].startMs), "11:15"); // ab jetzt, auf 15 Minuten aufgerundet
-  assert.deepEqual(p.freeSlots({ dayKey: T, nowMs: at(19), busy }), []);
+  assert.deepEqual(p.freeSlots({ dayKey: T, nowMs: at(19), busy, workEnd: 1080 }), []);
 });
 
 test("Tag automatisch einplanen", () => {
@@ -80,7 +80,7 @@ test("Tag automatisch einplanen", () => {
     { id: "f", title: "riesig", durMin: 600, prio: 3, due: T, createdAt: 6 },
     { id: "g", title: "später mittel", durMin: 30, prio: 2, due: "2026-12-20", createdAt: 7 },
   ];
-  const r = p.planDay({ dayKey: T, nowMs: at(7), busy, tasks });
+  const r = p.planDay({ dayKey: T, nowMs: at(7), busy, tasks, workEnd: 1080 });
   const show = r.plan.map((x) => `${x.taskId} ${z.hhmm(x.startMs)}-${z.hhmm(x.endMs)}`);
   // f (heute, hoch) passt nicht; a (heute) braucht 2 Stunden: 12-14; c (überfällig) 08:00; b: Rest 08:45-09:00 zu kurz, also 14:00
   assert.deepEqual(show, ["c 08:00-08:45", "a 12:00-14:00", "b 14:00-14:30"]);

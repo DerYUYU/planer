@@ -365,8 +365,8 @@ const re = (quelle) => new RegExp(quelle, "gi");
 
 const R = {
   wort: /^ (?:neue[rs]? )?(aufgabe|todo|to-do|karte|termin|ereignis)(?: ?:)? (?=\S)/i,
-  prioZahl: /(?<=\s)!([1-3])(?=\s)/,
-  prioZeichen: /(?<=\s)(!{1,3})(?=\s)/,
+  prioZahl: /(?<=\s)!([1-4])(?=\s)/,
+  prioZeichen: /(?<=\s)(!{1,4})(?=\s)/,
   inZeit: new RegExp(`${VOR}in (\\d{1,3}|einer|zwei|drei) ?(stunden?|std\\.?|h|minuten?|min\\.?|m)${NACH}`, "i"),
   dauerH: re(`${VOR}\\[?(\\d{1,2}(?:[.,]\\d{1,2})?) ?(?:h|std\\.?|stunden?)(?:(\\d{1,2})| ?(\\d{1,2}) ?(?:m|min\\.?|minuten?))?\\]?${NACH}`),
   dauerM: re(`${VOR}\\[?(\\d{1,3}) ?(?:m|min\\.?|minuten?)\\]?${NACH}`),

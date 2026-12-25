@@ -213,7 +213,7 @@ export function allDayInput(startKey, endKey) {
 }
 
 export const hhmm = (ms) => { const p = partsAt(ms); return `${pad(p.h)}:${pad(p.mi)}`; };
-export const minToHhmm = (min) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`;
+export const minToHhmm = (min) => { const m = Math.max(0, min); return `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`; };
 
 // ---------- Zoom der Kalenderansicht (Stundenhöhe in px) ----------
 export const ZOOM_STUFEN = [40, 60, 80, 100, 130, 160];

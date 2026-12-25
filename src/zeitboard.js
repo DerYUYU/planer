@@ -80,12 +80,12 @@ export const goalPill = (g) => (g.kind === "stunden" ? `${deNum(g.done / 60)} / 
  * Zahlen einer Plan-Kachel. cards: alle Karten (werden auf den Plan beschränkt).
  * {open, late, total, doneWeek, goal, frac, pill, ring, next, nextDue}
  */
-export function planStats(plan, cards, today) {
+export function planStats(plan, cards, today, opt) {
   const cs = cards.filter((c) => c.plan === plan.id);
   const open = cs.filter((c) => !c.done);
   const late = open.filter((c) => k.isLate(c, today)).length;
-  const doneWeek = k.weekProgress(cs, "anzahl", today).done;
-  const goal = k.planGoalStatus(plan, cs, today);
+  const doneWeek = k.weekProgress(cs, "anzahl", today, opt).done;
+  const goal = k.planGoalStatus(plan, cs, today, opt);
   const doneN = cs.length - open.length;
   const frac = goal ? goal.frac : cs.length ? doneN / cs.length : 0;
   const upcoming = open.map((c) => c.due).filter((d) => d && z.diffDays(today, d) >= 0).sort();

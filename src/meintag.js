@@ -14,7 +14,7 @@ export function initMine(P) {
   // T.range: {kind: heute|morgen|tage, from, to}, nur für diese Sitzung
   // „Heute“ in Mein Tag: mit Tagesgrenze aus den Einstellungen (Tag beginnt um …), Sitzungen nach Mitternacht zählen zum Vortag
   const dayStart = () => P.settings().dayStart || 0;
-  const heute = () => z.planDayKey(Date.now(), dayStart());
+  const heute = () => P.heute();
   const range = () => p.resolveRange(T.range, heute());
   const short = (key) => fmtD(key, { day: "numeric", month: "short" });
   /** Zeitraum lesbar: „Heute“, „Morgen“, „Mo., 7. Dez.“, „7.–12. Dez.“ */
@@ -118,7 +118,7 @@ export function initMine(P) {
     T.restOpen = false; T.restAll = false; T.nodurOpen = false; T.nodurAll = false;
     P.render();
     // Wochen-Kapazität: verbleibende Tage der Woche des ersten Planungstags; Termine dafür im selben Abruf mitladen
-    const capKeys = k.capacityDays(rg.from, S.today);
+    const capKeys = k.capacityDays(rg.from, heute());
     const loadFrom = capKeys[0] && capKeys[0] < rg.from ? capKeys[0] : rg.from;
     const loadTo = capKeys.length && capKeys[capKeys.length - 1] > rg.to ? capKeys[capKeys.length - 1] : rg.to;
     let r;
@@ -142,7 +142,7 @@ export function initMine(P) {
     const maxDay = st.autoMax || k.AUTO_MAX;
     const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay, ...p.AUTO,
       tier: (t, key) => k.planTier(t, P.plans(), key) }); // Wichtigste, dann Zielarbeit-Pläne in Rangfolge
-    const cap = capKeys.length ? { ...k.weekCapacity({ freeByDay: capKeys.map(dayFree), maxDay, plans: P.plans(), cards: P.cards(), dayKey: rg.from }), from: capKeys[0], days: capKeys.length } : null;
+    const cap = capKeys.length ? { ...k.weekCapacity({ freeByDay: capKeys.map(dayFree), maxDay, plans: P.plans(), cards: P.cards(), dayKey: rg.from, ...P.wocheOpt() }), from: capKeys[0], days: capKeys.length } : null;
     T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin, cap };
     T.day = { key: rg.from, n: 1, events: r.events.filter((e) => { const bd = z.planDayBounds(rg.from, dayStart()); return e.endMs > bd.startMs && e.startMs < bd.endMs; }), failed: false, loading: false, at: Date.now() };
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
@@ -164,12 +164,10 @@ export function initMine(P) {
   function applyTags() {
     const d = T.dayPlan;
     if (!d?.tagOnly) return;
-    const prev = d.assign.map((x) => [x.taskId, P.card(x.taskId)?.myDay || null]);
-    let n = 0;
-    for (const x of d.assign) if (P.card(x.taskId) && P.patchCard(x.taskId, { myDay: x.dayKey })) n++;
     T.dayPlan = null;
     P.render();
-    toast(`${n} ${n === 1 ? "Karte" : "Karten"} einem Tag zugewiesen`, () => { for (const [id, myDay] of prev) P.patchCard(id, { myDay }); });
+    let n = 0;
+    P.withUndo(() => `${n} ${n === 1 ? "Karte" : "Karten"} einem Tag zugewiesen`, () => { for (const x of d.assign) if (P.card(x.taskId) && P.patchCard(x.taskId, { myDay: x.dayKey })) n++; });
   }
   function tagPreviewBox() {
     const d = T.dayPlan;
@@ -179,7 +177,7 @@ export function initMine(P) {
       const xs = d.assign.filter((x) => x.dayKey === key);
       if (!xs.length) continue;
       const sum = xs.reduce((s, x) => s + x.min, 0);
-      sec.append(h("p", { class: "info", style: { margin: "8px 0 2px", fontWeight: "600" }, text: `${key === S.today ? "Heute" : fmtD(key, { weekday: "long", day: "numeric", month: "short" })} · ${durText(sum)}` }),
+      sec.append(h("p", { class: "info", style: { margin: "8px 0 2px", fontWeight: "600" }, text: `${key === heute() ? "Heute" : fmtD(key, { weekday: "long", day: "numeric", month: "short" })} · ${durText(sum)}` }),
         h("ul", { class: "tl" }, xs.map((x) => {
           const c = P.card(x.taskId);
           return h("li", { class: "prev card", style: { "--c": P.plan(c?.plan)?.color || "#33b679" }, onclick: () => P.openCard(x.taskId) },
@@ -195,12 +193,9 @@ export function initMine(P) {
   }
   /** Karte als Wichtigste von heute setzen oder lösen (je Tag eine). */
   P.toggleTop = (id) => {
-    const xs = k.toggleTop(P.cards(), id, S.today);
+    const xs = k.toggleTop(P.cards(), id, heute());
     if (!xs.length) return;
-    const before = xs.map((x) => [x.id, { wichtig: P.card(x.id)?.wichtig || null }]);
-    for (const x of xs) P.patchCard(x.id, x.patch);
-    const on = P.card(id)?.wichtig === S.today;
-    toast(on ? "Als Wichtigste für heute markiert." : "Nicht mehr die Wichtigste.", () => { for (const [i, pt] of before) P.patchCard(i, pt); });
+    P.withUndo(() => (P.card(id)?.wichtig === heute() ? "Als Wichtigste für heute markiert." : "Nicht mehr die Wichtigste."), () => { for (const x of xs) P.patchCard(x.id, x.patch); });
   };
   function dropPlan() { T.dayPlan = null; ctx.setPreview(null); P.render(); }
   P.dropPlan = dropPlan;
@@ -302,7 +297,7 @@ export function initMine(P) {
     const total = doneList.length + queue.length;
     const bar = (frac, color) => h("div", { class: "fact-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)), style: color ? { "--c": color } : null }, h("i", { style: { width: `${Math.round(frac * 100)}%` } }));
     const fact = (v, label, extra, cls = "") => h("div", { class: "fact " + cls }, h("b", { text: v }), h("span", { text: label }), extra || null);
-    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, all, heute()) })).filter((x) => x.st);
+    const goals = P.plans().map((x) => ({ plan: x, st: k.planGoalStatus(x, all, heute(), P.wocheOpt()) })).filter((x) => x.st);
     main.append(h("div", { class: "day-facts" },
       fact(`${doneList.length} / ${total}`, "heute erledigt", bar(total ? doneList.length / total : 0), "f-done"),
       fact(durText(Math.round(freeMin)), `${isToday ? "noch " : ""}frei bis ${z.minToHhmm(st.workEnd)}`, null, "f-free"),
@@ -318,7 +313,7 @@ export function initMine(P) {
     // dazu Karten, deren geplanter Tag (myDay) vorbei ist: sie rücken von selbst hierher
     const missed = open.filter((c) => { const b = P.blockOf(c); return ((b && b.endMs <= now && z.diffDays(z.planDayKey(b.startMs, dayStart()), heute()) > 0) || zb.carriedOver(c, heute())) && c.myDay !== heute() && !late.includes(c) && !today.includes(c); });
     // die Wichtigste des Tages ganz oben, auch wenn sie schon einen Block im Zeitstrahl hat
-    const top = k.topCard(open, S.today);
+    const top = k.topCard(open, heute());
     if (top) lists.append(h("section", { class: "day-sec day-top", id: "tag-wichtigste" },
       h("h3", {}, ico("flag", 16), " Wichtigste heute"),
       h("ul", { class: "mlist" }, row(top, { myDay: true }))));
@@ -375,9 +370,7 @@ export function initMine(P) {
   /** Knopf „Alle auf heute“: setzt den Plantag aller Karten der Liste auf heute, mit Rückgängig. */
   function allToToday(cards) {
     return h("button", { type: "button", class: "btn sm day-h-act", id: "tag-alle-heute", title: "Alle diese Karten für heute vormerken", onclick: () => {
-      const prev = cards.map((c) => [c.id, c.myDay || null]);
-      for (const c of cards) P.patchCard(c.id, { myDay: S.today });
-      toast(`${cards.length} ${cards.length === 1 ? "Karte" : "Karten"} auf heute`, () => { for (const [id, myDay] of prev) P.patchCard(id, { myDay }); });
+      P.withUndo(`${cards.length} ${cards.length === 1 ? "Karte" : "Karten"} auf heute`, () => { for (const c of cards) P.patchCard(c.id, { myDay: heute() }); });
     } }, "Alle auf heute");
   }
 
@@ -583,9 +576,9 @@ export function initMine(P) {
   function capLine(cap) {
     if (!cap) return null;
     const st = settings();
-    const thisWeek = z.weekStart(cap.from) === z.weekStart(S.today);
+    const thisWeek = z.weekStart(cap.from) === z.weekStart(heute());
     const label = thisWeek ? "Diese Woche" : `KW ${z.isoWeek(cap.from)}`;
-    const ab = cap.from === S.today ? "ab jetzt" : `ab ${fmtD(cap.from, { weekday: "long" })}`;
+    const ab = cap.from === heute() ? "ab jetzt" : `ab ${fmtD(cap.from, { weekday: "long" })}`;
     const tip = `Freie Planungszeit ${ab} bis Sonntag (${cap.days} ${cap.days === 1 ? "Tag" : "Tage"}): ${z.minToHhmm(st.workStart)} bis ${z.minToHhmm(st.workEnd)} Uhr ohne Termine, je Tag höchstens ${durText(st.autoMax || k.AUTO_MAX)} wie beim Einplanen.`
       + (cap.goals.length ? `\nOffen: ${cap.goals.map((g) => `${g.name} ${k.hoursText(g.min)}`).join(", ")}; Wochenziele als Anzahl zählen nicht mit.` : "\nKein Plan hat ein Wochenziel in Stunden.");
     return h("div", { class: "wcap" + (cap.over ? " over" : ""), id: "tag-kapazitaet", title: tip, role: cap.over ? "status" : null },
@@ -722,34 +715,34 @@ export function initMine(P) {
   // Offenes von vergangenen Tagen rückt von selbst auf heute.
   function wcard(c, col) {
     const pl = P.plan(c.plan);
-    const { from } = zb.weekPlace(c, S.today);
+    const { from } = zb.weekPlace(c, heute());
     const wd = (key) => fmtD(key, { weekday: "short" }).replace(".", "");
-    const bits = [c.due && c.due !== col ? `Frist ${z.diffDays(S.today, c.due) < 7 && z.diffDays(S.today, c.due) >= 0 ? wd(c.due) : fmtD(c.due, { day: "2-digit", month: "2-digit" })}` : "", c.durMin > 0 ? durText(c.durMin) : ""].filter(Boolean).join(" · ");
+    const bits = [c.due && c.due !== col ? `Frist ${z.diffDays(heute(), c.due) < 7 && z.diffDays(heute(), c.due) >= 0 ? wd(c.due) : fmtD(c.due, { day: "2-digit", month: "2-digit" })}` : "", c.durMin > 0 ? durText(c.durMin) : ""].filter(Boolean).join(" · ");
     return h("article", { class: "tcard" + (c.done ? " done" : ""), tabindex: "0", data: { id: c.id, card: c.id }, style: { "--c": pl?.color || "var(--acc)" }, title: pl ? pl.name : null },
       h("div", { class: "tt", text: c.title || "(Ohne Titel)" }),
-      h("div", { class: "trow" }, from ? h("span", { class: "hpill" + (k.isLate(c, S.today) ? " bad" : ""), title: "Automatisch übertragen", text: `von ${wd(from)}` }) : null,
+      h("div", { class: "trow" }, from ? h("span", { class: "hpill" + (k.isLate(c, heute()) ? " bad" : ""), title: "Automatisch übertragen", text: `von ${wd(from)}` }) : null,
         bits ? h("span", { class: "hpill", text: bits }) : null, h("span", { class: "sp" }), P.timerBtn(c)));
   }
   function weekBoard(box, cards) {
-    const from = z.weekStart(T.my.week || S.today);
-    const w = zb.weekBoard(cards, from, S.today);
+    const from = z.weekStart(T.my.week || heute());
+    const w = zb.weekBoard(cards, from, heute());
     const step = (n) => { T.my.week = z.addDays(from, 7 * n); P.renderBody(); };
     box.append(h("div", { class: "zp-bar wk-bar" },
-      h("button", { type: "button", class: "btn sm", id: "mw-today", onclick: () => { T.my.week = S.today; P.renderBody(); } }, "Heute"),
+      h("button", { type: "button", class: "btn sm", id: "mw-today", onclick: () => { T.my.week = heute(); P.renderBody(); } }, "Heute"),
       h("button", { type: "button", class: "ib", id: "mw-prev", "aria-label": "Vorige Woche", onclick: () => step(-1) }, ico("left", 20)),
       h("button", { type: "button", class: "ib", id: "mw-next", "aria-label": "Nächste Woche", onclick: () => step(1) }, ico("right", 20)),
       h("span", { class: "title", text: `KW ${z.isoWeek(from)} · ${fmtD(from, { day: "numeric", month: "short" })} – ${fmtD(z.addDays(from, 6), { day: "numeric", month: "short" })}` }),
       h("span", { class: "tm", text: "Ziehen legt den Tag fest, ohne Uhrzeit. Offenes rückt von selbst auf heute." })));
     const cols = h("div", { class: "tboard wboard", id: "mine-week", data: { sk: "wboard" } });
     for (const key of w.keys) {
-      const past = z.diffDays(key, S.today) > 0;
+      const past = z.diffDays(key, heute()) > 0;
       const list = w.days[key];
       const n = list.filter((c) => !c.done).length;
       const min = list.filter((c) => !c.done).reduce((s, c) => s + (c.durMin || 0), 0);
-      cols.append(h("section", { class: "tcol" + (past ? " closed past" : "") + (key === S.today ? " today" : ""), data: { tcol: "d:" + key }, "aria-label": fmtD(key, { weekday: "long", day: "numeric", month: "long" }) },
+      cols.append(h("section", { class: "tcol" + (past ? " closed past" : "") + (key === heute() ? " today" : ""), data: { tcol: "d:" + key }, "aria-label": fmtD(key, { weekday: "long", day: "numeric", month: "long" }) },
         h("h4", {}, fmtD(key, { weekday: "short", day: "numeric" }), h("span", { class: "hpill", text: String(n) }), min ? h("span", { class: "tm wsum", text: durText(min) }) : null),
         h("div", { class: "tcol-list", data: { sk: "wcol:" + key } }, list.map((c) => wcard(c, key)),
-          past ? null : h("div", { class: "tdrop", text: key === S.today ? "hierher ziehen = heute" : "hierher ziehen = an diesem Tag" }))));
+          past ? null : h("div", { class: "tdrop", text: key === heute() ? "hierher ziehen = heute" : "hierher ziehen = an diesem Tag" }))));
     }
     // ist das Fenster schmal, heute ins Bild holen
     requestAnimationFrame(() => {
@@ -774,16 +767,14 @@ export function initMine(P) {
         style: on ? { color: "var(--acc)" } : null, onclick: (ev) => { ev.stopPropagation(); P.patchCard(c.id, { myDay: on ? null : heute() }); } }, ico("sun", 16)));
     }
     if (myDay && !c.done) {
-      const on = c.wichtig === S.today;
+      const on = c.wichtig === heute();
       acts.append(h("button", { type: "button", class: "ib sm top-btn", "aria-pressed": String(on), "aria-label": on ? "Nicht mehr die Wichtigste" : "Als Wichtigste für heute markieren",
         title: on ? "Nicht mehr die Wichtigste" : "Als Wichtigste für heute markieren: steht im Fokus und hier zuerst, „Automatisch einplanen“ nimmt sie vor allen anderen",
         style: on ? { color: "var(--acc)" } : null, onclick: (ev) => { ev.stopPropagation(); P.toggleTop(c.id); } }, ico("flag", 16)));
     }
     if (!c.done && !futureBlock(c)) acts.append(h("button", { type: "button", class: "ib sm", "aria-label": "Zeit im Kalender blocken", title: "Einplanen in die nächste freie Lücke", onclick: async (ev) => {
       ev.stopPropagation();
-      const slot = await P.suggestSlot(c).catch(() => null);
-      if (slot) await P.createBlock(P.card(c.id) || c, slot, (c.durMin || P.settings().defDur || 30) * (1 + (P.settings().buffer || 0)));
-      else toast("Heute und morgen ist keine passende Lücke frei.");
+      await P.blockSoon(c);
     } }, ico("clock", 16)));
     return h("li", { class: "mrow" + (c.done ? " done" : ""), tabindex: "0", data: { id: c.id }, onclick: (ev) => { if (!ev.target.closest("button, input, label")) P.openCard(c.id); } },
       P.checkBtn(c),

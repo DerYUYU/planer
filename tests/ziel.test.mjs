@@ -10,7 +10,7 @@ const plan = (x = {}) => ({ id: "p1", name: "Fitness", buckets: [{ id: "b1", nam
 test("isGoalCard: per cardId, Titel „Ziel:“ oder Label „Ziel“", () => {
   assert.equal(k.isGoalCard(card("a"), plan({ goal: { cardId: "a" } })), true);
   assert.equal(k.isGoalCard(card("b", { title: "Ziel: 10 km laufen" }), plan()), true);
-  assert.equal(k.isGoalCard(card("b", { title: "ziel – Abgabe" }), plan()), true);
+  assert.equal(k.isGoalCard(card("b", { title: "ziel – Abgabe" }), plan()), false);
   assert.equal(k.isGoalCard(card("c", { labels: [2] }), plan()), true);
   assert.equal(k.isGoalCard(card("d", { title: "Zielgerade planen", labels: [4] }), plan()), false);
   assert.equal(k.isGoalCard(card("d"), null), false);

@@ -7,16 +7,14 @@ import * as lb from "./logbuch.js";
 const MIN = 6e4;
 export const NO_PLAN = ""; // Schlüssel für Zeit auf Karten ohne (bekannten) Plan
 
-/** Erfasste Millisekunden je Plan im Zeitraum [fromMs, toMs); ein laufender Timer zählt bis now. */
+/** Erfasste Millisekunden je Plan im Zeitraum [fromMs, toMs), gerechnet wie das Wochenziel (lb.timeIn). */
 export function planTime(cards, fromMs, toMs, now) {
   const out = new Map();
-  const add = (plan, a, b) => { const s = Math.max(a, fromMs), e = Math.min(b, toMs); if (e > s) out.set(plan, (out.get(plan) || 0) + e - s); };
   for (const c of cards || []) {
     if (!c || typeof c !== "object") continue;
     const plan = typeof c.plan === "string" ? c.plan : NO_PLAN;
-    for (const e of lb.mergeLog(c.timeLog)) add(plan, e.start, Math.min(e.end, now));
-    const r = c.runningSince;
-    if (Number.isFinite(r) && r > 0 && now > r) add(plan, r, now);
+    const ms = lb.timeIn(c, fromMs, toMs, now);
+    if (ms > 0) out.set(plan, (out.get(plan) || 0) + ms);
   }
   return out;
 }
@@ -34,13 +32,13 @@ const toMin = (ms) => Math.round(ms / MIN);
  *   blocks: [{id, title, plan, startMs, endMs, state}] mit state "ja" | "teil" | "nein" | "offen"
  *   kept, missed: Anzahl Blöcke "ja" bzw. "nein"/"teil" (nur vergangene zählen)
  */
-export function weekReview(cards, plans, { week, now, activeIds = [] }) {
+export function weekReview(cards, plans, { week, now, activeIds = [], dayStart = 0 }) {
   const xs = (Array.isArray(cards) ? cards : []).filter((c) => c && typeof c === "object");
   const order = (Array.isArray(plans) ? plans : []).map((p) => p.id);
   const rank = (id) => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
   const known = (id) => (order.includes(id) ? id : NO_PLAN);
   const merge = (m) => { const o = new Map(); for (const [k, v] of m) o.set(known(k), (o.get(known(k)) || 0) + v); return o; };
-  const ms = (key) => z.wallToMs(key, 0);
+  const ms = (key) => z.planDayBounds(key, dayStart).startMs; // „Tag beginnt um“ verschiebt Tage und Woche
   const from = ms(week), to = ms(z.addDays(week, 7));
 
   const days = [];
@@ -89,27 +87,29 @@ const STATE = { ja: ["eingehalten", "ok"], teil: ["teilweise", "part"], nein: ["
 
 export function initReview(P) {
   const { T, h, ico, ctx, z: zz } = P;
-  const { S, fmtD } = ctx;
-  T.rueck = { week: zz.weekStart(S.today) };
-  const step = (n) => { T.rueck.week = zz.addDays(T.rueck.week, 7 * n); P.top().dataset.sig = ""; P.render(); };
+  const { fmtD } = ctx;
+  T.rueck = { week: null }; // null: die laufende Woche (nach „Tag beginnt um“), bis jemand blättert
+  const heute = () => P.heute();
+  const woche = () => T.rueck.week || zz.weekStart(heute());
+  const step = (n) => { const w = zz.addDays(woche(), 7 * n); T.rueck.week = w === zz.weekStart(heute()) ? null : w; P.top().dataset.sig = ""; P.render(); };
 
-  P.views.rueckSig = () => T.rueck.week;
+  P.views.rueckSig = () => woche();
   P.views.rueckTop = (top) => {
-    const w = T.rueck.week, thisWeek = w === zz.weekStart(S.today);
+    const w = woche(), thisWeek = w === zz.weekStart(heute());
     top.append(
-      h("button", { type: "button", class: "btn sm", id: "rb-now", disabled: thisWeek, onclick: () => { T.rueck.week = zz.weekStart(S.today); P.top().dataset.sig = ""; P.render(); } }, "Diese Woche"),
+      h("button", { type: "button", class: "btn sm", id: "rb-now", disabled: thisWeek, onclick: () => { T.rueck.week = null; P.top().dataset.sig = ""; P.render(); } }, "Diese Woche"),
       h("button", { type: "button", class: "ib", id: "rb-prev", "aria-label": "Vorige Woche", title: "Vorige Woche", onclick: () => step(-1) }, ico("left", 20)),
       h("button", { type: "button", class: "ib", id: "rb-next", "aria-label": "Nächste Woche", title: "Nächste Woche", disabled: thisWeek, onclick: () => step(1) }, ico("right", 20)));
   };
   P.views.rueckTitle = () => {
-    const w = T.rueck.week;
+    const w = woche();
     return `KW ${zz.isoWeek(w)} · ${fmtD(w, { day: "numeric", month: "short" })} – ${fmtD(zz.addDays(w, 6), { day: "numeric", month: "short", year: "numeric" })}`;
   };
 
   P.views.rueck = (body) => {
     const plans = P.plans();
     const active = P.activePlans().map((p) => p.id);
-    const r = weekReview(P.cards(), plans, { week: T.rueck.week, now: Date.now(), activeIds: active });
+    const r = weekReview(P.cards(), plans, { week: woche(), now: Date.now(), activeIds: active, dayStart: P.settings().dayStart || 0 });
     const pl = (id) => P.plan(id);
     const color = (id) => pl(id)?.color || "var(--mute)";
     const name = (id) => pl(id)?.name || "Ohne Plan";
@@ -131,7 +131,7 @@ export function initReview(P) {
     const bars = h("div", { class: "rb-days", role: "list", "aria-label": "Erfasste Stunden je Tag" });
     for (const d of r.days) {
       const label = `${fmtD(d.key, { weekday: "long" })}: ${hours(d.min)} Std.` + (d.parts.length ? " (" + d.parts.map((p) => `${name(p.plan)} ${hours(p.min)}`).join(", ") + ")" : "");
-      bars.append(h("div", { class: "rb-day" + (d.key === S.today ? " today" : "") + (d.key > S.today ? " future" : ""), role: "listitem", title: label, "aria-label": label, data: { k: d.key } },
+      bars.append(h("div", { class: "rb-day" + (d.key === heute() ? " today" : "") + (d.key > heute() ? " future" : ""), role: "listitem", title: label, "aria-label": label, data: { k: d.key } },
         h("span", { class: "rb-v", text: d.min ? hours(d.min) : "" }),
         h("div", { class: "rb-col" }, h("div", { class: "rb-stack", style: { height: `${(d.min / top) * 100}%` } },
           d.parts.map((p) => h("i", { style: { "flex-grow": String(p.min), background: color(p.plan) } }))),

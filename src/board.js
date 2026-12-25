@@ -7,10 +7,9 @@ import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
 import * as pf from "./planfilter.js";
 import * as lb from "./logbuch.js";
-import * as lg from "./logbuch.js";
 import { navClock } from "./tagstrahl.js";
 import * as L from "./befehle/logik.js";
-import { openStore } from "./speicher.js";
+import { openStore, gleich } from "./speicher.js";
 import { h, ico, select, popover, closePopover, menu, ask, swatches } from "./dom.js";
 import { initViews } from "./ansichten.js";
 import { initCard } from "./karte.js";
@@ -63,7 +62,35 @@ export function initPlaner(ctx) {
     frames: () => (Array.isArray(T.meta.frames) ? T.meta.frames : []).filter((f) => f && typeof f.id === "string" && Array.isArray(f.days)),
     fColor: (c) => (FCOLS.some(([v]) => v === c) ? c : FCOLS[0][0]),
   };
-  const storeErr = (e) => toast(e?.code === "quota_exceeded" ? "Speicher voll: bitte erledigte Karten löschen." : "Nicht gespeichert (" + String(e?.code || "Fehler") + ").");
+  /** Heutiger Tag in Mein Tag: vor „Tag beginnt um“ zählt noch der Vortag. */
+  P.heute = () => z.planDayKey(Date.now(), P.settings().dayStart || 0);
+  /** Angaben für Wochenziele: dieselbe Tagesgrenze wie im Rückblick, ein laufender Timer zählt mit. */
+  P.wocheOpt = () => ({ dayStart: P.settings().dayStart || 0, now: Date.now() });
+
+  // ---------- Karten, die der Speicher noch nicht genommen hat ----------
+  // Sie bleiben mit ihrem neuen Stand sichtbar und werden wiederholt, statt beim nächsten Abgleich still zu verschwinden.
+  const offeneKarten = new Map(); // id → {karte, alt}
+  let vollGefragt = false;
+  const storeErr = (e) => {
+    if (e?.code !== "quota_exceeded") { toast("Nicht gespeichert (" + String(e?.code || "Fehler") + ")." + (offeneKarten.size ? " Der Planer versucht es weiter." : "")); return; }
+    if (vollGefragt || document.querySelector("dialog[open]")) { toast("Speicher voll. In den Einstellungen unter „Datensicherung“ kannst du Platz schaffen."); return; }
+    vollGefragt = true; // je Sitzung einmal von selbst fragen, danach nur noch der Hinweis
+    P.platzSchaffen?.();
+  };
+  const sichere = (c, alt) => {
+    const vor = offeneKarten.get(c.id);
+    if (vor) vor.karte = c;
+    return T.store.putTask(c, alt).then(() => { if (offeneKarten.get(c.id)?.karte === c) { offeneKarten.delete(c.id); render(); } },
+      (e) => { const da = offeneKarten.get(c.id); if (T.cards.has(c.id)) offeneKarten.set(c.id, { karte: T.cards.get(c.id), alt: da ? da.alt : alt }); render(); throw e; });
+  };
+  /** Alle offenen Karten noch einmal schreiben; Ergebnis: Anzahl, die offen bleibt. */
+  P.nachschreiben = async () => {
+    for (const { karte, alt } of [...offeneKarten.values()]) await sichere(karte, alt).catch(() => {});
+    return offeneKarten.size;
+  };
+  P.offeneKarten = () => offeneKarten.size;
+  setInterval(() => { if (offeneKarten.size) P.nachschreiben(); }, 30000);
+  window.addEventListener("online", () => { if (offeneKarten.size) P.nachschreiben(); });
 
   async function start() {
     T.store = await openStore(window.claude);
@@ -87,6 +114,7 @@ export function initPlaner(ctx) {
       }
       if (rawMeta.schema >= 2) schemaSeen = true;
       T.cards = new Map(rawTasks.filter((t) => t && typeof t.id === "string").map((t) => [t.id, k.normCard(t)]));
+      for (const [id, x] of offeneKarten) T.cards.set(id, x.karte);
       T.meta = rawMeta;
       // altes Feld meta.ui (vor dem eigenen Dokument): gilt nur, wenn es neuer ist als der Stand im Browser
       if (rawMeta.ui && typeof rawMeta.ui === "object") ctx.applyUi(rawMeta.ui);
@@ -94,7 +122,7 @@ export function initPlaner(ctx) {
       if (tSure && mSure) { T.loaded = true; T.sure = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
       else T.loaded = true;
       render(); ctx.schedule();
-      if (erst && T.sure) { eingangNachholen(); uiUmzug(); }
+      if (erst && T.sure) { eingangNachholen(); uiUmzug(); kiKlaeren(); }
     };
     T.store.onTasks((list, md) => { if (moving) return; rawTasks = list; if (!md?.fromCache) tSure = true; apply(); },
       (e) => { clearTimeout(timer); timer = 0; T.note = "Karten: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; render(); });
@@ -102,16 +130,18 @@ export function initPlaner(ctx) {
       // ein alter Stand ohne Pläne darf einen schon umgezogenen nicht ersetzen
       if (moving || (schemaSeen && !(m?.schema >= 2))) return;
       rawMeta = m || {}; if (!md?.fromCache) mSure = true; apply();
-    }, () => {});
+    }, (e) => { clearTimeout(timer); timer = 0; T.note = "Pläne und Einstellungen: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; render(); });
     T.store.onUi((u, md) => {
       if (u && typeof u === "object") { uiDa = true; ctx.applyUi(u); } else if (!md?.fromCache) uiDa = false;
       if (!md?.fromCache) uiSure = true;
+      kiKlaeren();
       if (uiSure && uiWarte) { const w = uiWarte; uiWarte = null; T.store.setUi(w).catch(() => {}); }
       uiUmzug();
     }, () => {});
   }
   // ---------- Oberflächen-Einstellungen: eigenes Dokument, nie zusammen mit Plänen ----------
   let uiSure = false, uiDa = null, uiWarte = null, uiUmgezogen = false;
+  const kiKlaeren = () => { if (T.sure && uiSure) ctx.mailKiKlaeren(uiDa === true || P.plans().length > 0 || T.cards.size > 0); };
   /** Umzug aus dem alten Feld meta.ui: sobald beide Stände bestätigt sind und es das eigene Dokument noch nicht gibt. */
   function uiUmzug() {
     if (uiUmgezogen || !T.sure || !uiSure || uiDa !== false || T.store?.kind !== "db") return;
@@ -122,9 +152,71 @@ export function initPlaner(ctx) {
     T.store.setUi(ctx.uiShared()).catch(() => {});
   }
 
-  const putCard = (c) => { T.cards.set(c.id, c); render(); ctx.schedule(); return T.store.putTask(c).catch(storeErr); };
-  /** Karte aus einer Sicherung schreiben (normiert, ohne Zeitblock-Nachzug). */
-  P.putCardRaw = (c) => putCard(k.normCard(c));
+  // Sammelt Kartenänderungen für ein gemeinsames Rückgängig (P.withUndo)
+  let gruppe = null;
+  const putCard = (c) => {
+    const alt = T.cards.get(c.id) || null;
+    if (gruppe && !gruppe.vorher.has(c.id)) gruppe.vorher.set(c.id, alt);
+    T.cards.set(c.id, c); render(); ctx.schedule();
+    return sichere(c, alt).catch(storeErr);
+  };
+  const sammle = (fn) => {
+    const g = gruppe = { vorher: new Map(), nachher: new Map(), hinweis: [] };
+    try { fn(); } finally { gruppe = null; }
+    for (const id of g.vorher.keys()) g.nachher.set(id, T.cards.get(id));
+    return g;
+  };
+  /** Änderungen einer Gruppe zurücknehmen: nur Felder, die seitdem niemand geändert hat, und Folgekarten, die unberührt sind. */
+  function zurueck(g) {
+    for (const [id, alt] of g.vorher) {
+      const c = T.cards.get(id), neu = g.nachher.get(id);
+      if (!c || !neu) continue;
+      if (!alt) { // bei der Aktion entstanden (nächste Wiederholung)
+        if (gleich(c, neu)) { T.cards.delete(id); offeneKarten.delete(id); T.store.deleteTask(id).catch(storeErr); }
+        continue;
+      }
+      const n = { ...c };
+      for (const f of new Set([...Object.keys(alt), ...Object.keys(neu)])) if (!gleich(alt[f], neu[f]) && gleich(c[f], neu[f])) n[f] = alt[f];
+      const pl = P.plan(n.plan);
+      if (pl && !pl.buckets.some((b) => b.id === n.bucket)) { n.bucket = c.bucket; n.order = c.order; }
+      if (gleich(n, c)) continue;
+      putCard(k.normCard(n));
+      titelNachziehen(n, c);
+    }
+    render(); ctx.schedule();
+  }
+  /**
+   * Mehrere Kartenänderungen (fn) mit einer Meldung und einem gemeinsamen Rückgängig. text: Meldung oder Funktion, die sie
+   * danach liefert (leer: keine Meldung); zuerst: läuft beim Rückgängig vor den Karten, etwa um eine Spalte wieder anzulegen.
+   */
+  P.withUndo = (text, fn, zuerst) => {
+    const g = sammle(fn);
+    const t = [typeof text === "function" ? text() : text, ...g.hinweis].filter(Boolean).join(" · ");
+    if (t && (g.vorher.size || zuerst)) toast(t, () => { zuerst?.(); zurueck(g); });
+    return g;
+  };
+  /** Titel des Zeitblocks im Kalender nachziehen (✓ bei erledigten), ohne eigene Meldung bei Erfolg. */
+  function titelNachziehen(n, c) {
+    if (n.title === c.title && n.done === c.done) return;
+    const b = P.blockOf(n);
+    if (b?.eventId && S.mcp && (!b.e || ctx.editable(b.e))) ctx.write("update_event", { calendarId: b.calId, eventId: b.eventId, summary: p.blockSummary(n.title, n.done) }, null);
+  }
+  /** Karte aus einer Sicherung schreiben (normiert, ohne Zeitblock-Nachzug und ohne eigene Meldung): true, wenn gespeichert. */
+  P.putCardRaw = (c) => {
+    const n = k.normCard(c), alt = T.cards.get(n.id) || null;
+    T.cards.set(n.id, n); render(); ctx.schedule();
+    return sichere(n, alt).then(() => true, () => false);
+  };
+  /** Karten endgültig löschen (nur „Platz schaffen“, nach ausdrücklicher Rückfrage). Ergebnis: Anzahl der gelöschten. */
+  P.loescheKarten = async (ids) => {
+    let n = 0;
+    for (const id of ids) {
+      if (!P.card(id)?.done) continue; // inzwischen wieder geöffnet
+      try { await T.store.deleteTask(id); T.cards.delete(id); offeneKarten.delete(id); n++; } catch { /* bleibt stehen */ }
+    }
+    render(); ctx.schedule();
+    return n;
+  };
   // ---------- Postfach (Karten-Aufträge aus Gmail, src/postfach.js) ----------
   let postfach = null, postfachStand = null;
   /** Stand für die Einstellungen; null ohne Verbindung zu Gmail. */
@@ -162,22 +254,46 @@ export function initPlaner(ctx) {
     schalte();
   }
 
-  // Das Meta-Dokument wird ganz ersetzt: erst schreiben, wenn der Stand vom Speicher bestätigt ist,
-  // sonst landen leere oder alte Pläne, Einstellungen und Frames darin.
+  // Erst schreiben, wenn der Stand vom Speicher bestätigt ist, sonst landen leere oder alte Pläne,
+  // Einstellungen und Frames darin. Übertragen wird nur, was sich geändert hat (speicher.js).
   const LAEDT = "Der Planer lädt noch. Bitte gleich noch einmal.";
   P.saveMeta = (m) => {
     if (!T.sure) { toast(LAEDT); return Promise.resolve(false); }
-    T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m).then(() => true, () => { toast("Einstellungen nicht gespeichert."); return false; });
+    // Stand davor in derselben Form (bereinigte Pläne), damit nur echte Änderungen hinausgehen
+    const alt = { ...T.meta, ...(T.meta.plans ? { plans: m.plans === T.meta.plans ? T.meta.plans : P.plans() } : {}) };
+    T.meta = m; render(); ctx.schedule(); return T.store.setMeta(m, alt).then(() => true, () => { toast("Einstellungen nicht gespeichert."); return false; });
   };
   P.savePlan = (plan) => P.saveMeta({ ...T.meta, plans: P.plans().map((x) => (x.id === plan.id ? plan : x)) });
+  /**
+   * Einzelne Felder eines Plans ändern, immer auf dem aktuellen Stand: Menüs und Dialoge halten einen alten Plan fest.
+   * felder: Objekt oder Funktion (Plan → Objekt oder null); undefined entfernt ein Feld.
+   */
+  P.updatePlan = (id, felder) => {
+    const pl = P.plan(id);
+    if (!pl) { toast("Den Plan gibt es nicht mehr."); return Promise.resolve(false); }
+    const f = typeof felder === "function" ? felder(pl) : felder;
+    if (!f) return Promise.resolve(false);
+    const n = { ...pl, ...f };
+    for (const x of Object.keys(f)) if (f[x] === undefined) delete n[x];
+    return P.savePlan(n);
+  };
+  const updateBuckets = (id, fn) => P.updatePlan(id, (pl) => ({ buckets: fn(pl.buckets) }));
+  const moveBucket = (id, bucketId, schritt) => updateBuckets(id, (bs) => { const i = bs.findIndex((b) => b.id === bucketId); return i < 0 ? bs : k.moveItem(bs, i, Math.max(0, Math.min(bs.length - 1, i + schritt))); });
 
   /** Karte ändern. Hält Fortschritt und „erledigt“ im Takt und zieht den Zeitblock im Kalender nach. */
   P.patchCard = (id, patch) => {
+    if (gruppe) return patchJetzt(id, patch);
+    let n = null;
+    const g = sammle(() => { n = patchJetzt(id, patch); });
+    if (g.hinweis.length) toast(["Erledigt", ...g.hinweis].join(" · "), () => zurueck(g)); // nächste Wiederholung angelegt
+    return n;
+  };
+  function patchJetzt(id, patch) {
     const c = T.cards.get(id);
     if (!c) return null;
     // Spalte „Erledigt“: abgehakt dorthin, wieder geöffnet zurück (und Ziehen hinein/heraus ändert den Status)
     const pl = c.plan && P.plan(c.plan);
-    if (pl) patch = { ...patch, ...k.doneColumnPatch(c, patch, pl, P.cards()) };
+    if (pl && !(patch.plan && patch.plan !== c.plan)) patch = { ...patch, ...k.doneColumnPatch(c, patch, pl, P.cards()) };
     const n = { ...c, ...patch };
     if (patch.progress === 2 && !c.done) Object.assign(n, k.finishPatch(c, Date.now()), patch.spentMin != null ? { spentMin: patch.spentMin } : {});
     if ("progress" in patch) { n.done = n.progress === 2; n.doneAt = n.done ? (patch.doneAt ?? ((c.done && c.doneAt) || Date.now())) : null; if (!n.done) { n.discarded = false; n.discardReason = ""; } }
@@ -186,18 +302,15 @@ export function initPlaner(ctx) {
     putCard(n);
     // wiederkehrende Karte: beim Erledigen die nächste anlegen
     if (n.done && !c.done && n.repeat) {
-      const next = k.nextCard(n, p.newId(), Date.now(), S.today);
-      if (next) { putCard(k.normCard(next)); toast(`Nächste Wiederholung fällig ${dueText(next.due)}`); }
+      const next = k.nextCard({ ...n, bucket: c.bucket, fromBucket: c.fromBucket, order: c.order }, p.newId(), Date.now(), P.heute(), pl);
+      if (next) { putCard(k.normCard(next)); gruppe?.hinweis.push(`Nächste Wiederholung fällig ${dueText(next.due)}`); }
     }
-    if (n.title !== c.title || n.done !== c.done) {
-      const b = P.blockOf(n);
-      if (b?.eventId && S.mcp && (!b.e || ctx.editable(b.e))) ctx.write("update_event", { calendarId: b.calId, eventId: b.eventId, summary: p.blockSummary(n.title, n.done) }, n.done !== c.done ? (n.done ? "Erledigt" : "Wieder offen") : "Gespeichert");
-    }
+    titelNachziehen(n, c);
     return n;
-  };
+  }
   /** Timer der Karte starten oder stoppen; ein anderer laufender Timer wird dabei beendet. */
   // Logbuch-Regel: beim Stoppen verschmelzen Pausen unter 10 Min. mit dem vorigen Eintrag
-  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch.timeLog ? { ...x.patch, timeLog: lg.mergeLog(x.patch.timeLog) } : x.patch); };
+  P.toggleTimer = (id) => { const now = Date.now(); for (const x of k.toggleTimer(P.cards(), id, now)) P.patchCard(x.id, x.patch.timeLog ? { ...x.patch, timeLog: lb.mergeLog(x.patch.timeLog) } : x.patch); };
   P.timerBtn = (card, size = 14) => {
     const run = k.runningCard([card]) ? card.runningSince : null;
     if (card.done && !run) return null;
@@ -220,11 +333,18 @@ export function initPlaner(ctx) {
   };
   // jede Sekunde nur die Anzeigen der laufenden Timer neu schreiben
   setInterval(() => { P.updateNavClock(); const now = Date.now(); for (const e of document.querySelectorAll(".ktimer .tt[data-since]")) { const t = k.clockText(now - Number(e.dataset.since)); if (e.textContent !== t) e.textContent = t; } }, 1000);
-  P.toggleDone = (card) => {
-    const was = card.progress;
-    const n = P.patchCard(card.id, { progress: card.done ? 0 : 2 });
-    const auto = n?.done && !card.done && card.spentMin == null && n.spentMin != null; // aus der Zeiterfassung eingetragen
-    if (n) toast(n.done ? (auto ? `Erledigt · ${durText(n.spentMin)} eingetragen` : "Erledigt") : "Wieder offen", () => P.patchCard(card.id, { progress: was }));
+  /** Meldung nach dem Abhaken oder Wiederöffnen. */
+  const doneText = (card, n) => (!n ? "" : n.done ? (!card.done && card.spentMin == null && n.spentMin != null ? `Erledigt · ${durText(n.spentMin)} eingetragen` : "Erledigt") : k.PROGRESS[n.progress] && n.progress ? k.PROGRESS[n.progress] : "Wieder offen");
+  /** Fortschritt setzen, mit Meldung und Rückgängig, das alles zurückstellt (Spalte, Reihenfolge, Zeiten, Folgekarte). */
+  P.setProgress = (id, progress) => {
+    const card = P.card(id);
+    let n = null;
+    if (card) P.withUndo(() => doneText(card, n), () => { n = P.patchCard(id, { progress }); });
+    return n;
+  };
+  P.toggleDone = (karte) => {
+    const card = P.card(karte.id) || karte;
+    const n = P.setProgress(card.id, card.done ? 0 : 2);
     if (n && k.askSpent(n, n.done && !card.done)) askSpent(n);
     if (n?.done && !card.done && n.bucket !== card.bucket) setTimeout(render, k.REWARD_MS + 50); // nach der Belohnung in „Erledigt“ zeigen
   };
@@ -322,7 +442,7 @@ export function initPlaner(ctx) {
     if (!k.eingangZiel(P.plans()) && !createPlan(k.EINGANG_SPALTE)) return null;
     const z = k.eingangZiel(P.plans(), p.newId().replace(/^t/, "b"));
     if (!z) { toast("Der Eingang ließ sich nicht anlegen."); return null; }
-    if (z.buckets) P.savePlan({ ...z.plan, buckets: z.buckets });
+    if (z.buckets) P.updatePlan(z.plan.id, { buckets: z.buckets });
     const keep = ctx.pref.lastPlan; // die Schnell-Eingabe soll den zuletzt genutzten Plan nicht verstellen
     const made = titles.map((title) => P.createCard({ title, plan: z.plan.id, bucket: z.bucket })).filter(Boolean);
     ctx.pref.lastPlan = keep; ctx.savePref();
@@ -381,9 +501,8 @@ export function initPlaner(ctx) {
     } });
     if (!v) return false;
     const c = P.card(card.id) || card;
-    const was = { progress: c.progress, bucket: c.bucket, order: c.order };
-    const n = P.patchCard(c.id, k.discardPatch(c, v.reason, plan, P.cards(), Date.now()));
-    if (n) toast("Karte verworfen", () => P.patchCard(c.id, was));
+    let n = null;
+    P.withUndo("Karte verworfen", () => { n = P.patchCard(c.id, k.discardPatch(c, v.reason, plan, P.cards(), Date.now())); });
     return !!n;
   };
   P.deleteCard = async (card) => {
@@ -395,13 +514,27 @@ export function initPlaner(ctx) {
       return () => ({ block: cb.checked });
     } : null });
     if (!v) return false;
-    T.cards.delete(card.id); render(); ctx.schedule();
+    T.cards.delete(card.id); offeneKarten.delete(card.id); render(); ctx.schedule();
     await T.store.deleteTask(card.id).catch(() => toast("Löschen nicht gespeichert."));
     if (b?.eventId && v.block) {
       if (b.e) ctx.removeLocalEvent(b.e);
       for (const x of [b, ...(Array.isArray(card.parts) ? card.parts : [])]) if (x.eventId) await ctx.write("delete_event", { calendarId: x.calId, eventId: x.eventId }, "Karte und Zeitblock gelöscht");
     } else toast("Karte gelöscht");
     return true;
+  };
+
+  /** Kopie als neue offene Karte: Inhalt ja, aber kein Fortschritt, kein Zeitblock und keine erfassten Zeiten. */
+  P.copyCard = (id) => {
+    const c = P.card(id), plan = c && P.plan(c.plan);
+    if (!plan) return null;
+    const erl = k.doneBucketId(plan), bucket = c.bucket !== erl ? c.bucket : c.fromBucket || plan.buckets.find((b) => b.id !== erl)?.id;
+    const n = P.createCard({ title: c.title + " (Kopie)", note: c.note, plan: c.plan, bucket, prio: c.prio, start: c.start, due: c.due, durMin: c.durMin, labels: c.labels });
+    return n && P.patchCard(n.id, { checklist: c.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), links: c.links, showChecklist: c.showChecklist });
+  };
+  /** Karte in einen anderen Plan legen, mit Rückgängig. Die Nummern der Labels bleiben und behalten ihre Farbe. */
+  P.moveToPlan = (id, planId) => {
+    const c = P.card(id), to = P.plan(planId), patch = c && to && to.id !== c.plan ? k.planMove(c, to, P.cards()) : null;
+    if (patch) P.withUndo(`In „${to.name}“ verschoben`, () => P.patchCard(id, patch));
   };
 
   // ---------- Zeitblöcke im Kalender ----------
@@ -438,13 +571,24 @@ export function initPlaner(ctx) {
   P.blockCal = blockCal;
   const ownBlockCal = () => String(S.cals.find((c) => c.id === blockCal())?.summary ?? "").trim().toLowerCase() === "planer";
 
+  const BLOCK_WARTE = 90000; // so lange gilt ein Block ohne Kennung als „wird gerade angelegt“
   /** Zeitblock anlegen. Hat die Karte schon einen, wird dieser verschoben statt ein zweiter angelegt (Befund 4). */
   P.createBlock = async (card, startMs, durMin) => {
     if (!S.mcp) { toast("Keine Verbindung zu Google Kalender."); return false; }
     const endMs = startMs + (durMin || card.durMin || P.settings().defDur || 30) * 6e4;
     const old = P.blockOf(P.card(card.id) || card);
     if (old) {
-      if (!old.eventId) { toast("Der Zeitblock wird gerade noch angelegt."); return false; }
+      if (!old.eventId) {
+        if (Date.now() - (P.card(card.id)?.block?.at || 0) < BLOCK_WARTE) { toast("Der Zeitblock wird gerade noch angelegt."); return false; }
+        // Das Anlegen blieb ohne Antwort (App geschlossen, Verbindung weg): am alten Tag nachsehen, sonst neu anlegen
+        const r = await ctx.rangeEvents(z.dayKey(old.startMs), 1);
+        if (r.failed) { toast("Der Kalender ist gerade nicht erreichbar. Bitte gleich noch einmal."); return false; }
+        const e = p.findBlocks(r.events).get(card.id), c = P.card(card.id);
+        if (!c) return false;
+        if (e && !String(e.id).startsWith("neu-")) return moveBlock(c, { startMs: e.startMs, endMs: e.endMs, calId: e.calId, eventId: e.id, e: null }, startMs, endMs);
+        putCard({ ...c, block: null });
+        return P.createBlock(P.card(card.id), startMs, durMin);
+      }
       return moveBlock(P.card(card.id) || card, old, startMs, endMs);
     }
     const calId = blockCal();
@@ -500,7 +644,7 @@ export function initPlaner(ctx) {
     const st = P.settings();
     for (const key of [S.today, z.addDays(S.today, 1)]) {
       const busy = p.busyFrom(await ctx.dayEvents(key));
-      const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: [{ ...card, durMin: durMin || card.durMin, blocked: false, done: false, due: key, prio: 4 }], workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames() });
+      const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: [{ ...card, durMin: durMin || card.durMin, blocked: false, done: false, due: key, prio: 4 }], workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: durMin ? 0 : st.buffer, frames: P.frames() }); // durMin enthält den Aufschlag schon
       if (r.plan.length) return r.plan[0].startMs;
     }
     return null;
@@ -538,8 +682,19 @@ export function initPlaner(ctx) {
         putCard({ ...t, block: { ...bl, calId: e.calId, eventId: e.id, startMs: e.startMs, endMs: e.endMs } });
         continue;
       }
-      if (!bl || e || !bl.eventId || ctx.isHidden(bl.calId)) continue;
+      if (!bl || e || ctx.isHidden(bl.calId)) continue;
       const d = S.data.get(bl.calId);
+      if (!bl.eventId) {
+        // Anlegen ohne Antwort: den Termin über die Markierung finden, sonst die Karte wieder freigeben
+        const f = blocks().get(t.id);
+        if (f && !String(f.id).startsWith("neu-")) putCard({ ...t, block: { ...bl, calId: f.calId, eventId: f.id, startMs: f.startMs, endMs: f.endMs } });
+        else if (d && !d.error && !d.partial && ctx.covers(bl.calId, bl.startMs) && Date.now() - (bl.at || 0) >= BLOCK_WARTE && d.storedAt > (bl.at || 0) + 5000) {
+          if (f) ctx.removeLocalEvent(f);
+          putCard({ ...t, block: null });
+          toast(`Der Zeitblock für „${t.title.slice(0, 60)}“ kam nicht im Kalender an. Die Karte ist wieder frei.`);
+        }
+        continue;
+      }
       if (!d || d.error || d.partial || !ctx.covers(bl.calId, bl.startMs) || Date.now() - (bl.at || 0) < 90000) continue;
       if (Date.now() - (checked.get(t.id) || 0) < 5 * 6e4) continue;
       checked.set(t.id, Date.now());
@@ -590,10 +745,11 @@ export function initPlaner(ctx) {
       };
     } }).then((v) => {
       if (!v) return null;
-      if (plan) { P.savePlan({ ...plan, ...v }); return plan; }
+      // nur geänderte Felder: was inzwischen dazukam (Spalten, Labels, Ziel), bleibt stehen
+      if (plan) { P.updatePlan(plan.id, Object.fromEntries(Object.entries(v).filter(([x, w]) => !gleich(w ?? null, plan[x] ?? null)))); return P.plan(plan.id); }
       const made = createPlan(v.name, v.color, v.autoPlan, v.zielarbeit);
       if (!made) return null;
-      if (v.weekGoal || v.group) P.savePlan({ ...made, ...(v.weekGoal ? { weekGoal: v.weekGoal, weekGoalOverrides: v.weekGoalOverrides } : {}), ...(v.group ? { group: v.group } : {}) });
+      if (v.weekGoal || v.group) P.updatePlan(made.id, { ...(v.weekGoal ? { weekGoal: v.weekGoal, weekGoalOverrides: v.weekGoalOverrides } : {}), ...(v.group ? { group: v.group } : {}) });
       go({ kind: "plan", id: made.id, view: "board" });
       return made;
     });
@@ -632,7 +788,7 @@ export function initPlaner(ctx) {
     P.savePlan(n);
     const msg = state === "aktiv" ? `„${cur.name}“ ist wieder aktiv` : state === "spaeter" ? `„${cur.name}“ auf später gelegt` : `„${cur.name}“ abgeschlossen`;
     const warn = state === "aktiv" ? k.activeLimitText(P.plans()) : "";
-    toast(warn ? `${msg}. ${warn}` : `${msg}.${state === "aktiv" ? "" : " Zu finden unter „Abgeschlossen“."}`, () => { const x = P.plan(cur.id); if (x) P.savePlan({ ...x, status: cur.status, statusAt: cur.statusAt }); });
+    toast(warn ? `${msg}. ${warn}` : `${msg}.${state === "aktiv" ? "" : " Zu finden unter „Abgeschlossen“."}`, () => P.updatePlan(cur.id, { status: cur.status, statusAt: cur.statusAt }));
     top.dataset.sig = "";
   }
   P.setPlanState = setPlanState;
@@ -669,7 +825,7 @@ export function initPlaner(ctx) {
 
   function renderSide() {
     const open = P.cards().filter((c) => !c.done);
-    const dueNow = open.filter((c) => c.due && z.diffDays(S.today, c.due) <= 0);
+    const dueNow = open.filter((c) => c.due && z.diffDays(P.heute(), c.due) <= 0);
     const item = (route, icon, name, n, cls, id) => h("button", { type: "button", class: "ps", id, "aria-current": sameRoute(route, T.route) ? "page" : null, onclick: () => go(route) },
       icon, h("span", { class: "nm", text: name }), n ? h("span", { class: "n" + (cls ? " " + cls : ""), text: String(n) }) : null);
     const view = T.route.kind === "plan" ? T.route.view : "board";
@@ -680,7 +836,7 @@ export function initPlaner(ctx) {
     side.textContent = "";
     side.append(
       item({ kind: "hub" }, ico("home"), "Übersicht", 0, "", "ps-hub"),
-      item({ kind: "tag" }, ico("sun"), "Mein Tag", dueNow.length, dueNow.some((c) => k.isLate(c, S.today)) ? "late" : "", "ps-tag"),
+      item({ kind: "tag" }, ico("sun"), "Mein Tag", dueNow.length, dueNow.some((c) => k.isLate(c, P.heute())) ? "late" : "", "ps-tag"),
       item({ kind: "rueck" }, ico("chart"), "Rückblick", 0, "", "ps-rueck"),
       item({ kind: "meine" }, ico("tasks"), "Meine Aufgaben", open.length, "", "ps-meine"),
       h("h2", {}, "Pläne", h("button", { type: "button", class: "ib sm", "aria-label": "Neuer Plan", title: "Neuer Plan", onclick: () => editPlan(null) }, ico("plus"))),
@@ -758,16 +914,22 @@ export function initPlaner(ctx) {
     const r = T.route;
     const plan = r.kind === "plan" ? P.plan(r.id) : null;
     // nur neu bauen, wenn sich etwas an der Kopfzeile geändert hat (sonst verliert die Suche beim Tippen den Fokus)
-    const sig = JSON.stringify([r, plan?.name, plan?.color, plan ? k.planState(plan) : "", T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.(), P.views.rueckSig?.()]);
+    const ziel = plan ? k.planGoalStatus(plan, P.cards(), S.today, P.wocheOpt()) : null;
+    const sig = JSON.stringify([r, plan, ziel?.text, T.group, k.filterCount(T.filter), S.today, T.loaded, P.plans().length, P.views.tagSig?.(), P.views.rueckSig?.()]);
     if (top.dataset.sig === sig) return;
     top.dataset.sig = sig;
+    const q = document.activeElement?.id === "pl-q" ? document.activeElement.selectionStart : null;
+    renderTopNeu(r, plan, ziel);
+    if (q != null) { const n = document.getElementById("pl-q"); n?.focus(); n?.setSelectionRange(q, q); }
+  }
+  function renderTopNeu(r, plan, ziel) {
     top.textContent = "";
     top.append(h("button", { type: "button", class: "ib", id: "pl-menu", "aria-label": "Liste der Pläne ein- oder ausblenden", title: "Pläne", onclick: toggleSide }, ico("menu", 20)));
     if (r.kind === "hub") {
       top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Planer" })), h("span", { class: "sp" }),
         h("button", { type: "button", class: "btn pri", id: "pl-newplan", onclick: () => editPlan(null) }, "Neuer Plan"));
     } else if (r.kind === "tag") {
-      top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Mein Tag" }), h("small", { text: fmtD(S.today, { weekday: "long", day: "numeric", month: "long" }) })), h("span", { class: "sp" }));
+      top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Mein Tag" }), h("small", { text: fmtD(P.heute(), { weekday: "long", day: "numeric", month: "long" }) })), h("span", { class: "sp" }));
       P.views.tagTop?.(top);
     } else if (r.kind === "rueck") {
       top.append(h("h1", { class: "pl-title" }, h("span", { class: "nm", text: "Rückblick" }), h("small", { id: "rb-week", text: P.views.rueckTitle() })), h("span", { class: "sp" }));
@@ -790,7 +952,7 @@ export function initPlaner(ctx) {
       top.append(h("h1", { class: "pl-title" }, h("i", { class: "pdot", style: { "--c": plan.color } }), h("span", { class: "nm", text: plan.name })), more,
         st !== "aktiv" ? h("span", { class: "hpill", id: "pl-state", text: k.planStateName(plan) }) : "",
         st !== "aktiv" ? h("button", { type: "button", class: "btn", id: "pl-reaktiv", onclick: () => setPlanState(plan, "aktiv") }, "Wieder aktivieren") : "",
-        goalBar(k.planGoalStatus(plan, P.cards(), S.today)),
+        goalBar(ziel),
         h("div", { class: "seg", role: "group", "aria-label": "Ansicht" }, VIEWS.map(([v, name, icon]) => h("button", { type: "button", id: "pv-" + v, "aria-pressed": String(r.view === v), onclick: () => go({ ...r, view: v }) }, ico(icon, 16), name))),
         h("span", { class: "sp" }), searchBox(), filterBtn(true));
       if (r.view === "board") top.append(h("label", { class: "tb" }, "Gruppieren:", select({ id: "pl-group", "aria-label": "Gruppieren nach", onchange: (ev) => { T.group = ev.target.value; ctx.pref.planGroup = T.group; ctx.savePref(); render(); } }, k.GROUPS, T.group)));
@@ -847,9 +1009,7 @@ export function initPlaner(ctx) {
       return () => ({ text: text.value, due: due.value, unit: unit.value, start: start.value, now: now.value, target: target.value });
     } }).then((f) => {
       if (!f) return;
-      const g = k.goalFromForm(f, cur.cardId);
-      const { goal: _, ...rest } = plan;
-      P.savePlan(g ? { ...plan, goal: g } : rest);
+      P.updatePlan(plan.id, (pl) => ({ goal: k.goalFromForm(f, pl.goal?.cardId) || undefined }));
     });
   }
   function editNow(plan) {
@@ -858,19 +1018,18 @@ export function initPlaner(ctx) {
       const now = h("input", { type: "text", inputmode: "decimal", id: "pz-f-nowq", maxlength: "12", value: g.now == null ? "" : String(g.now).replace(".", ","), "aria-label": "Stand heute" });
       box.append(field(`Stand heute${g.unit ? " (" + g.unit + ")" : ""}`, now));
       return () => k.measureNum(now.value);
-    } }).then((v) => { if (v != null) P.savePlan({ ...plan, goal: { ...g, now: v } }); });
+    } }).then((v) => { if (v != null) P.updatePlan(plan.id, (pl) => ({ goal: { ...(pl.goal || {}), now: v } })); });
   }
   /** Zielkarte wieder normal zeigen: „Ziel:“ und Label „Ziel“ weg, Verweis im Plan lösen. */
   function goalBack(plan, card) {
     P.patchCard(card.id, k.unGoalPatch(card, plan));
-    if (plan.goal?.cardId === card.id) P.savePlan({ ...plan, goal: { ...plan.goal, cardId: null } });
+    P.updatePlan(plan.id, (pl) => (pl.goal?.cardId === card.id ? { goal: { ...pl.goal, cardId: null } } : null));
     toast("Die Karte steht wieder in ihrer Spalte.");
   }
   /** Ziel entfernen: Felder weg; Zielkarten werden wieder normale Karten (nichts wird gelöscht). */
   function goalRemove(plan, g) {
     for (const c of k.goalCards(plan, P.cards())) P.patchCard(c.id, k.unGoalPatch(c, plan));
-    const { goal: _, ...rest } = plan;
-    P.savePlan(rest);
+    P.updatePlan(plan.id, { goal: undefined });
     toast(g.card ? "Ziel entfernt, die Zielkarten stehen wieder in den Spalten." : "Ziel entfernt.");
   }
 
@@ -881,7 +1040,8 @@ export function initPlaner(ctx) {
     const fk = a && body.contains(a) ? a.dataset.fk : null;
     const scroll = [...body.querySelectorAll("[data-sk]")].map((n) => [n.dataset.sk, n.scrollLeft, n.scrollTop]);
     body.textContent = "";
-    note.hidden = !T.note; note.textContent = T.note;
+    const wartet = offeneKarten.size ? `${offeneKarten.size === 1 ? "Eine Karte ist" : offeneKarten.size + " Karten sind"} noch nicht gespeichert. Der Planer versucht es weiter, bitte das Fenster offen lassen.` : "";
+    note.hidden = !(wartet || T.note); note.textContent = wartet || T.note;
     const r = T.route;
     if (!T.loaded) body.append(h("p", { class: "m-empty", text: T.note ? "Die Karten sind gerade nicht erreichbar." : "Wird geladen." }));
     else if (r.kind === "hub") renderHub();
@@ -921,7 +1081,7 @@ export function initPlaner(ctx) {
         h("span", { class: "tm", text: `${open.length} offen in ${plans.length === 1 ? "einem Plan" : plans.length + " Plänen"}` }))));
     const limit = k.activeLimitText(plans);
     if (limit) box.append(h("p", { class: "hub-limit", id: "hub-limit", role: "status", text: limit }));
-    const stats = new Map([...plans, ...ruhend].map((pl) => [pl.id, zb.planStats(pl, all, S.today)]));
+    const stats = new Map([...plans, ...ruhend].map((pl) => [pl.id, zb.planStats(pl, all, S.today, P.wocheOpt())]));
     const { active, rest, auto } = zb.pickActive(plans, all, S.today);
     const toPlan = (pl) => go({ kind: "plan", id: pl.id, view: "board" });
     if (active.length) {
@@ -1010,7 +1170,7 @@ export function initPlaner(ctx) {
       const add = h("div", { class: "col-add" });
       const btn = h("button", { type: "button", id: "col-add", onclick: () => {
         const input = h("input", { type: "text", maxlength: "60", placeholder: "Name der Spalte", "aria-label": "Name der neuen Spalte", data: { fk: "newcol" } });
-        const done = (save) => { const name = input.value.trim(); input.value = ""; if (save && name) P.savePlan({ ...plan, buckets: [...plan.buckets, { id: p.newId().replace(/^t/, "b"), name }] }); else render(); };
+        const done = (save) => { const name = input.value.trim(); input.value = ""; if (save && name) updateBuckets(plan.id, (bs) => [...bs, { id: p.newId().replace(/^t/, "b"), name }]); else render(); };
         input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); done(true); } else if (ev.key === "Escape") { ev.stopPropagation(); done(false); } };
         input.onblur = () => done(true);
         btn.replaceWith(input); input.focus();
@@ -1031,12 +1191,11 @@ export function initPlaner(ctx) {
     if (bucket) {
       const more = h("button", { type: "button", class: "ib sm", "aria-label": `Spalte ${g.title} bearbeiten`, title: "Spalte bearbeiten", "aria-haspopup": "menu", onclick: () => {
         const i = plan.buckets.findIndex((b) => b.id === bucket.id);
-        const moveTo = (to) => P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, i, to) });
         menu(more, [
           { label: "Umbenennen", icon: "edit", run: () => renameBucket(plan, bucket, head) },
           { label: "Farbe", icon: "flag", run: () => colorBucket(plan, bucket, more) },
-          i > 0 ? { label: "Nach links", icon: "left", run: () => moveTo(i - 1) } : null,
-          i < plan.buckets.length - 1 ? { label: "Nach rechts", icon: "right", run: () => moveTo(i + 1) } : null,
+          i > 0 ? { label: "Nach links", icon: "left", run: () => moveBucket(plan.id, bucket.id, -1) } : null,
+          i < plan.buckets.length - 1 ? { label: "Nach rechts", icon: "right", run: () => moveBucket(plan.id, bucket.id, 1) } : null,
           "sep",
           { label: "Spalte löschen", icon: "trash", kind: "warn", run: () => deleteBucket(plan, bucket) },
         ], { align: "right" });
@@ -1111,7 +1270,7 @@ export function initPlaner(ctx) {
     const done = (save) => {
       if (over) return; over = true;
       const name = input.value.trim();
-      if (save && name && name !== bucket.name) P.savePlan({ ...plan, buckets: plan.buckets.map((x) => (x.id === bucket.id ? { ...x, name } : x)) }); else { input.value = input.defaultValue; render(); }
+      if (save && name && name !== bucket.name) updateBuckets(plan.id, (bs) => bs.map((x) => (x.id === bucket.id ? { ...x, name } : x))); else { input.value = input.defaultValue; render(); }
     };
     input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); done(true); } else if (ev.key === "Escape") { ev.stopPropagation(); done(false); } };
     input.onblur = () => done(true);
@@ -1121,20 +1280,31 @@ export function initPlaner(ctx) {
   function colorBucket(plan, bucket, anchor) {
     popover(anchor, (box, close) => {
       const sw = swatches(k.PLAN_COLORS, bucket.color || "", { none: true });
-      sw.el.addEventListener("change", () => { close(); P.savePlan({ ...plan, buckets: plan.buckets.map((x) => (x.id === bucket.id ? { ...x, color: sw.get() || null } : x)) }); });
+      sw.el.addEventListener("change", () => { close(); updateBuckets(plan.id, (bs) => bs.map((x) => (x.id === bucket.id ? { ...x, color: sw.get() || null } : x))); });
       box.append(h("h3", { text: "Farbe der Spalte" }), h("div", { style: { padding: "4px 8px 8px" } }, sw.el));
     }, { align: "right" });
   }
   async function deleteBucket(plan, bucket) {
     if (plan.buckets.length < 2) { toast("Ein Plan braucht mindestens eine Spalte."); return; }
+    // Karten behalten ihren Stand: Offenes landet nie in „Erledigt“, Erledigtes aus „Erledigt“ kommt zurück in seine alte Spalte
+    const erl = k.doneBucketId(plan);
     const i = plan.buckets.findIndex((b) => b.id === bucket.id);
-    const target = plan.buckets[i === 0 ? 1 : i - 1];
-    const cards = P.cardsOf(plan.id).filter((c) => c.bucket === bucket.id).sort(k.byOrder);
-    const ok = await ask({ title: "Spalte löschen?", text: `„${bucket.name}“ wird gelöscht.${cards.length ? ` ${cards.length === 1 ? "Die eine Karte wandert" : `Die ${cards.length} Karten wandern`} in die Spalte „${target.name}“.` : ""}`, ok: "Löschen", kind: "warn" });
+    const target = [...plan.buckets.slice(0, i).reverse(), ...plan.buckets.slice(i + 1)].find((b) => b.id !== erl);
+    if (!target) { toast("Neben „Erledigt“ braucht ein Plan mindestens eine Spalte für offene Karten."); return; }
+    const cards = P.cardsOf(plan.id).filter((c) => c.bucket === bucket.id).sort(k.byOrder), n = cards.length;
+    const wohin = bucket.id === erl ? `${n === 1 ? "Die eine Karte bleibt erledigt und wandert" : `Die ${n} Karten bleiben erledigt und wandern`} zurück in ${n === 1 ? "ihre alte Spalte" : "ihre alten Spalten"}, sonst nach „${target.name}“.`
+      : `${n === 1 ? "Die eine Karte wandert" : `Die ${n} Karten wandern`} in die Spalte „${target.name}“${cards.some((c) => c.done) ? ", Erledigtes bleibt erledigt" : ""}.`;
+    const ok = await ask({ title: "Spalte löschen?", text: `„${bucket.name}“ wird gelöscht.${n ? " " + wohin : ""}`, ok: "Löschen", kind: "warn" });
     if (!ok) return;
-    let last = P.cardsOf(plan.id).filter((c) => c.bucket === target.id).reduce((m, c) => Math.max(m, c.order), 0);
-    for (const c of cards) { last += k.ORDER_STEP; P.patchCard(c.id, { bucket: target.id, order: last }); }
-    P.savePlan({ ...plan, buckets: plan.buckets.filter((b) => b.id !== bucket.id) });
+    const jetzt = P.plan(plan.id), da = new Set((jetzt?.buckets || []).map((b) => b.id));
+    if (!da.has(bucket.id) || !da.has(target.id)) { toast("Der Plan hat sich inzwischen geändert. Bitte noch einmal."); return; }
+    P.withUndo(`Spalte „${bucket.name}“ gelöscht`, () => {
+      for (const c of P.cardsOf(plan.id).filter((x) => x.bucket === bucket.id).sort(k.byOrder)) {
+        const to = bucket.id === erl && c.fromBucket !== erl && da.has(c.fromBucket) ? c.fromBucket : target.id;
+        P.patchCard(c.id, { bucket: to, progress: c.progress, fromBucket: null, order: P.cardsOf(plan.id).filter((x) => x.bucket === to).reduce((m, x) => Math.max(m, x.order), 0) + k.ORDER_STEP });
+      }
+      updateBuckets(plan.id, (bs) => bs.filter((b) => b.id !== bucket.id));
+    }, () => updateBuckets(plan.id, (bs) => (bs.some((b) => b.id === bucket.id) ? bs : [...bs.slice(0, i), bucket, ...bs.slice(i)])));
   }
 
   // Ziehen: Karten zwischen und in Spalten, Spalten am Kopf
@@ -1186,7 +1356,7 @@ export function initPlaner(ctx) {
       const col = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-tcol]");
       if (!col || !body.contains(col) || col.dataset.tcol === d.from) { d.target = null; return; }
       const wk = col.dataset.tcol.startsWith("d:") ? col.dataset.tcol.slice(2) : null;
-      const ok = wk ? !!zb.weekDrop(wk, S.today) : !!zb.dropDue(col.dataset.tcol, S.today);
+      const ok = wk ? !!zb.weekDrop(wk, P.heute()) : !!zb.dropDue(col.dataset.tcol, S.today);
       col.classList.add(ok ? "dropcol" : "nodrop");
       d.target = { key: col.dataset.tcol };
       return;
@@ -1232,7 +1402,7 @@ export function initPlaner(ctx) {
     if (d.kind === "tcard") { if (!cancel) { if (!d.moved) P.openCard(d.id); else if (d.target) (d.target.key.startsWith("d:") ? dropOnWeekDay(d.id, d.target.key.slice(2)) : dropOnDay(d.id, d.target.key)); } }
     else if (!cancel && plan) {
       if (!d.moved) { if (d.kind === "card") P.openCard(d.id); }
-      else if (d.target && d.kind === "col") P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, plan.buckets.findIndex((b) => b.id === d.from), d.target.index) });
+      else if (d.target && d.kind === "col") updateBuckets(plan.id, (bs) => k.moveItem(bs, bs.findIndex((b) => b.id === d.from), d.target.index));
       else if (d.target) dropCard(plan, d);
     }
     T.pending = false;
@@ -1254,12 +1424,12 @@ export function initPlaner(ctx) {
   function dropOnWeekDay(id, key) {
     const card = P.card(id);
     if (!card) return;
-    const patch = zb.weekDrop(key, S.today);
+    const patch = zb.weekDrop(key, P.heute());
     if (!patch) { toast("Auf vergangene Tage lässt sich nichts legen."); return; }
     if (patch.myDay === (card.myDay || null)) return;
     const prev = { myDay: card.myDay || null };
     if (!P.patchCard(id, patch)) return;
-    toast(patch.myDay ? `Geplant für ${patch.myDay === S.today ? "heute" : fmtD(patch.myDay, { weekday: "long", day: "numeric", month: "short" })}` : "Tag entfernt", () => P.patchCard(id, prev));
+    toast(patch.myDay ? `Geplant für ${patch.myDay === P.heute() ? "heute" : fmtD(patch.myDay, { weekday: "long", day: "numeric", month: "short" })}` : "Tag entfernt", () => P.patchCard(id, prev));
   }
   function dropCard(plan, d) {
     const card = P.card(d.id);
@@ -1341,12 +1511,12 @@ export function initPlaner(ctx) {
   // ---------- Befehlszeile (Strg+K) und Rechtsklick-Menüs, Schnittstelle in src/befehle/ ----------
   const nextMonday = () => z.addDays(S.today, 7 - z.weekday(S.today));
   /** Freie Lücke heute oder morgen suchen und dort blocken. */
-  async function blockSoon(card) {
+  P.blockSoon = async (card) => {
     const dur = p.planDur(card, P.settings().defDur, P.settings().buffer) / 6e4;
     const at = await P.suggestSlot(card, dur).catch(() => null);
     if (at == null) { toast("Heute und morgen ist keine Lücke frei."); return; }
-    P.createBlock(card, at, dur);
-  }
+    await P.createBlock(P.card(card.id) || card, at, dur);
+  };
   function cardMenu(id) {
     const c = P.card(id);
     if (!c) return null;
@@ -1355,37 +1525,45 @@ export function initPlaner(ctx) {
     return [
       { titel: "Öffnen", symbol: "bearbeiten", kuerzel: "Enter", ausfuehren: () => P.openCard(c.id) },
       { titel: c.done ? "Wieder öffnen" : "Erledigt", symbol: "erledigt", ausfuehren: () => P.toggleDone(c) },
-      { titel: "Zeit im Kalender blocken", symbol: "uhr", deaktiviert: c.done || !S.mcp, ausfuehren: () => blockSoon(c) },
-      { titel: c.myDay === S.today ? "Aus Mein Tag nehmen" : "Zu Mein Tag", symbol: "stern", ausfuehren: set({ myDay: c.myDay === S.today ? null : S.today }) },
+      { titel: "Zeit im Kalender blocken", symbol: "uhr", deaktiviert: c.done || !S.mcp, ausfuehren: () => P.blockSoon(c) },
+      { titel: c.myDay === P.heute() ? "Aus Mein Tag nehmen" : "Zu Mein Tag", symbol: "stern", ausfuehren: () => P.patchCard(c.id, { myDay: P.card(c.id)?.myDay === P.heute() ? null : P.heute() }) },
       { titel: "Fälligkeit", symbol: "kalender", untermenue: [["Heute", S.today], ["Morgen", z.addDays(S.today, 1)], ["Nächste Woche", nextMonday()]]
         .map(([n, d]) => ({ titel: n, haken: c.due === d, ausfuehren: set({ due: d }) })).concat(["-", { titel: "Ohne Datum", deaktiviert: !c.due, ausfuehren: set({ due: null }) }]) },
       { titel: "Priorität", symbol: "flagge", untermenue: k.PRIO_ORDER.map((v) => ({ titel: k.PRIOS[v], haken: c.prio === v, ausfuehren: set({ prio: v }) })) },
-      { titel: "Fortschritt", symbol: "erledigt", untermenue: k.PROGRESS.map((n, i) => ({ titel: n, haken: c.progress === i, ausfuehren: set({ progress: i }) })) },
+      { titel: "Fortschritt", symbol: "erledigt", untermenue: k.PROGRESS.map((n, i) => ({ titel: n, haken: c.progress === i, ausfuehren: () => { if (P.card(c.id)?.progress !== i) P.setProgress(c.id, i); } })) },
       { titel: "In Spalte verschieben", symbol: "verschieben", deaktiviert: !plan, untermenue: () => (plan?.buckets || []).map((b) => ({ titel: b.name, haken: c.bucket === b.id,
         ausfuehren: () => P.patchCard(c.id, { bucket: b.id, order: P.cardsOf(plan.id).filter((x) => x.bucket === b.id).reduce((m, x) => Math.max(m, x.order), 0) + k.ORDER_STEP }) })) },
       { titel: "In Plan verschieben", symbol: "planer", untermenue: () => P.plans().map((pl) => ({ titel: pl.name, haken: c.plan === pl.id, deaktiviert: !pl.buckets.length,
-        ausfuehren: () => { if (pl.id !== c.plan) P.patchCard(c.id, { plan: pl.id, bucket: pl.buckets[0].id, labels: [] }); } })) },
-      { titel: "Als Ziel des Plans", symbol: "flagge", deaktiviert: !plan || k.isGoalCard(c, plan), ausfuehren: () => P.savePlan({ ...plan, goal: { ...(plan.goal || {}), cardId: c.id } }) },
-      { titel: "Kopie anlegen", symbol: "kopieren", ausfuehren: () => { const n = P.createCard({ ...c, title: c.title + " (Kopie)" }); if (n) P.patchCard(n.id, { checklist: c.checklist.map((x) => ({ ...x, id: p.newId(), done: false })), labels: c.labels, links: c.links, showChecklist: c.showChecklist }); } },
+        ausfuehren: () => P.moveToPlan(c.id, pl.id) })) },
+      { titel: "Als Ziel des Plans", symbol: "flagge", deaktiviert: !plan || k.isGoalCard(c, plan), ausfuehren: () => P.updatePlan(plan.id, (pl) => ({ goal: { ...(pl.goal || {}), cardId: c.id } })) },
+      { titel: "Kopie anlegen", symbol: "kopieren", ausfuehren: () => { if (P.copyCard(c.id)) toast("Kopie angelegt"); } },
       ...(c.discarded && k.isEmptyCard(c) ? [] : ["-"]),
       ...(c.discarded ? [] : [{ titel: "Verwerfen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.discardCard(c) }]),
       ...(k.isEmptyCard(c) ? [{ titel: "Löschen", symbol: "loeschen", gefahr: true, ausfuehren: () => P.deleteCard(c) }] : []),
     ];
+  }
+  /** Alle offenen Karten einer Spalte abhaken: erst nach Rückfrage, mit einem gemeinsamen Rückgängig. */
+  async function allDone(planId, b) {
+    const offen = () => P.cardsOf(planId).filter((c) => c.bucket === b.id && !c.done && !k.isGoalCard(c, P.plan(planId)));
+    const n = offen().length, wort = (x) => (x === 1 ? "Eine Karte" : `${x} Karten`);
+    if (!n || !(await ask({ title: "Alle Karten erledigt?", text: `${wort(n)} in „${b.name}“ ${n === 1 ? "wird" : "werden"} als erledigt markiert${T.filter.q || k.filterCount(T.filter) ? ", auch die gerade ausgefilterten" : ""}.`, ok: "Alle erledigt" }))) return;
+    let fertig = 0;
+    P.withUndo(() => `${wort(fertig)} erledigt`, () => { for (const c of offen()) if (P.patchCard(c.id, { progress: 2 })) fertig++; });
   }
   function bucketMenu(colEl) {
     const plan = P.plan(T.route.id);
     const b = plan?.buckets.find((x) => x.id === colEl.dataset.g);
     if (!plan || !b || T.group !== "bucket") return null;
     const i = plan.buckets.indexOf(b);
-    const open = P.cardsOf(plan.id).filter((c) => c.bucket === b.id && !c.done);
+    const open = P.cardsOf(plan.id).filter((c) => c.bucket === b.id && !c.done && !k.isGoalCard(c, plan));
     const head = colEl.querySelector(".bcol-head");
     return [
       { titel: "Karte hinzufügen", symbol: "plus", ausfuehren: () => colEl.querySelector(".bcol-add input")?.focus() },
       { titel: "Umbenennen", symbol: "bearbeiten", ausfuehren: () => renameBucket(plan, b, head) },
       { titel: "Farbe", symbol: "farbe", ausfuehren: () => colorBucket(plan, b, head) },
-      { titel: "Nach links", symbol: "navigation", deaktiviert: i === 0, ausfuehren: () => P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, i, i - 1) }) },
-      { titel: "Nach rechts", symbol: "navigation", deaktiviert: i === plan.buckets.length - 1, ausfuehren: () => P.savePlan({ ...plan, buckets: k.moveItem(plan.buckets, i, i + 1) }) },
-      { titel: "Alle Karten erledigt", symbol: "erledigt", deaktiviert: !open.length, ausfuehren: () => { for (const c of open) P.patchCard(c.id, { progress: 2 }); toast(`${open.length === 1 ? "Eine Karte" : open.length + " Karten"} erledigt`); } },
+      { titel: "Nach links", symbol: "navigation", deaktiviert: i === 0, ausfuehren: () => moveBucket(plan.id, b.id, -1) },
+      { titel: "Nach rechts", symbol: "navigation", deaktiviert: i === plan.buckets.length - 1, ausfuehren: () => moveBucket(plan.id, b.id, 1) },
+      { titel: "Alle Karten erledigt", symbol: "erledigt", deaktiviert: !open.length, ausfuehren: () => allDone(plan.id, b) },
       "-",
       { titel: "Spalte löschen", symbol: "loeschen", gefahr: true, deaktiviert: plan.buckets.length < 2, ausfuehren: () => deleteBucket(plan, b) },
     ];
