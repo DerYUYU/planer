@@ -79,6 +79,8 @@ export function gapLabel(min) {
  * wenn ihr Block gerade läuft, sonst „laeuft“), dann die Karte, deren Block gerade läuft (kind „jetzt“,
  * untilMs = Blockende), dann die Fokus-Reihenfolge („next“). Ohne heutigen Tag
  * nur die Blöcke des Tages nach Beginn und danach die Reihenfolge, alles als „first“ (Als Erstes).
+ * Liegt der Block einer Karte erst später, kommt sie nicht vor einer Karte mit früherem Block („Als Nächstes“ nennt immer
+ * den frühesten); Karten ohne Block behalten ihren Platz.
  * blocks: [{id, startMs, endMs, done}] (Kartenblöcke des Tages); isOpen(id) filtert erledigte Karten. Jede Karte einmal.
  */
 export function heroQueue({ blocks = [], runningId = null, queueIds = [], nowMs, isToday = true, isOpen = () => true }) {
@@ -91,7 +93,10 @@ export function heroQueue({ blocks = [], runningId = null, queueIds = [], nowMs,
     add(runningId, mine ? "jetzt" : "laeuft", mine ? mine.endMs : null, true);
     for (const b of live) add(b.id, "jetzt", b.endMs);
   } else for (const b of bl) add(b.id, "first");
-  for (const id of queueIds) add(id, isToday ? "next" : "first");
+  const spaeter = new Map(); // Karte → Beginn ihres nächsten Blocks, solange keiner läuft
+  for (const b of bl) if (b.startMs > nowMs && !spaeter.has(b.id)) spaeter.set(b.id, b.startMs);
+  const nachZeit = queueIds.filter((id) => spaeter.has(id)).sort((a, b) => spaeter.get(a) - spaeter.get(b));
+  for (const id of queueIds.map((x) => (spaeter.has(x) ? nachZeit.shift() : x))) add(id, isToday ? "next" : "first");
   return out;
 }
 

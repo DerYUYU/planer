@@ -33,7 +33,7 @@ export function initViews(P) {
         h("td", { class: k.isLate(c, S.today) ? "late" : "" }, h("input", { type: "date", value: c.due || "", "aria-label": "Fällig", data: { fk: fk("d") }, onchange: (ev) => set({ due: ev.target.value || null }) })),
         h("td", { class: "c-lab" }, labelCell(plan, c)),
         h("td", { class: "c-num", text: c.checklist.length ? `${k.checkCount(c)[0]}/${c.checklist.length}` : "" }),
-        h("td", { class: "c-open" }, h("button", { type: "button", class: "ib sm", "aria-label": `Karte ${c.title} öffnen`, title: "Öffnen", onclick: () => P.openCard(c.id) }, ico("open", 16))));
+        h("td", { class: "c-open" }, P.timerBtn(c), h("button", { type: "button", class: "ib sm", "aria-label": `Karte ${c.title} öffnen`, title: "Öffnen", onclick: () => P.openCard(c.id) }, ico("open", 16))));
     });
     const add = h("input", { type: "text", id: "grid-add", maxlength: "500", placeholder: "Karte hinzufügen", "aria-label": "Karte hinzufügen", data: { fk: "grid-add" },
       onkeydown: (ev) => {

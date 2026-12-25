@@ -140,7 +140,7 @@ export function initMine(P) {
       .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0);
     const freeMin = keys.reduce((sum, key) => sum + dayFree(key), 0);
     const maxDay = st.autoMax || k.AUTO_MAX;
-    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay, ...p.AUTO,
+    const res = p.planDays({ dayKeys: keys, nowMs: Date.now(), busy, tasks: cards, blocks: p.busyFrom(r.events.filter((e) => !movable.has(e.id) && p.taskIdOf(e.raw))), workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: st.buffer, frames: P.frames(), pause: st.pause || 0, split: !!st.split, minChunk: 30, needDur: true, maxDay, ...p.AUTO,
       tier: (t, key) => k.planTier(t, P.plans(), key) }); // Wichtigste, dann Zielarbeit-Pläne in Rangfolge
     const cap = capKeys.length ? { ...k.weekCapacity({ freeByDay: capKeys.map(dayFree), maxDay, plans: P.plans(), cards: P.cards(), dayKey: rg.from, ...P.wocheOpt() }), from: capKeys[0], days: capKeys.length } : null;
     T.dayPlan = { keys, plan: res.plan, rest: res.rest, noDur: res.noDur, at: Date.now(), replan: !!replan, range: rg, pool: cards.filter((c) => !c.blocked).length, freeMin, cap };

@@ -163,8 +163,22 @@ function banner(text, bad, action) {
 
 // Meldung unten: als Popover, damit sie auch über offenen Fenstern liegt
 let toastTimer = 0;
+const toastEl = $("toast");
+/** Meldung über einem offenen Fenster: Alles außerhalb ist dort gesperrt, darum wandert sie hinein (und beim Schließen zurück). */
+function toastOrt() {
+  const d = [...document.querySelectorAll("dialog:modal")].at(-1), ort = d || document.body;
+  if (toastEl.parentNode === ort) return;
+  ort.append(toastEl);
+  d?.addEventListener("close", () => {
+    if (toastEl.parentNode !== d) return;
+    const offen = !!toastTimer;
+    document.body.append(toastEl);
+    if (offen) try { toastEl.showPopover(); } catch { toastEl.hidden = false; }
+  }, { once: true });
+}
 function toast(text, undo) {
-  const t = $("toast"), u = $("t-undo");
+  toastOrt();
+  const t = toastEl, u = $("t-undo");
   $("t-text").textContent = text;
   u.hidden = !undo;
   u.onclick = () => { hideToast(); undo?.(); };
@@ -172,7 +186,7 @@ function toast(text, undo) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hideToast, undo ? 10000 : 5000);
 }
-function hideToast() { const t = $("toast"); try { t.hidePopover(); } catch { t.hidden = true; } }
+function hideToast() { const t = toastEl; clearTimeout(toastTimer); toastTimer = 0; try { t.hidePopover(); } catch { t.hidden = true; } }
 
 // ---------- Verbindung und Daten ----------
 let stopped = false;
@@ -535,6 +549,16 @@ function paintEv(n, e) {
   n.title = (e.title || "(Ohne Titel)") + ", " + calName(e.calId);
 }
 /** Fälligkeitsmarke einer Karte im Kalender. */
+/** Kleines rundes Häkchen für eine erledigte Karte (Tag, Woche, Monat); Klick öffnet die Karte. */
+function doneMark(m) {
+  const d = el("div", "donemark");
+  d.style.setProperty("--c", m.color);
+  d.title = `${m.title}, erledigt ${z.hhmm(m.ms)} (Klick öffnet die Karte)`;
+  d.dataset.id = m.id;
+  d.onclick = (ev) => { ev.stopPropagation(); setArea("planer"); planer?.showCard(m.id); };
+  d.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/></svg>';
+  return d;
+}
 function dueChip(c, cls) {
   const n = el("button", "chip due" + (c.late ? " late" : "") + (cls ? " " + cls : ""), c.title);
   n.type = "button";
@@ -696,14 +720,9 @@ function renderWeek(v, days) {
       col.append(pv);
     }
     for (const m of planer?.doneMarks?.(k, PXMIN) || []) {
-      const d = el("div", "donemark");
+      const d = doneMark(m);
       d.style.top = `${z.wallMinutes(m.ms) * PXMIN - 7}px`;
       d.style.right = `${3 + m.lane * 14}px`;
-      d.style.setProperty("--c", m.color);
-      d.title = `${m.title}, erledigt ${z.hhmm(m.ms)} (Klick öffnet die Karte)`;
-      d.dataset.id = m.id;
-      d.onclick = (ev) => { ev.stopPropagation(); setArea("planer"); planer?.showCard(m.id); };
-      d.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/></svg>';
       col.append(d);
     }
     for (const x of LB?.get(k).entries || []) {
@@ -768,6 +787,14 @@ function renderMonth(v, from) {
     d.setAttribute("aria-label", fmtD(k, { weekday: "long", day: "numeric", month: "long" }) + ", Tagesansicht");
     c.append(d);
     if (i % 7 === 0) c.append(el("span", "mkw", "KW " + z.isoWeek(k)));
+    // Erledigtes oben rechts im Tag: bis zu drei Häkchen, dahinter die Anzahl der übrigen
+    const fertig = planer?.doneMarks?.(k) || [];
+    if (fertig.length) {
+      const box = el("div", "mdone");
+      box.append(...fertig.slice(0, fertig.length > 3 ? 2 : 3).map(doneMark));
+      if (fertig.length > 3) { const r = el("span", null, `+${fertig.length - 2}`); r.title = fertig.slice(2).map((m) => m.title).join("\n"); box.append(r); }
+      c.append(box);
+    }
     grid.append(c);
   }
   mo.append(head, grid);
@@ -1580,7 +1607,8 @@ function renderAgenda(v, from, days) {
     const list = events.filter((e) => (e.allDay ? z.diffDays(e.startKey, k) >= 0 && z.diffDays(k, e.endKey) > 0 : e.startMs < b && e.endMs > a))
       .sort((x, y) => (y.allDay - x.allDay) || x.startMs - y.startMs || String(x.title).localeCompare(String(y.title)));
     const dd = due.filter((c) => c.due === k);
-    if (!list.length && !dd.length && k !== S.today) continue;
+    const fertig = planer?.doneMarks?.(k) || [];
+    if (!list.length && !dd.length && !fertig.length && k !== S.today) continue;
     any = true;
     const day = el("section", "ag-day" + (k === S.today ? " today" : ""));
     const h = el("h3");
@@ -1588,7 +1616,7 @@ function renderAgenda(v, from, days) {
     if (k === S.today) h.append(el("span", "tag", "Heute"));
     if (z.isoWeek(k) !== lastWeek) { lastWeek = z.isoWeek(k); h.append(el("span", "kwtag", "KW " + lastWeek)); }
     day.append(h);
-    if (!list.length && !dd.length) day.append(el("p", "ag-none", "Keine Termine"));
+    if (!list.length && !dd.length && !fertig.length) day.append(el("p", "ag-none", "Keine Termine"));
     for (const c of dd) {
       const r = el("button", "ag-row due" + (c.late ? " late" : ""));
       r.type = "button"; r.dataset.card = c.id;
@@ -1602,6 +1630,14 @@ function renderAgenda(v, from, days) {
       paintEv(r, e);
       const when = e.allDay ? "ganztags" : `${z.diffDays(k, z.dayKey(e.startMs)) < 0 ? "ab Vortag" : z.hhmm(e.startMs)} – ${z.diffDays(k, z.dayKey(e.endMs - 1)) > 0 ? "Folgetag" : z.hhmm(e.endMs)}`;
       r.append(el("span", "ag-time", when), el("span", "dot"), el("span", "ag-title", e.title || "(Ohne Titel)"), el("span", "ag-cal", calName(e.calId)));
+      day.append(r);
+    }
+    for (const m of fertig) {
+      const r = el("button", "ag-row due fertig");
+      r.type = "button"; r.dataset.card = m.id;
+      r.style.setProperty("--c", m.color);
+      const h2 = doneMark(m); h2.onclick = null; h2.title = "";
+      r.append(el("span", "ag-time", `erledigt ${z.hhmm(m.ms)}`), h2, el("span", "ag-title", m.title), el("span", "ag-cal", m.plan));
       day.append(r);
     }
     box.append(day);

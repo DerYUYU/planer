@@ -1640,7 +1640,7 @@ export function initPlaner(ctx) {
   return {
     frameWindows: (dayKey) => p.frameWindows(P.frames(), dayKey).map((w) => { const f = P.frames().find((x) => x.id === w.id); return { ...w, name: String(f?.name ?? ""), color: P.fColor(f?.color) }; }),
     /** Erledigt-Häkchen für die Tagesspalte (nur Anzeige): [{id, title, ms, color, lane}], zeitlich aufsteigend. */
-    doneMarks: (dayKey, pxMin = 1) => { const m = k.doneOnDay(P.cards(), dayKey).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", ms: c.doneAt, color: P.plan(c.plan)?.color || "var(--acc)" })); const l = k.markLanes(m.map((x) => z.wallMinutes(x.ms) * pxMin), 14); return m.map((x, i) => ({ ...x, lane: l[i] })); },
+    doneMarks: (dayKey, pxMin = 1) => { const m = k.doneOnDay(P.cards(), dayKey).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", plan: P.plan(c.plan)?.name || "", ms: c.doneAt, color: P.plan(c.plan)?.color || "var(--acc)" })); const l = k.markLanes(m.map((x) => z.wallMinutes(x.ms) * pxMin), 14); return m.map((x, i) => ({ ...x, lane: l[i] })); },
     /** Logbuch-Ebene: erfasste Läufe des Tages [{id, title, startMs, endMs, running, color, plan}] und Tagessumme in Minuten. */
     logDay: (dayKey, now = Date.now()) => {
       const entries = lb.calendarEntries(P.cards(), { dayStartMs: z.wallToMs(dayKey, 0), dayEndMs: z.wallToMs(z.addDays(dayKey, 1), 0), now })
