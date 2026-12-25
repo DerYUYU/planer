@@ -30,6 +30,7 @@ const toMin = (ms) => Math.round(ms / MIN);
  *   plans:  [{id, min, avg4, done}] nur Pläne mit Zeit, Schnitt oder Erledigtem, nach Minuten absteigend
  *   total, avg4 (Schnitt der vier Wochen davor, ganze Minuten), activeMin, activeShare (0 bis 1)
  *   blocks: [{id, title, plan, startMs, endMs, state}] mit state "ja" | "teil" | "nein" | "offen"
+ *   doneCards: [{id, title, plan, doneAt}] erledigte Karten der Woche, neueste zuerst; doneAvg4: Schnitt der vier Wochen davor
  *   kept, missed: Anzahl Blöcke "ja" bzw. "nein"/"teil" (nur vergangene zählen)
  */
 export function weekReview(cards, plans, { week, now, activeIds = [], dayStart = 0 }) {
@@ -54,6 +55,10 @@ export function weekReview(cards, plans, { week, now, activeIds = [], dayStart =
   const done = new Map();
   for (const c of xs) if (c.done && !c.discarded && Number.isFinite(c.doneAt) && c.doneAt >= from && c.doneAt < to) done.set(known(c.plan), (done.get(known(c.plan)) || 0) + 1);
 
+  const fertig = xs.filter((c) => c.done && !c.discarded && Number.isFinite(c.doneAt));
+  const doneCards = fertig.filter((c) => c.doneAt >= from && c.doneAt < to).sort((a, b) => b.doneAt - a.doneAt).map((c) => ({ id: c.id, title: String(c.title || "(Ohne Titel)"), plan: known(c.plan), doneAt: c.doneAt }));
+  const doneAvg4 = fertig.filter((c) => c.doneAt >= ms(z.addDays(week, -28)) && c.doneAt < from).length / 4;
+
   const ids = new Set([...cur.keys(), ...prev.keys(), ...done.keys()]);
   const rows = [...ids].map((id) => ({ id, min: toMin(cur.get(id) || 0), avg4: toMin((prev.get(id) || 0) / 4), done: done.get(id) || 0 }))
     .filter((r) => r.min > 0 || r.avg4 > 0 || r.done > 0)
@@ -65,8 +70,7 @@ export function weekReview(cards, plans, { week, now, activeIds = [], dayStart =
   const avg4 = toMin([...prev.values()].reduce((s, v) => s + v, 0) / 4);
 
   const blocks = [];
-  for (const c of xs) {
-    const b = c.block;
+  for (const c of xs) for (const b of [c.block, ...(Array.isArray(c.parts) ? c.parts : [])]) { // auch Teile einer geteilten Karte
     if (!b || !Number.isFinite(b.startMs) || !Number.isFinite(b.endMs) || b.endMs <= b.startMs || b.startMs >= to || b.endMs <= from) continue;
     const blk = { startMs: b.startMs, endMs: b.endMs };
     const state = lb.blockState(blk, lb.calendarEntries([c], { dayStartMs: b.startMs, dayEndMs: b.endMs, now }), now);
@@ -76,7 +80,22 @@ export function weekReview(cards, plans, { week, now, activeIds = [], dayStart =
   const kept = blocks.filter((b) => b.state === "ja").length;
   const missed = blocks.filter((b) => b.state === "nein" || b.state === "teil").length;
 
-  return { week, days, plans: rows, total, avg4, activeMin, activeShare: total ? activeMin / total : 0, blocks, kept, missed };
+  return { week, days, plans: rows, total, avg4, activeMin, activeShare: total ? activeMin / total : 0, blocks, kept, missed, doneCards, doneAvg4 };
+}
+
+/**
+ * Jahres-Heatmap: erledigte Karten je Tag der letzten 53 Wochen bis zur laufenden.
+ * Ergebnis {weeks: [{week, days: [{key, n, stufe}]}], total, tage, max}; stufe 0 bis 4, Tage nach heute n = null.
+ * tage: Tage mit mindestens einer erledigten Karte.
+ */
+export function yearHeat(cards, { heute, dayStart = 0, wochen = 53 }) {
+  const zahl = new Map();
+  for (const c of Array.isArray(cards) ? cards : []) if (c?.done && !c.discarded && Number.isFinite(c.doneAt)) { const key = z.planDayKey(c.doneAt, dayStart); zahl.set(key, (zahl.get(key) || 0) + 1); }
+  const ab = z.addDays(z.weekStart(heute), -7 * (wochen - 1));
+  const alle = Array.from({ length: wochen * 7 }, (_, i) => { const key = z.addDays(ab, i); return { key, n: key > heute ? null : zahl.get(key) || 0 }; });
+  const max = Math.max(0, ...alle.map((d) => d.n || 0));
+  for (const d of alle) d.stufe = d.n ? Math.min(4, Math.ceil((d.n / Math.max(4, max)) * 4)) : 0; // unter vier am Tag zählt jede Karte eine Stufe
+  return { weeks: Array.from({ length: wochen }, (_, i) => ({ week: alle[i * 7].key, days: alle.slice(i * 7, i * 7 + 7) })), total: alle.reduce((s, d) => s + (d.n || 0), 0), tage: alle.filter((d) => d.n).length, max };
 }
 
 /** Stunden kurz für Achsen und Zahlen: 0 → „0“, 90 → „1,5“, 45 → „0,8“. */
@@ -123,7 +142,8 @@ export function initReview(P) {
       stat("rb-total", hours(r.total) + " Std.", "erfasst", r.avg4 || r.total ? `${diff >= 0 ? "+" : "−"}${hours(Math.abs(diff))} Std. zum Vier-Wochen-Schnitt` : ""),
       stat("rb-avg", hours(r.avg4) + " Std.", "Schnitt der vier Wochen davor"),
       stat("rb-active", r.total ? Math.round(r.activeShare * 100) + " %" : "–", "in aktiven Plänen", r.total ? `${hours(r.activeMin)} von ${hours(r.total)} Std.` : ""),
-      stat("rb-blocks", pastBlocks ? `${r.kept} von ${pastBlocks}` : "–", "Zeitblöcke eingehalten", r.blocks.length - pastBlocks ? `${r.blocks.length - pastBlocks} stehen noch an` : "")));
+      stat("rb-blocks", pastBlocks ? `${r.kept} von ${pastBlocks}` : "–", "Zeitblöcke eingehalten", r.blocks.length - pastBlocks ? `${r.blocks.length - pastBlocks} stehen noch an` : ""),
+      stat("rb-done", String(r.doneCards.length), r.doneCards.length === 1 ? "Karte erledigt" : "Karten erledigt", r.doneAvg4 || r.doneCards.length ? `Schnitt der vier Wochen davor: ${String(Math.round(r.doneAvg4 * 10) / 10).replace(".", ",")}` : "")));
 
     // Balken je Tag, gestapelt nach Plan; die gestrichelte Linie ist der Tagesschnitt der vier Wochen davor
     const perDay = r.avg4 / 7;
@@ -166,6 +186,30 @@ export function initReview(P) {
           h("span", { class: "rb-st " + cls, text: txt }));
       }))
         : h("p", { class: "m-empty", text: "Keine Zeitblöcke in dieser Woche." })));
+
+    // Erledigte Karten der Woche
+    if (r.doneCards.length) {
+      const MAX = 8, alle = T.rueck.alle === r.week;
+      box.append(h("section", { class: "rb-card" }, h("h3", { text: "Erledigt" }),
+        h("ul", { class: "rb-blocks", id: "rb-donelist" }, r.doneCards.slice(0, alle ? undefined : MAX).map((c) => h("li", { data: { card: c.id } },
+          h("span", { class: "rb-when", text: `${fmtD(zz.dayKey(c.doneAt), { weekday: "short", day: "numeric", month: "numeric" })} ${zz.hhmm(c.doneAt)}` }),
+          h("i", { class: "pdot", style: { "--c": color(c.plan) } }), h("button", { type: "button", class: "linkbtn rb-t", title: "Karte öffnen", onclick: () => P.openCard(c.id), text: c.title }), h("span", { class: "rb-st", text: name(c.plan) })))),
+        r.doneCards.length > MAX ? h("button", { type: "button", class: "btn sm", id: "rb-done-alle", "aria-expanded": String(alle), onclick: () => { T.rueck.alle = alle ? null : r.week; P.renderBody(); } }, alle ? "Weniger zeigen" : `Alle ${r.doneCards.length} zeigen`) : null));
+    }
+
+    // Jahr: jede Spalte eine Woche, Klick öffnet sie
+    const jahr = yearHeat(P.cards(), { heute: heute(), dayStart: P.settings().dayStart || 0 });
+    let monat = "";
+    box.append(h("section", { class: "rb-card rb-jahr" }, h("h3", {}, "Das Jahr", h("small", { text: `${jahr.total} ${jahr.total === 1 ? "Karte" : "Karten"} erledigt, an ${jahr.tage} ${jahr.tage === 1 ? "Tag" : "Tagen"}` })),
+      h("div", { class: "rb-heat", id: "rb-heat", role: "group", "aria-label": "Erledigte Karten je Tag, eine Spalte je Woche", data: { sk: "rb-heat" } },
+        jahr.weeks.map((w, i) => {
+          const m = fmtD(w.week, { month: "short" }), neu = m !== monat && i < jahr.weeks.length - 2; if (m !== monat) monat = m;
+          const n = w.days.reduce((s, d) => s + (d.n || 0), 0);
+          return h("button", { type: "button", class: "rb-w" + (w.week === r.week ? " on" : ""), data: { w: w.week }, "aria-label": `KW ${zz.isoWeek(w.week)}, ab ${fmtD(w.week, { day: "numeric", month: "long", year: "numeric" })}: ${n} erledigt`, "aria-pressed": String(w.week === r.week),
+            onclick: () => { T.rueck.week = w.week === zz.weekStart(heute()) ? null : w.week; P.top().dataset.sig = ""; P.render(); } },
+          h("span", { class: "rb-m", text: neu ? m : "" }), w.days.map((d) => h("i", { class: d.n == null ? "leer" : "s" + d.stufe, title: d.n == null ? null : `${fmtD(d.key, { weekday: "short", day: "numeric", month: "long" })}: ${d.n} erledigt` })));
+        })),
+      h("p", { class: "rb-leg", "aria-hidden": "true" }, "weniger ", [0, 1, 2, 3, 4].map((s) => h("i", { class: "s" + s })), " mehr")));
     body.append(box);
   };
 }

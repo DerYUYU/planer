@@ -44,7 +44,7 @@ if (typeof pref.mailKi !== "boolean" && !pref.mailKiOffen) {
   if (typeof alt === "boolean") pref.mailKi = alt; else if (neu) pref.mailKiOffen = true; else pref.mailKi = true;
 }
 const VIEWS = /^(tag|woche|monat|agenda|t[2-9])$/;
-const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup", "chips", "uiSize", "mailKi"];
+const UI_KEYS = ["theme", "accent", "view", "ndays", "hidden", "colors", "weekends", "showDeclined", "showDue", "logbuch", "sets", "navSmall", "winFull", "planGroup", "chips", "uiSize", "mailKi", "arbeitAus", "morgen", "erinnern"];
 // gehören zum Gerät (Ansicht, Größe, Fenster) und bleiben im Browser; die übrigen gleichen die Geräte ab
 const DEVICE_KEYS = new Set(["view", "ndays", "navSmall", "winFull", "uiSize"]);
 const SYNC_KEYS = UI_KEYS.filter((k) => !DEVICE_KEYS.has(k));
@@ -164,22 +164,22 @@ function banner(text, bad, action) {
 // Meldung unten: als Popover, damit sie auch über offenen Fenstern liegt
 let toastTimer = 0;
 const toastEl = $("toast");
-/** Meldung über einem offenen Fenster: Alles außerhalb ist dort gesperrt, darum wandert sie hinein (und beim Schließen zurück). */
-function toastOrt() {
+/** Kasten über einem offenen Fenster: Alles außerhalb ist dort gesperrt, darum wandert er hinein und beim Schließen zurück. */
+function nachOben(n, offen) {
   const d = [...document.querySelectorAll("dialog:modal")].at(-1), ort = d || document.body;
-  if (toastEl.parentNode === ort) return;
-  ort.append(toastEl);
-  d?.addEventListener("close", () => {
-    if (toastEl.parentNode !== d) return;
-    const offen = !!toastTimer;
-    document.body.append(toastEl);
-    if (offen) try { toastEl.showPopover(); } catch { toastEl.hidden = false; }
-  }, { once: true });
+  if (n.parentNode === ort) return;
+  ort.append(n);
+  if (!d) return;
+  const hin = (wo) => { const zeigen = offen(); wo.append(n); if (zeigen) try { n.showPopover(); } catch { n.hidden = false; } };
+  // Fenster zeichnen sich neu und leeren sich dabei: dann gleich wieder hinein
+  const wache = new MutationObserver(() => { if (!n.parentNode && n === toastEl) hin(d); });
+  wache.observe(d, { childList: true });
+  d.addEventListener("close", () => { wache.disconnect(); if (n.parentNode === d) hin(document.body); }, { once: true });
 }
 function toast(text, undo) {
-  toastOrt();
-  const t = toastEl, u = $("t-undo");
-  $("t-text").textContent = text;
+  nachOben(toastEl, () => !!toastTimer);
+  const t = toastEl, u = t.querySelector("#t-undo");
+  t.querySelector("#t-text").textContent = text;
   u.hidden = !undo;
   u.onclick = () => { hideToast(); undo?.(); };
   try { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); } catch { t.hidden = false; }
@@ -288,7 +288,9 @@ const refresh = () => S.mcp?.invalidate(SERVER, "list_events").catch(() => {});
 
 /** Termine eines Zeitraums gezielt laden, unabhängig von der Ansicht (fürs Planen, Befund 5). */
 async function rangeEvents(from, days) {
-  if (!S.mcp) return { events: [], failed: true };
+  // Beim Start ist die Kalenderliste noch unterwegs: darauf warten, sonst sähe der Tag leer aus und würde überplant
+  for (let i = 0; i < 50 && S.mcp && !S.cals.length && S.conn !== "ok" && S.conn !== "err"; i++) await new Promise((r) => setTimeout(r, 200));
+  if (!S.mcp || (!S.cals.length && S.conn !== "ok")) return { events: [], failed: true };
   let failed = false;
   // „Kalenderwochen“ hat nur Ganztagstermine, zeigt die KW selbst und belegt keine Zeit
   const lists = await Promise.all(S.cals.filter((c) => !hidden(c.id) && !isWeekNumCal(c.id)).map(async (c) => {
@@ -397,6 +399,8 @@ function render() {
   for (const b of document.querySelectorAll("#calview .seg button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.view || (b.dataset.v === "x" && /^t\d$/.test(S.view))));
   $("v-x").textContent = `${pref.ndays.slice(1)} Tage`;
   $("b-logbuch").setAttribute("aria-pressed", String(pref.logbuch === true));
+  $("b-arbeit").hidden = !planer?.hatArbeit();
+  $("b-arbeit").setAttribute("aria-pressed", String(!pref.arbeitAus));
   const { from, days } = z.viewRange(S.view, S.anchor);
   const t = $("title");
   t.textContent = ""; t.removeAttribute("title");
@@ -590,10 +594,12 @@ function fitEv(box, h) {
 
 /** Logbuch-Ebene an (nur Tag, mehrere Tage, Woche; braucht den Planer). */
 const logOn = () => pref.logbuch === true && !!planer?.logDay;
+function toggleArbeit() { pref.arbeitAus = !pref.arbeitAus; savePref(); render(); toast(pref.arbeitAus ? "Arbeitszeiten ausgeblendet. Beim Einplanen bleiben sie frei." : "Arbeitszeiten eingeblendet"); }
 function toggleLogbuch() { pref.logbuch = !(pref.logbuch === true); savePref(); render(); toast(pref.logbuch ? "Logbuch eingeblendet" : "Logbuch ausgeblendet"); }
 
 function renderWeek(v, days) {
   const n = days.length;
+  const AZ = pref.arbeitAus ? [] : planer?.arbeitszeiten(days) || [];
   const LB = logOn() ? new Map(days.map((k) => [k, planer.logDay(k)])) : null;
   const wk = el("div", "wk");
   wk.style.setProperty("--n", n);
@@ -706,6 +712,14 @@ function renderWeek(v, days) {
       fr.style.setProperty("--f", w.color);
       fr.append(el("span", null, w.name));
       col.prepend(fr);
+    }
+    for (const x of AZ) {
+      const sg = z.daySegment(x, k);
+      if (!sg) continue;
+      const az = el("div", "arbeit");
+      az.style.top = `${sg.from * PXMIN}px`; az.style.height = `${(sg.to - sg.from) * PXMIN}px`;
+      az.append(el("span", null, `Arbeit ${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`));
+      col.prepend(az);
     }
     for (const x of S.preview || []) {
       const sg = z.daySegment(x, k);
@@ -1780,6 +1794,7 @@ function applyNav() { $("app").classList.toggle("navsmall", !!pref.navSmall); $(
 $("b-fold").onclick = () => { pref.navSmall = !pref.navSmall; savePref(); applyNav(); };
 $("b-settings").onclick = () => planer?.openSettings();
 $("b-logbuch").onclick = () => toggleLogbuch();
+$("b-arbeit").onclick = () => toggleArbeit();
 applyNav();
 
 document.addEventListener("keydown", (ev) => {
@@ -1905,7 +1920,7 @@ function setMailKi(an) { pref.mailKi = an; delete pref.mailKiOffen; savePref(); 
 /** Leerer Browser, Speicher geladen: Wer schon Pläne hat, behält das bisherige Verhalten; für neue Nutzer bleibt es aus. */
 function mailKiKlaeren(bestand) { if (pref.mailKiOffen) setMailKi(typeof pref.mailKi === "boolean" ? pref.mailKi : bestand); }
 const ctx = {
-  setMailKi, mailKiKlaeren, S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
+  setMailKi, mailKiKlaeren, nachOben, S, el, fmtD, toast, $, pref, savePref, uiSnapshot, uiShared, importUi, setArea, schedule, render, writable, editable, get PXMIN() { return PXMIN; }, applyTheme, applyNav, applyUi, anchorTo, evColor, isArea,
   merke: () => merke(), allEvents: () => allEvents(), rangeEvents, lookupEvent, fitWindow, installButton,
   dayEvents: (key) => rangeEvents(key, 1).then((r) => { if (r.failed) throw new Error("teilweise nicht geladen"); return r.events; }),
   isHidden: (calId) => hidden(calId),
@@ -1993,6 +2008,7 @@ function calCommands() {
     { id: "k-weiter", titel: "Weiter", gruppe: "Kalender", kuerzel: "→", symbol: "navigation", sichtbar: inCal(), ausfuehren: () => step(1) },
     { id: "k-neu", titel: "Neuer Termin", gruppe: "Kalender", kuerzel: "N", symbol: "termin", ausfuehren: go(() => $("b-new").click()) },
     { id: "k-datum", titel: "Zu Datum springen", gruppe: "Kalender", symbol: "springen", stichworte: ["gehe zu", "datum"], ausfuehren: () => setTimeout(() => bz?.oeffnen("gehe zu "), 0) },
+    { id: "k-arbeit", titel: "Arbeitszeiten eintragen", gruppe: "Kalender", symbol: "kalender", stichworte: ["schicht", "dienst", "arbeit"], ausfuehren: () => planer?.arbeitBearbeiten(S.view === "monat" ? undefined : z.weekStart(S.anchor)) },
     { id: "k-logbuch", titel: pref.logbuch === true ? "Logbuch ausblenden" : "Logbuch einblenden (erfasste Zeit neben dem Plan)", gruppe: "Kalender", kuerzel: "L", symbol: "kalender", ausfuehren: go(() => toggleLogbuch()) },
     { id: "k-wochenende", titel: pref.weekends === false ? "Wochenenden zeigen" : "Wochenenden ausblenden", gruppe: "Kalender", symbol: "kalender", ausfuehren: go(() => { pref.weekends = pref.weekends === false; savePref(); render(); }) },
     ...S.cals.map((c) => ({ id: "k-cal-" + c.id, titel: `${hidden(c.id) ? "Kalender einblenden" : "Kalender ausblenden"}: ${String(c.summary ?? c.id)}`, gruppe: "Kalender", symbol: "kalender",

@@ -7,6 +7,8 @@ import * as k from "./karten.js";
 import * as zb from "./zeitboard.js";
 import * as pf from "./planfilter.js";
 import * as lb from "./logbuch.js";
+import * as az from "./arbeit.js";
+import { initHinweise } from "./hinweise.js";
 import { navClock } from "./tagstrahl.js";
 import * as L from "./befehle/logik.js";
 import { openStore, gleich } from "./speicher.js";
@@ -122,7 +124,7 @@ export function initPlaner(ctx) {
       if (tSure && mSure) { T.loaded = true; T.sure = true; clearTimeout(timer); timer = 0; if (T.store.kind === "db") T.note = ""; }
       else T.loaded = true;
       render(); ctx.schedule();
-      if (erst && T.sure) { eingangNachholen(); uiUmzug(); kiKlaeren(); }
+      if (erst && T.sure) { eingangNachholen(); uiUmzug(); kiKlaeren(); setTimeout(() => { P.morgenPruefen(); P.erinnern(); }, 600); }
     };
     T.store.onTasks((list, md) => { if (moving) return; rawTasks = list; if (!md?.fromCache) tSure = true; apply(); },
       (e) => { clearTimeout(timer); timer = 0; T.note = "Karten: Speicher nicht erreichbar (" + String(e?.code || "Fehler") + ")."; render(); });
@@ -142,6 +144,10 @@ export function initPlaner(ctx) {
   // ---------- Oberflächen-Einstellungen: eigenes Dokument, nie zusammen mit Plänen ----------
   let uiSure = false, uiDa = null, uiWarte = null, uiUmgezogen = false;
   const kiKlaeren = () => { if (T.sure && uiSure) ctx.mailKiKlaeren(uiDa === true || P.plans().length > 0 || T.cards.size > 0); };
+  // ---------- Arbeitszeiten ----------
+  P.arbeit = () => P.settings().arbeit || null;
+  /** Belegte Zeit für jede Planung: Termine und eingetragene Arbeitszeiten dieser Tage. */
+  P.belegt = (events, keys) => [...p.busyFrom(events), ...az.arbeitszeiten(P.arbeit(), keys)];
   /** Umzug aus dem alten Feld meta.ui: sobald beide Stände bestätigt sind und es das eigene Dokument noch nicht gibt. */
   function uiUmzug() {
     if (uiUmgezogen || !T.sure || !uiSure || uiDa !== false || T.store?.kind !== "db") return;
@@ -643,7 +649,7 @@ export function initPlaner(ctx) {
   P.suggestSlot = async (card, durMin) => {
     const st = P.settings();
     for (const key of [S.today, z.addDays(S.today, 1)]) {
-      const busy = p.busyFrom(await ctx.dayEvents(key));
+      const busy = P.belegt(await ctx.dayEvents(key), [key]);
       const r = p.planDay({ dayKey: key, nowMs: Date.now(), busy, tasks: [{ ...card, durMin: durMin || card.durMin, blocked: false, done: false, due: key, prio: 4 }], workStart: st.workStart, workEnd: st.workEnd, defaultMin: st.defDur, buffer: durMin ? 0 : st.buffer, frames: P.frames() }); // durMin enthält den Aufschlag schon
       if (r.plan.length) return r.plan[0].startMs;
     }
@@ -1590,6 +1596,8 @@ export function initPlaner(ctx) {
       { id: "p-neuplan", titel: "Neuer Plan", gruppe: "Planer", symbol: "plus", ausfuehren: () => { ctx.setArea("planer"); editPlan(null); } },
       { id: "p-planen", titel: "Automatisch einplanen", gruppe: "Planer", kuerzel: "P", symbol: "uhr", stichworte: ["tag planen", "einplanen", "zeitraum"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planDayNow?.(); } },
       { id: "p-planen-heute", titel: "Heute planen", gruppe: "Planer", symbol: "uhr", stichworte: ["einplanen", "automatisch", "tag planen"], ausfuehren: () => { ctx.setArea("planer"); go({ kind: "tag" }); P.planFor?.({ kind: "heute" }, true); } },
+      { id: "p-morgen", titel: "Morgen-Übersicht zeigen", gruppe: "Planer", symbol: "stern", stichworte: ["heute", "überblick"], ausfuehren: () => P.morgenZeigen() },
+      { id: "p-nachziehen", titel: "Verpasste Blöcke nachziehen", gruppe: "Planer", symbol: "uhr", stichworte: ["aufholen", "verschieben", "vergangen"], ausfuehren: () => P.nachziehen() },
       { id: "p-postfach", titel: "Postfach jetzt prüfen", untertitel: "Karten-Aufträge aus Gmail abholen", gruppe: "Planer", symbol: "planer", stichworte: ["gmail", "aufträge", "abholen", "eingang", "mail"], ausfuehren: async () => {
         const st = await P.postfachPruefen();
         if (!st) toast("Das Postfach braucht die Verbindung zu Gmail.");
@@ -1634,13 +1642,17 @@ export function initPlaner(ctx) {
     return c;
   }
 
-  initCard(P); initViews(P); initMine(P); initReview(P); initFocus(P); initSettings(P);
+  initCard(P); initViews(P); initMine(P); initReview(P); initFocus(P); initSettings(P); initHinweise(P);
   start();
   render();
   return {
     frameWindows: (dayKey) => p.frameWindows(P.frames(), dayKey).map((w) => { const f = P.frames().find((x) => x.id === w.id); return { ...w, name: String(f?.name ?? ""), color: P.fColor(f?.color) }; }),
     /** Erledigt-Häkchen für die Tagesspalte (nur Anzeige): [{id, title, ms, color, lane}], zeitlich aufsteigend. */
     doneMarks: (dayKey, pxMin = 1) => { const m = k.doneOnDay(P.cards(), dayKey).map((c) => ({ id: c.id, title: c.title || "(Ohne Titel)", plan: P.plan(c.plan)?.name || "", ms: c.doneAt, color: P.plan(c.plan)?.color || "var(--acc)" })); const l = k.markLanes(m.map((x) => z.wallMinutes(x.ms) * pxMin), 14); return m.map((x, i) => ({ ...x, lane: l[i] })); },
+    hatArbeit: () => az.hatArbeit(P.arbeit()),
+    /** Arbeitszeiten-Ebene: [{dayKey, startMs, endMs}] der gezeigten Tage. */
+    arbeitszeiten: (keys) => az.arbeitszeiten(P.arbeit(), keys),
+    arbeitBearbeiten: (montag) => P.arbeitBearbeiten(montag),
     /** Logbuch-Ebene: erfasste Läufe des Tages [{id, title, startMs, endMs, running, color, plan}] und Tagessumme in Minuten. */
     logDay: (dayKey, now = Date.now()) => {
       const entries = lb.calendarEntries(P.cards(), { dayStartMs: z.wallToMs(dayKey, 0), dayEndMs: z.wallToMs(z.addDays(dayKey, 1), 0), now })

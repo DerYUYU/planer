@@ -67,7 +67,7 @@ async function nochmal(fn) {
   }
 }
 /** Fällt in einem Objekt ein Schlüssel weg? update() mischt Objekte, der alte Schlüssel bliebe dann stehen. */
-const restBleibt = (felder, stand) => Object.entries(felder).some(([x, v]) => objekt(v) && objekt(stand[x]) && Object.keys(stand[x]).some((y) => !(y in v)));
+const restBleibt = (felder, stand) => Object.entries(felder).some(([x, v]) => objekt(v) && objekt(stand[x]) && (Object.keys(stand[x]).some((y) => !(y in v)) || restBleibt(v, stand[x])));
 /**
  * Dokument schreiben: ohne alt ganz, sonst nur die Änderung. Einfache Felder gehen direkt hinaus; Listen mit Kennung
  * (Checkliste, Pläne) brauchen erst den frischen Stand. Fehlt das Dokument im Speicher, entsteht es ganz.

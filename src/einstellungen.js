@@ -2,7 +2,10 @@
 // Planen und Frames liegen im Artefakt-Speicher, die Darstellung zusätzlich im Browser.
 import { UI_SIZES } from "./planfilter.js";
 import { zeitText } from "./postfach.js";
+import * as az from "./arbeit.js";
+import { ERINNERN } from "./hinweise.js";
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const WDL = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 export const KEYS = [
   ["Alt+1 Alt+2 Alt+3", "Kalender, Planer, Mail"], ["G", "Mail und zuletzt genutzter Bereich"], ["B", "Planer und Kalender wechseln"], ["T", "Heute"], ["D W M A", "Tag, Woche, Monat, Agenda"],
   ["X, 2 bis 9", "Mehrere Tage"], ["L", "Logbuch im Kalender ein- und ausblenden"], ["← →", "Zurück, weiter"], ["N", "Neuer Termin, im Planer neue Karte"], ["Q", "Neue Karte"], ["Strg+Umschalt+E", "Einfall in den Eingang (Allgemeine To-dos), jede Zeile eine Karte; in der App auf Wunsch in ganz Windows"],
@@ -12,7 +15,7 @@ export const KEYS = [
 
 export function initSettings(P) {
   const { T, z, k, p, h, select, ask, field, durText, FCOLS, ctx } = P;
-  const { S } = ctx;
+  const { S, fmtD } = ctx;
   let dlg = null;
 
   P.openSettings = (section) => {
@@ -90,6 +93,20 @@ export function initSettings(P) {
       field("Tag beginnt um", select({ id: "st-daystart", onchange: (ev) => save({ dayStart: +ev.target.value }) }, [0, 1, 2, 3, 4, 5, 6].map((n) => [n * 60, n ? `${z.minToHhmm(n * 60)} Uhr${n === 4 ? " (Vorschlag)" : ""}` : "Mitternacht"]), st.dayStart || 0)),
       h("p", { class: "info", id: "st-daystart-info", text: "Für Nachtarbeit: Was vor dieser Uhrzeit liegt, zählt in Mein Tag noch zum Vortag, auch bei „Von gestern offen“ und „Heute erledigt“. Der Kalender bleibt bei Mitternacht." }));
 
+    // Arbeitszeiten
+    const wo = az.wocheVon(st.arbeit, z.weekStart(S.today));
+    sec("arbeit", "Arbeitszeiten",
+      h("p", { class: "info", text: "Für wechselnde Schichten: je Woche und je Tag eintragen. „Automatisch einplanen“ legt nichts in diese Zeiten. Ohne Einträge ändert sich nichts." }),
+      az.hatArbeit(st.arbeit) ? h("p", { id: "st-arbeit-stand", text: `Diese Woche: ${wo.map((v, i) => (v ? `${WD[i]} ${zeit(v)}` : "")).filter(Boolean).join(", ") || "frei"}` }) : null,
+      h("button", { type: "button", class: "btn self-start", id: "st-arbeit-edit", onclick: () => P.arbeitBearbeiten() }, "Arbeitszeiten eintragen …"),
+      az.hatArbeit(st.arbeit) ? chk("st-arbeit-zeigen", "Im Kalender zeigen", !pref.arbeitAus, (v) => { pref.arbeitAus = !v; ctx.savePref(); ctx.render(); }) : null);
+
+    // Hinweise
+    sec("hinweise", "Hinweise",
+      chk("st-morgen", "Morgen-Übersicht beim ersten Öffnen am Tag", pref.morgen !== false, (v) => { pref.morgen = v; ctx.savePref(); }),
+      field("Erinnerung vor einem Zeitblock", select({ id: "st-erinnern", onchange: (ev) => { pref.erinnern = +ev.target.value; ctx.savePref(); } }, [[0, "aus"], [5, "5 Minuten vorher"], [10, "10 Minuten vorher"], [15, "15 Minuten vorher"]], pref.erinnern ?? ERINNERN)),
+      h("p", { class: "info", text: "Beides erscheint nur im offenen Planer, nie als Meldung von Windows." }));
+
     // Frames
     const fl = h("ul", { class: "plist" }, P.frames().map((f) => h("li", {}, h("i", { class: "fdot", style: { "--f": P.fColor(f.color) } }),
       h("span", { text: `${String(f.name ?? "Frame")}: ${f.days.map((d) => WD[d]).join(", ")}, ${z.minToHhmm(f.start)} – ${z.minToHhmm(f.end)}${f.filter?.plan ? ", " + (P.plan(f.filter.plan)?.name || "Plan") : ""}` }),
@@ -160,6 +177,43 @@ export function initSettings(P) {
     if (fokus) document.getElementById(fokus)?.focus();
   }
   P.zeigePostfach = () => { const box = dlg?.querySelector("#st-postfach-box"); if (box) fillPostfach(box); };
+
+  const zeit = (v) => `${z.minToHhmm(v[0])}–${z.minToHhmm(v[1] % 1440)}`;
+  /** Arbeitszeiten einer Woche eintragen, mit Blättern; gespeichert wird alles zusammen beim Übernehmen. */
+  P.arbeitBearbeiten = async (montag) => {
+    const alt = P.arbeit();
+    let neu = alt, mo = montag || z.weekStart(S.today);
+    const ok = await ask({ title: "Arbeitszeiten", ok: "Übernehmen", build: (box) => {
+      const titel = h("b", { id: "az-woche", "aria-live": "polite" }), summe = h("span", { class: "info", id: "az-summe" }), fehler = h("p", { class: "err", role: "alert", id: "az-fehler" });
+      const muster = h("input", { type: "checkbox", id: "az-muster" });
+      const felder = WD.map((n, i) => ["von", "bis"].map((w) => h("input", { type: "time", step: "900", id: `az-${i}-${w}`, "aria-label": `${WDL[i]} ${w}`, oninput: () => rechne() })));
+      const lies = () => felder.map(([a, b]) => (!a.value && !b.value ? null : a.value && b.value && a.value !== b.value ? [minOf(a.value), minOf(b.value)] : undefined));
+      const rechne = () => { const v = lies(); summe.textContent = v.includes(undefined) ? "" : `${durText(az.wochenMin(v)) || "0 Min"} in dieser Woche`; };
+      const fuelle = (v) => { felder.forEach(([a, b], i) => { a.value = v[i] ? z.minToHhmm(v[i][0]) : ""; b.value = v[i] ? z.minToHhmm(v[i][1] % 1440) : ""; }); rechne(); };
+      const merke = () => {
+        const v = lies(), i = v.indexOf(undefined);
+        fehler.textContent = i < 0 ? "" : `${WDL[i]}: bitte Beginn und Ende eintragen, oder beides leer lassen.`;
+        if (i >= 0) return false;
+        if (muster.checked || String(v.map(String)) !== String(az.wocheVon(neu, mo).map(String))) neu = az.setzeWoche(neu, mo, v, muster.checked);
+        muster.checked = false;
+        return true;
+      };
+      const zeige = () => { titel.textContent = `KW ${z.isoWeek(mo)} · ${fmtD(mo, { day: "numeric", month: "short" })} – ${fmtD(z.addDays(mo, 6), { day: "numeric", month: "short" })}`;
+        tage.forEach((n, i) => { n.textContent = `${WD[i]} ${+z.addDays(mo, i).slice(8)}.`; }); fuelle(az.wocheVon(neu, mo)); };
+      const geh = (n) => { if (merke()) { mo = z.addDays(mo, 7 * n); zeige(); } };
+      const tage = WD.map(() => h("span", { class: "az-t" }));
+      box.append(h("div", { class: "az-nav" }, h("button", { type: "button", class: "ib", id: "az-prev", "aria-label": "Vorige Woche", onclick: () => geh(-1) }, P.ico("left", 20)), titel, h("button", { type: "button", class: "ib", id: "az-next", "aria-label": "Nächste Woche", onclick: () => geh(1) }, P.ico("right", 20))),
+        h("div", { class: "az-g" }, felder.flatMap(([a, b], i) => [tage[i], a, h("span", { text: "bis" }), b, h("button", { type: "button", class: "ib sm", "aria-label": `${WDL[i]} frei`, title: "Frei", onclick: () => { a.value = b.value = ""; rechne(); } }, P.ico("close", 16))])),
+        h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", id: "az-vor", onclick: () => fuelle(az.wocheVon(neu, z.addDays(mo, -7))) }, "Wie Vorwoche"), summe),
+        h("label", { class: "chk" }, muster, "Gilt ab jetzt jede Woche so (einzelne Tage bleiben änderbar)"),
+        h("p", { class: "info", text: "Leer heißt frei. Ein Ende vor dem Beginn geht über Mitternacht." }), fehler);
+      zeige();
+      return () => (merke() ? true : null);
+    } });
+    if (!ok || neu === alt) return;
+    const setz = (a) => P.saveMeta({ ...T.meta, settings: { ...(T.meta.settings || {}), arbeit: a } });
+    if (await setz(neu)) { ctx.toast("Arbeitszeiten gespeichert", () => setz(alt || { woche: {}, tage: {} })); ctx.render(); if (dlg) draw(); }
+  };
 
   P.exportBackup = () => exportBackup();
   /** Speicher voll: Sicherung anbieten, dann erledigte Karten löschen, aber nur gewählte Gruppen und nach einer zweiten Rückfrage. */

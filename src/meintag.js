@@ -6,9 +6,11 @@ import * as ts from "./tagstrahl.js";
 import * as zb from "./zeitboard.js";
 import * as lg from "./logbuch.js";
 import * as pf from "./planfilter.js";
+import { arbeitszeiten } from "./arbeit.js";
+import { nachziehPlan, verpasst } from "./nachziehen.js";
 
 export function initMine(P) {
-  const { T, z, p, k, h, ico, select, popover, durText, ctx } = P;
+  const { T, z, p, k, h, ico, select, popover, ask, durText, ctx } = P;
   const { S, fmtD, toast } = ctx;
   // T.day: {key, events, loading, error}; T.dayPlan: {keys, plan, rest, at, range, pool, freeMin}
   // T.range: {kind: heute|morgen|tage, from, to}, nur für diese Sitzung
@@ -135,7 +137,7 @@ export function initMine(P) {
       if (replan && later && b.eventId && c.durMin > 0) movable.add(b.eventId);
       return { ...c, blocked: replan ? !!b && !later : futureBlock(c) };
     });
-    const busy = p.busyFrom(r.events.filter((e) => !movable.has(e.id)));
+    const busy = P.belegt(r.events.filter((e) => !movable.has(e.id)), p.rangeKeys(loadFrom, loadTo));
     const dayFree = (key) => p.freeSlots({ dayKey: key, nowMs: Date.now(), busy, workStart: st.workStart, workEnd: st.workEnd })
       .reduce((s2, x) => s2 + (x.endMs - x.startMs) / 6e4, 0);
     const freeMin = keys.reduce((sum, key) => sum + dayFree(key), 0);
@@ -148,6 +150,61 @@ export function initMine(P) {
     ctx.setPreview(res.plan.map((x) => ({ ...x, title: P.card(x.taskId)?.title || "" })));
     P.render();
   };
+  // ---------- Verpasste Zeitblöcke nachziehen ----------
+  P.verpasst = () => verpasst(P.cards(), Date.now(), P.blockOf);
+  P.nachziehen = async () => {
+    const xs = P.verpasst();
+    if (!xs.length) { toast("Kein verpasster Zeitblock."); return; }
+    if (!S.mcp) { toast("Keine Verbindung zu Google Kalender."); return; }
+    const TAGE = 7, keys = p.rangeKeys(heute(), z.addDays(heute(), TAGE - 1)), st = settings();
+    let r;
+    try { r = await ctx.rangeEvents(keys[0], TAGE); } catch { r = { failed: true }; }
+    if (r.failed) { toast("Die Termine ließen sich nicht vollständig laden. Ohne sie wird nichts verschoben."); return; }
+    const at = Date.now(), alt = new Set(xs.map((x) => x.eventId));
+    const events = r.events.filter((e) => !alt.has(e.id));
+    const v = nachziehPlan(xs, P.card, { dayKeys: keys, nowMs: at, busy: P.belegt(events, keys), blocks: p.busyFrom(events.filter((e) => p.taskIdOf(e.raw))),
+      workStart: st.workStart, workEnd: st.workEnd, frames: P.frames(), pause: st.pause || 0, maxDay: st.autoMax || k.AUTO_MAX });
+    const von = new Map(xs.map((x) => [x.id, x]));
+    const tag = (ms) => fmtD(z.dayKey(ms), { weekday: "short", day: "numeric", month: "numeric" });
+    const wahl = await ask({ title: "Verpasste Blöcke nachziehen", ok: "Verschieben", build: (box) => {
+      box.append(h("p", { class: "info", text: `Vorschlag für die nächsten ${TAGE} Tage. Verschoben werden nur die angehakten Blöcke, danach geht alles mit einem Rückgängig zurück.` }));
+      const ul = h("ul", { class: "nz-l", id: "nz-liste" }, v.plan.map((x) => { const a = von.get(x.id), c = P.card(a.cardId);
+        return h("li", {}, h("label", { class: "chk" }, h("input", { type: "checkbox", value: x.id, checked: true }), h("span", {}, h("b", { text: c?.title || "(Ohne Titel)" }), h("small", { text: `${tag(a.startMs)} ${z.hhmm(a.startMs)} → ${tag(x.startMs)} ${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}` })))); }));
+      box.append(ul);
+      if (v.rest.length) box.append(h("p", { class: "info", id: "nz-rest", text: `Kein freier Platz für: ${v.rest.map((id) => P.card(von.get(id).cardId)?.title || "").join(", ")}` }));
+      return () => { const ids = [...ul.querySelectorAll("input:checked")].map((n) => n.value); return ids.length ? ids : null; };
+    } });
+    if (!wahl) return;
+    if (Date.now() - at > 10 * 6e4) { toast("Der Vorschlag war veraltet und wurde neu berechnet."); return P.nachziehen(); }
+    const fertig = [];
+    let nicht = 0;
+    for (const x of v.plan) if (wahl.includes(x.id)) {
+      const a = von.get(x.id);
+      if (await blockAuf(a, a, x)) fertig.push({ a, x }); else nicht++;
+    }
+    P.loadDay(true);
+    const n = fertig.length;
+    toast([n ? `${n} ${n === 1 ? "Block" : "Blöcke"} verschoben` : "", nicht ? `${nicht} nicht verschoben` : ""].filter(Boolean).join(", ") + ".", n ? async () => {
+      let zurueck = 0;
+      for (const { a, x } of fertig) if (await blockAuf(a, x, a)) zurueck++;
+      P.loadDay(true);
+      toast(zurueck === n ? "Zurückgelegt." : `${zurueck} von ${n} Blöcken zurückgelegt, die übrigen wurden inzwischen geändert.`);
+    } : undefined);
+  };
+  /** Zeitblock a (Haupt- oder Teilblock einer Karte) von einer Zeit auf eine andere legen; nur, wenn er noch dort liegt. */
+  async function blockAuf(a, von, nach) {
+    const c = P.card(a.cardId), teil = a.teil != null;
+    const cur = c && !c.done ? (teil ? (c.parts || []).find((y) => y.eventId === a.eventId) : P.blockOf(c)) : null;
+    if (!cur || cur.eventId !== a.eventId || cur.startMs !== von.startMs) return false;
+    const res = await ctx.write("update_event", { calendarId: a.calId, eventId: a.eventId, ...z.timedInput(nach.startMs, nach.endMs) }, null);
+    if (!res) return false;
+    const zeit = { startMs: nach.startMs, endMs: nach.endMs }, neu = P.card(a.cardId);
+    if (!neu) return true;
+    if (cur.e) ctx.moveLocalEvent(cur.e, nach.startMs, nach.endMs);
+    if (teil) P.patchCard(neu.id, { parts: neu.parts.map((y) => (y.eventId === a.eventId ? { ...y, ...zeit } : y)) });
+    else P.patchCard(neu.id, { block: { calId: a.calId, eventId: a.eventId, ...zeit, at: Date.now() } });
+    return true;
+  }
   /** „nur dem Tag zuweisen“: offene Karten ohne Uhrzeit auf die Tage verteilen, ohne Kalender. */
   function planTagsOnly() {
     const rg = range();
@@ -241,7 +298,7 @@ export function initMine(P) {
     const plansById = new Map(P.plans().map((x) => [x.id, x]));
     const events = (T.day.key === dk ? T.day.events : ctx.allEvents()).filter((e) => e.endMs > dayStartMs && e.startMs < dayEndMs);
     const st = settings();
-    const free = p.freeSlots({ dayKey: dk, nowMs: now, busy: p.busyFrom(events), workStart: st.workStart, workEnd: st.workEnd });
+    const free = p.freeSlots({ dayKey: dk, nowMs: now, busy: P.belegt(events, [dk]), workStart: st.workStart, workEnd: st.workEnd });
     const freeMin = free.reduce((s, x) => s + (x.endMs - x.startMs) / 6e4, 0);
 
     // Einträge des Tages: Termine, Kartenblöcke und der Vorschlag
@@ -253,6 +310,7 @@ export function initMine(P) {
       (e.allDay ? allDay : items).push(x);
     }
     for (const x of T.dayPlan?.plan || []) if (x.dayKey === dk) items.push({ startMs: x.startMs, endMs: x.endMs, title: P.card(x.taskId)?.title || "", color: "#33b679", prev: true, card: P.card(x.taskId) });
+    for (const x of arbeitszeiten(P.arbeit(), [dk, z.addDays(dk, 1)])) if (x.endMs > dayStartMs && x.startMs < dayEndMs) items.push({ startMs: x.startMs, endMs: x.endMs, title: "Arbeit", color: "var(--mute)", arbeit: true });
     const cardBlocks = items.filter((x) => x.card && !x.prev).map((x) => ({ id: x.card.id, startMs: x.startMs, endMs: x.endMs, done: x.done }));
     const inLine = new Set(cardBlocks.filter((b) => !b.done).map((b) => b.id));
 
@@ -281,7 +339,7 @@ export function initMine(P) {
     main.append(hero(pick.item, heroList.length, cardBlocks, now));
 
     // Als Nächstes
-    const nx = ts.nextUp({ blocks: cardBlocks, events: items.filter((x) => !x.card && !x.prev).map((x) => ({ ...x })), nowMs: isToday ? now : dayStartMs, excludeId: pick.item?.id || null });
+    const nx = ts.nextUp({ blocks: cardBlocks, events: items.filter((x) => !x.card && !x.prev && !x.arbeit).map((x) => ({ ...x })), nowMs: isToday ? now : dayStartMs, excludeId: pick.item?.id || null });
     if (nx.length) main.append(h("section", { class: "day-next", id: "tag-next" }, h("h3", {}, "Als Nächstes"),
       h("ul", {}, nx.map((x) => {
         const c = x.kind === "block" ? P.card(x.id) : null;
@@ -323,6 +381,10 @@ export function initMine(P) {
       lists.append(h("section", { class: "day-sec" }, h("h3", { class: cls }, title, h("small", { text: String(cards.length) }), extra ? extra(cards) : null), hint ? h("p", { class: "info", text: hint }) : null,
         h("ul", { class: "mlist" }, cards.map((c) => row(c, { myDay: true })))));
     };
+    // verpasste Zeitblöcke: nur anbieten, verschoben wird erst nach der Vorschau
+    const nv = P.verpasst().length;
+    if (nv && isToday) lists.append(h("section", { class: "day-sec day-verpasst", id: "tag-verpasst" }, h("p", { class: "info", text: `${nv === 1 ? "Ein vergangener Zeitblock ist" : `${nv} vergangene Zeitblöcke sind`} noch offen.` }),
+      h("button", { type: "button", class: "btn sm", id: "tag-nachziehen", title: "Vorschau: auf freie Zeit der nächsten Tage legen", onclick: () => P.nachziehen() }, "Nachziehen …")));
     list("Überfällig", late, "late");
     list("Heute fällig", today);
     // Karten aus Plänen ohne „Zählt als Zielarbeit“ eingeklappt darunter; überfällig und heute fällig bleiben oben
@@ -389,7 +451,7 @@ export function initMine(P) {
     for (const x of ts.layoutDay(items, { fromMs, toMs, pxPerMin: PXMIN })) {
       const tall = x.height >= 34;
       const when = `${z.hhmm(x.startMs)} – ${z.hhmm(x.endMs)}`;
-      grid.append(h("div", { class: ["tg-blk", x.card ? "card" : "", x.blk ? "blk" : "", x.prev ? "prev" : "", x.done ? "done" : "", x.endMs <= now ? "past" : "", tall ? "" : "short"].join(" "),
+      grid.append(h("div", { class: ["tg-blk", x.card ? "card" : "", x.blk ? "blk" : "", x.prev ? "prev" : "", x.arbeit ? "arb" : "", x.done ? "done" : "", x.endMs <= now ? "past" : "", tall ? "" : "short"].join(" "),
         style: { "--c": x.color, top: `${x.top}px`, height: `${x.height - 2}px`, left: `calc(${x.lane} * (100% - var(--lg, 0px)) / ${x.lanes})`, width: `calc((100% - var(--lg, 0px)) / ${x.lanes} - 2px)` },
         title: `${x.title} · ${when}${x.prev ? " · Vorschlag" : ""}`, ...(x.card ? openOn(x.card.id) : {}) },
       h("span", { class: "nm" }, x.title, x.prev ? h("small", { text: "Vorschlag" }) : null), tall ? h("span", { class: "tm", text: when }) : null));
