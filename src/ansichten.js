@@ -83,7 +83,7 @@ export function initViews(P) {
     body.append(h("div", { class: "zp" }, bar,
       h("div", { class: "zp-cal" }, h("div", { class: "zp-head" }, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((d) => h("span", { text: d }))), grid), side));
     // Balken erst nach dem Einhängen setzen, dann sind die Größen bekannt
-    const rowH = grid.clientHeight / weeks;
+    const rowH = grid.clientHeight / weeks, schmal = grid.clientWidth < 560;
     const lane = 26;
     const fit = month ? Math.max(1, Math.floor((rowH - 34) / lane)) : 99;
     for (let w = 0; w < weeks; w++) {
@@ -104,7 +104,7 @@ export function initViews(P) {
       more.forEach((n, d) => {
         if (!n) return;
         const key = z.addDays(a, d);
-        const b = h("button", { type: "button", class: "zmore", text: `${n} weitere`, style: { left: `calc(${(d / 7) * 100}% + 3px)`, width: `calc(${100 / 7}% - 7px)`, top: `${w * rowH + 34 + cap * lane}px` },
+        const b = h("button", { type: "button", class: "zmore", text: schmal ? "+" + n : `${n} weitere`, "aria-label": `${n} weitere am ${fmtD(key, { day: "numeric", month: "long" })}`, style: { left: `calc(${(d / 7) * 100}% + 3px)`, width: `calc(${100 / 7}% - 7px)`, top: `${w * rowH + 34 + cap * lane}px` },
           onclick: () => popover(b, (box) => {
             box.append(h("h3", { text: fmtD(key, { weekday: "long", day: "numeric", month: "long" }) }));
             for (const c of cards.filter((x) => { const s = k.cardSpan(x); return s && z.diffDays(s.from, key) >= 0 && z.diffDays(key, s.to) >= 0; }))
@@ -227,5 +227,4 @@ export function initViews(P) {
     body.append(box);
   };
   const chart = (title, sub, content) => h("section", { class: "chart" }, h("h3", {}, h("span", { text: title }), sub ? h("small", { text: sub }) : null), content);
-  void ico;
 }

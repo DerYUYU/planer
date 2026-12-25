@@ -31,7 +31,9 @@ const fgFor = (hex) => {
   const v = parseInt(hex.slice(1), 16), r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.66 ? "#1f1f1f" : "#ffffff";
 };
-const fmtD = (key, opts) => { const [y, m, d] = key.split("-").map(Number); return new Intl.DateTimeFormat("de-DE", { ...opts, timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d))); };
+const fmtMerk = new Map(); // ein Formatierer je Muster: neu bauen kostet weit mehr als formatieren
+const fmtFuer = (opts) => { const s = JSON.stringify(opts); let f = fmtMerk.get(s); if (!f) fmtMerk.set(s, f = new Intl.DateTimeFormat("de-DE", { ...opts, timeZone: "UTC" })); return f; };
+const fmtD = (key, opts) => { const [y, m, d] = key.split("-").map(Number); return fmtFuer(opts).format(new Date(Date.UTC(y, m - 1, d))); };
 const minOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
 // ---------- Vorlieben: im Browser für den schnellen Start, zusätzlich im Artefakt-Speicher ----------
@@ -433,10 +435,12 @@ function render() {
   const v = $("view");
   const keep = v.querySelector(".wk-scroll");
   if (keep && keep.clientHeight) S.scrollTop = keep.scrollTop;
+  const fokus = v.contains(document.activeElement) ? document.activeElement.dataset.k : null; // Neuzeichnen soll die Tastatur nicht verlieren
   v.textContent = "";
   if (S.view === "monat") renderMonth(v, from);
   else if (S.view === "agenda") renderAgenda(v, from, days);
   else renderWeek(v, shownDays(from, days));
+  if (fokus) v.querySelector(`[data-k="${CSS.escape(fokus)}"]:is(.ev,.chip,.ag-row,button)`)?.focus({ preventScroll: true });
 }
 
 function renderMini() {
@@ -564,7 +568,10 @@ function paintEv(n, e) {
   if (planer?.isBlock(e)) { n.classList.add("blk"); if (planer.isDone(e)) n.classList.add("done"); }
   if (e.endMs <= Date.now()) n.classList.add("past");
   n.title = (e.title || "(Ohne Titel)") + ", " + calName(e.calId);
+  alsKnopf(n);
 }
+/** Gezeichnete Kästen (Termin, Häkchen) mit der Tastatur erreichbar machen; Enter und Leertaste öffnen sie. */
+function alsKnopf(n) { if (n.tagName === "BUTTON") return; n.tabIndex = 0; n.setAttribute("role", "button"); }
 /** Fälligkeitsmarke einer Karte im Kalender. */
 /** Kleines rundes Häkchen für eine erledigte Karte (Tag, Woche, Monat); Klick öffnet die Karte. */
 function doneMark(m) {
@@ -572,6 +579,7 @@ function doneMark(m) {
   d.style.setProperty("--c", m.color);
   d.title = `${m.title}, erledigt ${z.hhmm(m.ms)} (Klick öffnet die Karte)`;
   d.dataset.id = m.id;
+  alsKnopf(d); d.setAttribute("aria-label", d.title);
   d.onclick = (ev) => { ev.stopPropagation(); setArea("planer"); planer?.showCard(m.id); };
   d.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/></svg>';
   return d;
@@ -826,7 +834,7 @@ function renderMonth(v, from) {
   }
   mo.append(head, grid);
   v.append(mo);
-  const rowH = grid.clientHeight / 6;
+  const rowH = grid.clientHeight / 6, schmal = grid.clientWidth < 560;
   const fit = Math.max(1, Math.floor((rowH - 34) / 22));
   const events = allEvents(true);
   const due = dueCards(from, 42);
@@ -858,7 +866,8 @@ function renderMonth(v, from) {
     }
     hiddenPer.forEach((cnt, d) => {
       if (!cnt) return;
-      const m = el("button", "mmore", `${cnt} weitere`);
+      const m = el("button", "mmore", schmal ? "+" + cnt : `${cnt} weitere`);
+      m.setAttribute("aria-label", `${cnt} weitere am ${fmtD(z.addDays(a, d), { day: "numeric", month: "long" })}`);
       m.type = "button"; m.dataset.k = z.addDays(a, d);
       m.style.left = `calc(${(d / 7) * 100}% + 3px)`;
       m.style.width = `calc(${100 / 7}% - 7px)`;
@@ -1020,9 +1029,7 @@ function endDrag(ev, cancel) {
   if (!d.moved) {
     if (d.e) {
       render();
-      // Klick auf einen Zeitblock öffnet die Karte
-      const cardId = planer?.cardOfEvent(d.e);
-      if (cardId) { anchorAt = null; planer.openCard(cardId); } else openEvent(d.e);
+      oeffneTermin(d.e);
       return;
     }
     if (d.kind === "create") {
@@ -1060,6 +1067,20 @@ function endDrag(ev, cancel) {
 view.addEventListener("pointerup", (ev) => endDrag(ev, false));
 view.addEventListener("pointercancel", (ev) => endDrag(ev, true));
 view.addEventListener("lostpointercapture", (ev) => { if (S.drag && ev.pointerId === S.drag.id) endDrag(ev, true); });
+/** Termin öffnen wie mit einem Klick: ein Zeitblock öffnet seine Karte. */
+function oeffneTermin(e) {
+  const cardId = planer?.cardOfEvent(e);
+  if (cardId) { anchorAt = null; planer.openCard(cardId); } else openEvent(e);
+}
+view.addEventListener("keydown", (ev) => {
+  const n = ev.target;
+  if ((ev.key !== "Enter" && ev.key !== " ") || ev.ctrlKey || ev.metaKey || ev.altKey || n.getAttribute?.("role") !== "button") return;
+  const e = n.dataset.k && findEv(n.dataset.k);
+  if (!e && !n.classList.contains("donemark")) return;
+  ev.preventDefault(); ev.stopPropagation();
+  if (!e) { n.click(); return; }
+  anchorTo(n.getBoundingClientRect()); oeffneTermin(e);
+});
 view.addEventListener("click", (ev) => {
   const due = ev.target.closest(".due");
   if (due?.dataset.card) { planer?.openCard(due.dataset.card); return; }

@@ -735,7 +735,8 @@ export function capacityText(cap, label = "Diese Woche") {
  * dayStartMin, Standard Mitternacht), älteste zuerst. Alte Karten ohne doneAt und offene Karten zählen nicht.
  */
 export function doneOnDay(cards, dayKey, dayStartMin = 0) {
-  return arr(cards).filter((c) => c && c.done && !c.discarded && Number.isFinite(c.doneAt) && z.planDayKey(c.doneAt, dayStartMin) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
+  const nah = Date.parse(dayKey); // grob vorsortieren, die Umrechnung nach Berliner Zeit ist teuer
+  return arr(cards).filter((c) => c && c.done && !c.discarded && Number.isFinite(c.doneAt) && Math.abs(c.doneAt - nah) < 3 * 864e5 && z.planDayKey(c.doneAt, dayStartMin) === dayKey).sort((a, b) => a.doneAt - b.doneAt || String(a.id).localeCompare(String(b.id)));
 }
 /** Heute erledigt, neueste zuerst (für die Liste in Mein Tag). */
 export const doneToday = (cards, today, dayStartMin = 0) => doneOnDay(cards, today, dayStartMin).reverse();
